@@ -1,4 +1,5 @@
 import AVKit
+import MobileVLCKit
 import SwiftUI
 
 extension Notification.Name {
@@ -127,156 +128,208 @@ fileprivate final class StremioSync {
 
 // MARK: - Playback session
 
+struct TrackChoice: Hashable {
+    let index: Int32
+    let name: String
+}
+
 private final class PlaybackSession: ObservableObject {
-    let player: AVPlayer
+    let player = VLCMediaPlayer()
     let videoID: String?
     let mediaTitle: String
     let mediaType: String
+    private let url: URL
     private var resumeKey: String? { videoID.map { "resume." + $0 } }
-    private var periodic: Any?
-    private var ticker: Any?
-    private var observations: [NSKeyValueObservation] = []
-    private var jumps: NSObjectProtocol?
+    private var ticker: Timer?
+    private var running = false
     private var completed = false
     fileprivate var sync: StremioSync?
     private var reported: PlaybackSnapshot.Phase?
     private var lastSave = Date()
+    private var lastPublish = Date.distantPast
     private var watchedSinceSave = 0.0
     private var lastTick: Double?
-    var pip: AVPictureInPictureController?
+    private var lastAdvance = Date()
+    private var pendingResume: Double?
+    private var tracksLoaded = false
+    private var appliedFill: Bool?
 
     @Published var failed = false
+    @Published var ended = false
     @Published var position = 0.0
     @Published var duration = 0.0
     @Published var playing = false
     @Published var buffering = true
     @Published var speed: Float = 1
     @Published var fill = false
-    @Published var legible: AVMediaSelectionGroup?
-    @Published var audible: AVMediaSelectionGroup?
-    @Published var selectionRevision = 0
+    @Published var audioTracks: [TrackChoice] = []
+    @Published var subtitleTracks: [TrackChoice] = []
+    @Published var currentAudio: Int32 = -1
+    @Published var currentSubtitle: Int32 = -1
 
     init(source: Source, videoID: String?, mediaTitle: String, mediaType: String) {
         self.mediaTitle = mediaTitle
         self.mediaType = mediaType
         self.videoID = videoID
-        player = AVPlayer(url: source.url)
+        url = source.url
+    }
+
+    // Seconds from VLC's clock, for the add-on caption overlay.
+    var currentSeconds: Double {
+        let ms = Double(player.time.intValue)
+        return ms.isFinite && ms > 0 ? ms / 1000 : 0
+    }
+
+    private var totalSeconds: Double {
+        let ms = Double(player.media?.length.intValue ?? 0)
+        return ms > 0 ? ms / 1000 : 0
+    }
+
+    func attach(_ view: UIView) {
+        player.drawable = view
     }
 
     func start() {
-        guard periodic == nil, let item = player.currentItem else { return }
+        guard !running else { return }
+        running = true
         let audio = AVAudioSession.sharedInstance()
         try? audio.setCategory(.playback, mode: .moviePlayback)
         try? audio.setActive(true)
         if let key = resumeKey {
             let seconds = UserDefaults.standard.double(forKey: key)
-            if seconds > 0 {
-                player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
-            }
+            if seconds > 0 { pendingResume = seconds }
         }
-        periodic = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 5, preferredTimescale: 600), queue: .main
-        ) { [weak self] _ in self?.publish() }
-        ticker = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main
-        ) { [weak self] _ in self?.tick() }
-        observations = [
-            player.observe(\.timeControlStatus) { [weak self] _,_ in
-                DispatchQueue.main.async { self?.tick(); self?.publish() }
-            },
-            player.observe(\.rate) { [weak self] _,_ in
-                DispatchQueue.main.async { self?.publish() }
-            },
-            item.observe(\.status, options: [.initial, .new]) { [weak self] item,_ in
-                if item.status == .failed {
-                    DispatchQueue.main.async { self?.failed = true }
-                } else if item.status == .readyToPlay {
-                    DispatchQueue.main.async { self?.loadTracks() }
-                }
-            }
-        ]
-        jumps = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemTimeJumped, object: item, queue: .main
-        ) { [weak self] _ in self?.lastTick = nil; self?.publish() }
+        player.media = VLCMedia(url: url)
         player.play()
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(timer, forMode: .common)
+        ticker = timer
     }
 
     private func tick() {
-        let time = player.currentTime().seconds
-        let total = player.currentItem?.duration.seconds ?? .nan
-        if time.isFinite { position = max(0, time) }
-        duration = total.isFinite && total > 0 ? total : 0
-        playing = player.timeControlStatus != .paused
-        buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
-        if player.timeControlStatus == .playing, time.isFinite {
-            if let last = lastTick, time > last, time - last < 2 { watchedSinceSave += time - last }
-            lastTick = time
-        } else {
-            lastTick = nil
+        guard running else { return }
+        let state = player.state
+        if state == .error {
+            if !failed { failed = true }
+            return
         }
-    }
-
-    private func loadTracks() {
-        guard let asset = player.currentItem?.asset else { return }
-        Task { @MainActor [weak self] in
-            let legible = try? await asset.loadMediaSelectionGroup(for: .legible)
-            let audible = try? await asset.loadMediaSelectionGroup(for: .audible)
-            self?.legible = legible
-            self?.audible = (audible?.options.count ?? 0) > 1 ? audible : nil
+        if state == .ended {
+            if !ended { ended = true }
+            return
         }
+        let time = currentSeconds
+        let total = totalSeconds
+        position = time
+        duration = total
+        let isPlaying = player.isPlaying
+        playing = isPlaying
+        if let last = lastTick, time != last { lastAdvance = Date() }
+        // VLC reports .buffering constantly; treat it as buffering only while the clock is stalled.
+        buffering = state == .opening || (isPlaying && Date().timeIntervalSince(lastAdvance) > 1)
+        if isPlaying, let last = lastTick, time > last, time - last < 2 { watchedSinceSave += time - last }
+        lastTick = isPlaying ? time : nil
+
+        if state == .playing && !tracksLoaded { loadTracks() }
+        if let resume = pendingResume, isPlaying, total > 0 {
+            pendingResume = nil
+            if resume < total - 5 { seek(to: resume) }
+        }
+        let phase = currentPhase()
+        if phase != reported || Date().timeIntervalSince(lastPublish) >= 5 { publish() }
     }
 
-    func selected(in group: AVMediaSelectionGroup) -> AVMediaSelectionOption? {
-        player.currentItem?.currentMediaSelection.selectedMediaOption(in: group)
+    private func currentPhase() -> PlaybackSnapshot.Phase {
+        if buffering { return .buffering }
+        if player.isPlaying { return .playing }
+        return .paused
     }
 
-    func select(_ option: AVMediaSelectionOption?, in group: AVMediaSelectionGroup) {
-        player.currentItem?.select(option, in: group)
-        selectionRevision += 1
+    func loadTracks() {
+        func choices(_ names: [Any], _ indexes: [Any]) -> [TrackChoice] {
+            var result: [TrackChoice] = []
+            for (offset, raw) in indexes.enumerated() {
+                guard let index = (raw as? NSNumber)?.int32Value, index >= 0 else { continue }
+                let name = offset < names.count ? (names[offset] as? String ?? "") : ""
+                result.append(TrackChoice(index: index, name: name.isEmpty ? "Track \(index)" : name))
+            }
+            return result
+        }
+        let audio = choices(player.audioTrackNames, player.audioTrackIndexes)
+        let subs = choices(player.videoSubTitlesNames, player.videoSubTitlesIndexes)
+        if !audio.isEmpty || currentSeconds > 5 { tracksLoaded = true }
+        audioTracks = audio
+        subtitleTracks = subs
+        currentAudio = player.currentAudioTrackIndex
+        currentSubtitle = player.currentVideoSubTitleIndex
+    }
+
+    func selectAudio(_ index: Int32) {
+        player.currentAudioTrackIndex = index
+        currentAudio = index
+    }
+
+    func selectSubtitle(_ index: Int32) {
+        player.currentVideoSubTitleIndex = index
+        currentSubtitle = index
     }
 
     func togglePlay() {
-        if player.timeControlStatus == .paused {
-            if duration > 0, position >= duration - 0.5 { player.seek(to: .zero) }
-            player.playImmediately(atRate: speed)
-        } else {
+        if player.isPlaying {
             player.pause()
+        } else {
+            if duration > 0, position >= duration - 0.5 { seek(to: 0) }
+            player.play()
+            player.rate = speed
         }
-        tick()
+        playing = !playing
+        publish()
     }
 
     func seek(to seconds: Double) {
-        let upper = duration > 0 ? duration : seconds
-        let target = min(max(0, seconds), upper)
+        let total = totalSeconds
+        guard total > 0 else { return }
+        let target = min(max(0, seconds), total)
         position = target
         lastTick = nil
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        player.position = Float(target / total)
+        publish()
     }
 
     func skip(_ delta: Double) { seek(to: position + delta) }
 
     func setSpeed(_ value: Float) {
         speed = value
-        player.defaultRate = value
-        if player.timeControlStatus != .paused { player.rate = value }
+        player.rate = value
+    }
+
+    // Aspect fill crops the video to the screen's ratio; nil restores the source framing.
+    func applyFill(_ fill: Bool) {
+        guard appliedFill != fill else { return }
+        appliedFill = fill
+        if fill {
+            let bounds = UIScreen.main.bounds
+            let w = Int(max(bounds.width, bounds.height)), h = Int(min(bounds.width, bounds.height))
+            guard w > 0, h > 0, let geometry = strdup("\(w):\(h)") else { return }
+            player.videoCropGeometry = geometry
+            free(geometry)
+        } else {
+            player.videoCropGeometry = nil
+        }
     }
 
     private func publish(stopping: Bool = false) {
-        guard periodic != nil else { return }
-        let time = player.currentTime().seconds
-        let total = player.currentItem?.duration.seconds ?? .nan
-        if !completed, let key = resumeKey, time.isFinite, time > 0 {
+        guard running || stopping else { return }
+        lastPublish = Date()
+        let time = currentSeconds
+        let total = totalSeconds
+        if !completed, let key = resumeKey, time > 0 {
             UserDefaults.standard.set(time, forKey: key)
         }
-        let phase: PlaybackSnapshot.Phase
-        if stopping { phase = .stopped }
-        else if player.timeControlStatus == .playing { phase = .playing }
-        else if player.timeControlStatus == .paused { phase = .paused }
-        else { phase = .buffering }
-        let event = PlaybackSnapshot(videoID: videoID, mediaTitle: mediaTitle, position: time.isFinite ? time : 0,
-            duration: total.isFinite && total > 0 ? total : nil, rate: player.rate, phase: phase)
+        let phase: PlaybackSnapshot.Phase = stopping ? .stopped : currentPhase()
+        let event = PlaybackSnapshot(videoID: videoID, mediaTitle: mediaTitle, position: time,
+            duration: total > 0 ? total : nil, rate: player.isPlaying ? player.rate : 0, phase: phase)
         NotificationCenter.default.post(name: .oledPlayback, object: event)
-        report(phase, time: time.isFinite ? time : 0, total: total)
+        report(phase, time: time, total: total)
     }
 
     // traktPlaying on play/resume, traktPaused on pause/stop; progress saved on transitions and every 30s.
@@ -305,46 +358,34 @@ private final class PlaybackSession: ObservableObject {
     }
 
     func stop(finished: Bool = false) {
-        guard let observer = periodic else { return }
+        guard running else { return }
         completed = finished
         if finished, let key = resumeKey { UserDefaults.standard.removeObject(forKey: key) }
-        observations.removeAll()
-        if let jumps { NotificationCenter.default.removeObserver(jumps) }
-        jumps = nil
-        if let ticker { player.removeTimeObserver(ticker) }
+        ticker?.invalidate()
         ticker = nil
-        player.pause()
+        if !finished { player.pause() }
         publish(stopping: true)
-        periodic = nil
-        player.removeTimeObserver(observer)
+        running = false
+        player.stop()
+        player.drawable = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 }
 
 // MARK: - Video surface
 
-private final class PlayerLayerView: UIView {
-    override class var layerClass: AnyClass { AVPlayerLayer.self }
-    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
-}
-
 private struct VideoSurface: UIViewRepresentable {
     let session: PlaybackSession
     let fill: Bool
-    func makeUIView(context: Context) -> PlayerLayerView {
-        let view = PlayerLayerView()
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
         view.backgroundColor = .black
-        view.playerLayer.player = session.player
-        view.playerLayer.videoGravity = .resizeAspect
-        if AVPictureInPictureController.isPictureInPictureSupported(),
-           let pip = AVPictureInPictureController(playerLayer: view.playerLayer) {
-            pip.canStartPictureInPictureAutomaticallyFromInline = true
-            session.pip = pip
-        }
+        view.isUserInteractionEnabled = false
+        session.attach(view)
         return view
     }
-    func updateUIView(_ view: PlayerLayerView, context: Context) {
-        view.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+    func updateUIView(_ view: UIView, context: Context) {
+        session.applyFill(fill)
     }
 }
 
@@ -401,7 +442,7 @@ struct Cinema: View {
                 .onTapGesture(count: 2) { session.fill.toggle() }
                 .onTapGesture { controls.toggle(); scheduleHide() }
             if let id = session.videoID {
-                ExternalCaptions(player: session.player, videoID: id, mediaType: mediaType,
+                ExternalCaptions(time: { session.currentSeconds }, videoID: id, mediaType: mediaType,
                                  showing: $addonSubtitles, lifted: controls)
             }
             if session.buffering {
@@ -427,18 +468,13 @@ struct Cinema: View {
             Orientation.request(.portrait)
         }
         .onChange(of: session.playing) { _ in scheduleHide() }
-        .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime,
-                                                        object: session.player.currentItem)) { _ in
-            finish()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemFailedToPlayToEndTime,
-                                                        object: session.player.currentItem)) { _ in
-            session.failed = true
+        .onChange(of: session.ended) { ended in
+            if ended { finish() }
         }
         .alert("Unable to play this stream", isPresented: $session.failed) {
             Button("Close") { dismiss() }
         } message: {
-            Text("Try another source compatible with iPhone playback.")
+            Text("The stream URL couldn’t be opened. Try another source.")
         }
     }
 
@@ -489,11 +525,6 @@ struct Cinema: View {
                 }
             }
             Spacer()
-            if session.pip != nil {
-                Button { session.pip?.startPictureInPicture() } label: {
-                    Image(systemName: "pip.enter").font(.title3).frame(width: 44, height: 44)
-                }.accessibilityLabel("Picture in Picture")
-            }
             AirPlayButton().frame(width: 44, height: 44)
         }
     }
@@ -537,7 +568,7 @@ struct Cinema: View {
             HStack(spacing: 22) {
                 Spacer()
                 speedMenu
-                if let audible = session.audible { audioMenu(audible) }
+                if session.audioTracks.count > 1 { audioMenu }
                 subtitlesMenu
                 if mediaType == "series" {
                     Button { finish() } label: {
@@ -566,39 +597,33 @@ struct Cinema: View {
         value == 1 ? "Normal" : String(format: "%gx", value)
     }
 
-    private func audioMenu(_ group: AVMediaSelectionGroup) -> some View {
-        let current = session.selected(in: group)
-        return Menu {
+    private var audioMenu: some View {
+        Menu {
             Section("Audio") {
-                ForEach(Array(group.options.enumerated()), id: \.offset) { _, option in
-                    Button { session.select(option, in: group) } label: {
-                        if option == current { Label(option.displayName, systemImage: "checkmark") }
-                        else { Text(option.displayName) }
+                ForEach(session.audioTracks, id: \.self) { track in
+                    Button { session.selectAudio(track.index) } label: {
+                        if track.index == session.currentAudio { Label(track.name, systemImage: "checkmark") }
+                        else { Text(verbatim: track.name) }
                     }
                 }
             }
         } label: {
             Image(systemName: "waveform").frame(width: 40, height: 40)
         }
-        .id(session.selectionRevision)
         .accessibilityLabel("Audio track")
     }
 
     private var subtitlesMenu: some View {
-        let group = session.legible
-        let current = group.flatMap { session.selected(in: $0) }
-        return Menu {
-            if let group {
+        Menu {
+            if !session.subtitleTracks.isEmpty {
                 Section("Embedded") {
-                    if group.allowsEmptySelection {
-                        Button { session.select(nil, in: group) } label: {
-                            if current == nil { Label("Off", systemImage: "checkmark") } else { Text("Off") }
-                        }
+                    Button { session.selectSubtitle(-1) } label: {
+                        if session.currentSubtitle < 0 { Label("Off", systemImage: "checkmark") } else { Text("Off") }
                     }
-                    ForEach(Array(group.options.enumerated()), id: \.offset) { _, option in
-                        Button { session.select(option, in: group) } label: {
-                            if option == current { Label(option.displayName, systemImage: "checkmark") }
-                            else { Text(option.displayName) }
+                    ForEach(session.subtitleTracks, id: \.self) { track in
+                        Button { session.selectSubtitle(track.index) } label: {
+                            if track.index == session.currentSubtitle { Label(track.name, systemImage: "checkmark") }
+                            else { Text(verbatim: track.name) }
                         }
                     }
                 }
@@ -613,7 +638,7 @@ struct Cinema: View {
         } label: {
             Image(systemName: "captions.bubble").frame(width: 40, height: 40)
         }
-        .id(session.selectionRevision)
+        .onAppear { session.loadTracks() }
         .accessibilityLabel("Subtitles")
     }
 }

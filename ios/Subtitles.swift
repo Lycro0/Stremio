@@ -1,4 +1,3 @@
-import AVKit
 import SwiftUI
 
 private struct Cue {
@@ -50,7 +49,7 @@ private struct CaptionFile: Identifiable {
 }
 
 struct ExternalCaptions: View {
-    let player: AVPlayer
+    let time: () -> Double
     let videoID: String
     let mediaType: String
     // The player's own controls open the picker; captions sit higher while the controls are visible.
@@ -83,7 +82,7 @@ struct ExternalCaptions: View {
         ZStack {
             if !cues.isEmpty {
                 TimelineView(.periodic(from: .now, by: 0.12)) { _ in
-                    if let line = caption(at: player.currentTime().seconds) {
+                    if let line = caption(at: time()) {
                         Text(verbatim: line).font(.title3.weight(.semibold)).multilineTextAlignment(.center)
                             .foregroundColor(.white).shadow(color: .black, radius: 2)
                             .padding(.horizontal, 8).padding(.vertical, 4).background(.black.opacity(0.55))
