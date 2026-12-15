@@ -2,6 +2,7 @@ import SwiftUI
 import AVKit
 
 @main struct OLED: App {
+    @StateObject var discord = DiscordPresence()
     @StateObject var profile = Profile()
     var body: some Scene {
         WindowGroup {
@@ -10,7 +11,7 @@ import AVKit
                 Browse(library:true).tabItem { Label("Library",systemImage:"rectangle.stack") }
                 Account().tabItem { Label("Account",systemImage:"person.crop.circle") }
             }
-            .environmentObject(profile)
+            .environmentObject(profile).environmentObject(discord)
             .preferredColorScheme(.dark)
             .tint(Color(red:0.98,green:0.16,blue:0.24))
         }
@@ -84,6 +85,7 @@ struct Browse: View {
 }
 
 struct Account: View {
+    @EnvironmentObject var discord: DiscordPresence
     @EnvironmentObject var profile: Profile
     @State private var email = ""
     @State private var password = ""
@@ -97,7 +99,7 @@ struct Account: View {
                         Label("Signed in",systemImage:"checkmark.circle.fill")
                         Text("\(profile.library.count) titles · \(profile.addons.count) stream add-ons")
                         Button("Refresh library") { Task { await profile.refresh() } }
-                        Button("Sign out",role:.destructive) { profile.logout() }
+                        Button("Sign out",role:.destructive) { discord.disconnect(); profile.logout() }
                     } else {
                         TextField("Email",text:$email).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
                         SecureField("Password",text:$password)
@@ -110,6 +112,23 @@ struct Account: View {
                         Text("Your session stays in memory until you sign out or the app closes.").font(.footnote).foregroundStyle(.secondary)
                     }
                     if !profile.error.isEmpty { Text(profile.error).foregroundColor(.red) }
+                }
+                Section {
+                    switch discord.status {
+                    case 1:
+                        ProgressView("Connecting to Discord")
+                        Button("Cancel") { discord.disconnect() }
+                    case 2, 4:
+                        Label(discord.status == 2 ? "Sharing on Discord" : "Discord rejected an update", systemImage:"person.2.fill")
+                        Button("Stop sharing and disconnect",role:.destructive) { discord.disconnect() }
+                    case 5:
+                        Text("Discord framework unavailable. Check your signed IPA.")
+                    default:
+                        if discord.status == 3 { Text("Couldn’t connect to Discord. Please try again.") }
+                        Button("Link Discord and share playback") { discord.link() }
+                    }
+                } header: { Text("Discord Rich Presence") } footer: {
+                    Text("While linked, your profile can show the title, episode and playback time. Sharing is optional and lasts for this session.")
                 }
                 Section("Open a video") {
                     TextField("HTTPS video or HLS link", text:$direct).keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)

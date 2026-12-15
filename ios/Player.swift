@@ -5,10 +5,11 @@ extension Notification.Name {
     static let oledPlayback = Notification.Name("net.lycro.stremiooled.playback")
 }
 
-// Only the media ID travels with the event. Add-on URLs may contain credentials.
+// Only catalog metadata travels with the event. Add-on URLs may contain credentials.
 struct PlaybackSnapshot {
     enum Phase { case playing, paused, buffering, stopped }
     let videoID: String?
+    let mediaTitle: String
     let position: Double
     let duration: Double?
     let rate: Float
@@ -18,6 +19,7 @@ struct PlaybackSnapshot {
 private final class PlaybackSession: ObservableObject {
     let player: AVPlayer
     let videoID: String?
+    let mediaTitle: String
     private var resumeKey: String? { videoID.map { "resume." + $0 } }
     private var periodic: Any?
     private var observations: [NSKeyValueObservation] = []
@@ -25,7 +27,8 @@ private final class PlaybackSession: ObservableObject {
     private var completed = false
     @Published var failed = false
 
-    init(source: Source, videoID: String?) {
+    init(source: Source, videoID: String?, mediaTitle: String) {
+        self.mediaTitle = mediaTitle
         self.videoID = videoID
         player = AVPlayer(url: source.url)
     }
@@ -75,7 +78,7 @@ private final class PlaybackSession: ObservableObject {
         else if player.timeControlStatus == .playing { phase = .playing }
         else if player.timeControlStatus == .paused { phase = .paused }
         else { phase = .buffering }
-        let event = PlaybackSnapshot(videoID: videoID, position: time.isFinite ? time : 0,
+        let event = PlaybackSnapshot(videoID: videoID, mediaTitle: mediaTitle, position: time.isFinite ? time : 0,
             duration: total.isFinite && total > 0 ? total : nil, rate: player.rate, phase: phase)
         NotificationCenter.default.post(name: .oledPlayback, object: event)
     }
@@ -113,8 +116,8 @@ struct Cinema: View {
     @StateObject private var session: PlaybackSession
     private let onEnd: () -> Void
 
-    init(source: Source, videoID: String?, onEnd: @escaping () -> Void) {
-        _session = StateObject(wrappedValue: PlaybackSession(source: source, videoID: videoID))
+    init(source: Source, videoID: String?, mediaTitle: String = "Video", onEnd: @escaping () -> Void) {
+        _session = StateObject(wrappedValue: PlaybackSession(source: source, videoID: videoID, mediaTitle: mediaTitle))
         self.onEnd = onEnd
     }
 

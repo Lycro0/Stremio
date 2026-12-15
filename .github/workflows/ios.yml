@@ -20,6 +20,7 @@ jobs:
           path: StremioOLED.ipa
           if-no-files-found: error
   release:
+    if: false # Bootstrap the signed-framework packaging input separately.
     needs: iphone
     runs-on: ubuntu-latest
     permissions:

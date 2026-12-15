@@ -17,6 +17,11 @@ struct Detail: View {
 
     private var seasons: [Int] { Set(episodes.map(\.season)).sorted() }
 
+    private var presenceTitle: String {
+        guard title.type == "series", let episode = selected else { return title.name }
+        return "\(title.name) · S\(episode.season) E\(episode.number) · \(episode.name)"
+    }
+
     var body: some View {
         List {
             HStack(spacing: 18) {
@@ -80,7 +85,7 @@ struct Detail: View {
             }
         }
         .fullScreenCover(item: $playing, onDismiss: advance) { source in
-            Cinema(source: source, videoID: selected?.id) {
+            Cinema(source: source, videoID: selected?.id, mediaTitle: presenceTitle) {
                 finished = source
                 playing = nil
             }
