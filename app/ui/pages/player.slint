@@ -1160,24 +1160,15 @@ export component PlayerPage inherits Rectangle {
             clicked => { root.skip-segment(); }
         }
 
-        HorizontalLayout {
-            alignment: center;
-            spacing: 8px;
-
-            Image {
-                source: @image-url("../assets/images/icons/chevron-forward.svg");
-                width: 18px;
-                height: 18px;
-                colorize: Theme.text-primary;
-            }
-
-            Text {
-                text: root.skip-button-label;
-                color: Theme.text-primary;
-                font-size: 14px;
-                font-weight: 600;
-                vertical-alignment: center;
-            }
+        Text {
+            width: 100%;
+            height: 100%;
+            text: root.skip-button-label;
+            color: Theme.text-primary;
+            font-size: 14px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
     }
 
