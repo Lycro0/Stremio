@@ -322,7 +322,9 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
 
     func selectAudio(_ index: Int32) {
         guard let player = layer?.player, audioSource.indices.contains(Int(index)) else { return }
-        player.select(track: audioSource[Int(index)])
+        // Open the existential so select(track:) gets a concrete type.
+        func pick<T: MediaPlayerTrack>(_ track: T) { player.select(track: track) }
+        pick(audioSource[Int(index)])
         currentAudio = index
     }
 
