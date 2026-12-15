@@ -293,7 +293,7 @@ pub fn start_event_loop(
                                 }
                             }
                             Ok(RuntimeEvent::CoreEvent(event)) => {
-                                handle_core_event(event, &ui_weak);
+                                handle_core_event(event, &ui_weak, &runtime);
                             }
                             Err(_) => break,
                         }
@@ -1037,13 +1037,20 @@ pub fn start_event_loop(
                         "core state projected and queued"
                     );
                 }
-                RuntimeEvent::CoreEvent(event) => handle_core_event(event, &ui_weak),
+                RuntimeEvent::CoreEvent(event) => handle_core_event(event, &ui_weak, &runtime),
             }
         }
     });
 }
 
-fn handle_core_event(event: Event, ui_weak: &slint::Weak<MainWindow>) {
+fn handle_core_event(
+    event: Event,
+    ui_weak: &slint::Weak<MainWindow>,
+    runtime: &Runtime<DesktopEnv, AppModel>,
+) {
+    if let Ok(model) = runtime.model() {
+        crate::trakt_scrobble::forward(&event, &model);
+    }
     if let Event::Error { error, .. } = &event {
         tracing::warn!("core error event received");
         let ui_weak = ui_weak.clone();

@@ -6,6 +6,20 @@ struct Addon: Identifiable {
     let manifest: URL?
     let resources: [String]
     let catalogs: [Catalog]
+    /// Extra manifest metadata for the add-ons screen (additive).
+    let addonID: String
+    let version: String
+    let summary: String
+    let logo: URL?
+    let transportUrl: String
+    let configurable: Bool
+    let isProtected: Bool
+    let isOfficial: Bool
+    /// Configure page (`…/configure`) for configurable add-ons with an https transport.
+    var configureURL: URL? {
+        guard configurable, let manifest else { return nil }
+        return manifest.deletingLastPathComponent().appendingPathComponent("configure")
+    }
     private struct Rule {
         let name: String
         let types: [String]
@@ -42,6 +56,16 @@ struct Addon: Identifiable {
            url.host != nil, url.lastPathComponent == "manifest.json" {
             manifest = url
         } else { manifest = nil }
+        addonID = data["id"] as? String ?? ""
+        version = data["version"] as? String ?? ""
+        summary = data["description"] as? String ?? ""
+        if let raw = data["logo"] as? String, let url = URL(string:raw), url.scheme == "https" { logo = url } else { logo = nil }
+        transportUrl = record["transportUrl"] as? String ?? ""
+        let hints = data["behaviorHints"] as? API.Object ?? [:]
+        configurable = hints["configurable"] as? Bool ?? false
+        let flags = record["flags"] as? API.Object ?? [:]
+        isProtected = flags["protected"] as? Bool ?? false
+        isOfficial = flags["official"] as? Bool ?? false
         catalogs = (data["catalogs"] as? [API.Object] ?? []).compactMap(Catalog.init)
         rules = (data["resources"] as? [Any] ?? []).compactMap { item -> Rule? in
             let full = item as? API.Object

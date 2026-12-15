@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import UIKit
 
 @MainActor final class DiscordPresence: ObservableObject {
     @Published private(set) var status = Int(OLEDStatus())
@@ -35,14 +36,65 @@ import Combine
             }
     }
 
+    /// Redirect registered under CFBundleURLTypes (Info.plist) and in the Discord app's OAuth2 redirects.
+    static let redirect = "discord-1582453668991602903:/authorize/callback"
+    private static let clientID = "1582453668991602903"
+    private var state: String?
+
+    /// Opens Discord authorization outside the app (Discord app if installed, otherwise Safari),
+    /// so the user picks the account they are actually signed into there.
     func link() {
         sent = nil
-        OLEDLink()
+        var challenge = [CChar](repeating: 0, count: 2048)
+        var scopes = [CChar](repeating: 0, count: 2048)
+        let ok = OLEDBeginLink(&challenge, &scopes, challenge.count)
         status = Int(OLEDStatus())
-        publish()
+        guard ok == 1 else { return }
+        let nonce = UUID().uuidString
+        state = nonce
+        var parts = URLComponents(string: "https://discord.com/oauth2/authorize")!
+        parts.queryItems = [
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "client_id", value: Self.clientID),
+            URLQueryItem(name: "scope", value: String(cString: scopes)),
+            URLQueryItem(name: "redirect_uri", value: Self.redirect),
+            URLQueryItem(name: "code_challenge", value: String(cString: challenge)),
+            URLQueryItem(name: "code_challenge_method", value: "S256"),
+            URLQueryItem(name: "state", value: nonce),
+            URLQueryItem(name: "prompt", value: "consent")
+        ]
+        guard let url = parts.url else { fail(); return }
+        UIApplication.shared.open(url) { [weak self] opened in
+            if !opened { Task { @MainActor in self?.fail() } }
+        }
+    }
+
+    /// Call from .onOpenURL. Returns true if the URL was the Discord OAuth2 callback.
+    @discardableResult
+    func handle(url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "discord-\(Self.clientID)",
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+        else { return false }
+        let value = { (name: String) -> String? in items.first(where: { $0.name == name })?.value }
+        guard let expected = state, value("state") == expected else { return true }
+        state = nil
+        if let code = value("code"), !code.isEmpty {
+            OLEDFinishLink(code, Self.redirect)
+        } else {
+            OLEDFailLink()
+        }
+        status = Int(OLEDStatus())
+        return true
+    }
+
+    private func fail() {
+        state = nil
+        OLEDFailLink()
+        status = Int(OLEDStatus())
     }
 
     func disconnect() {
+        state = nil
         if sent != nil { OLEDClear() }
         sent = nil
         OLEDDisconnect()
@@ -64,8 +116,17 @@ import Combine
         }
     }
 
+    /// Settings toggle; when off, playback isn't shared even while linked.
+    static let sharingKey = "discordShareplayback"
+    private var sharing: Bool { UserDefaults.standard.object(forKey: Self.sharingKey) as? Bool ?? true }
+
+    func sharingChanged() {
+        if sharing { sent = nil; publish() }
+        else { if sent != nil { OLEDClear() }; sent = nil }
+    }
+
     private func publish() {
-        guard status == 2 || status == 4, let (snapshot, date) = latest else { return }
+        guard sharing, status == 2 || status == 4, let (snapshot, date) = latest else { return }
         var title = snapshot.mediaTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         while title.utf8.count > 128 { title.removeLast() }
         if title.count < 2 { title = title.isEmpty ? "Video" : "Watching " + title }

@@ -1,6 +1,9 @@
 #pragma once
 #include <stdint.h>
-void OLEDLink(void);
+#include <stddef.h>
+int OLEDBeginLink(char *challengeOut, char *scopesOut, size_t capacity);
+void OLEDFinishLink(const char *code, const char *redirect);
+void OLEDFailLink(void);
 void OLEDDisconnect(void);
 int OLEDStatus(void);
 void OLEDRun(void);

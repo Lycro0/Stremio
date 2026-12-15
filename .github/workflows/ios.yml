@@ -28,9 +28,44 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: iPhone
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          persist-credentials: false
       - name: Publish unsigned phone build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum StremioOLED.ipa > SHA256SUMS.txt
-          gh release create "ios-preview-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT" --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --prerelease --title "Stremio OLED for iPhone Â· Preview $GITHUB_RUN_NUMBER" --notes "Unsigned for sideloading on iOS 16+. Supports direct HTTPS playback. Sign with your own compatible provisioning profile. Includes Discord Social SDK 1.11.25595. Sign embedded frameworks too. Link Discord from Account to share playback. Browse your installed providers under Add-ons." StremioOLED.ipa SHA256SUMS.txt
+          tag="ios-preview-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
+          gh release create "$tag" --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --prerelease --title "Stremio OLED for iPhone · Preview $GITHUB_RUN_NUMBER" --notes "Unsigned for sideloading on iOS 16+. Install with AltStore/SideStore using the source below, or sign it yourself (sign embedded frameworks too). Includes Discord Social SDK 1.11.25595. AltStore source: https://github.com/$GITHUB_REPOSITORY/releases/download/altstore/altstore.json" StremioOLED.ipa SHA256SUMS.txt
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+      - name: Update AltStore / SideStore source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's#.*<key>CFBundleShortVersionString</key><string>\([^<]*\)</string>.*#\1#p' src/ios/Info.plist)
+          export VERSION="$version" SIZE=$(stat -c %s StremioOLED.ipa) SHA=$(cut -d' ' -f1 SHA256SUMS.txt) \
+            DATE=$(date -u +%Y-%m-%d) URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/StremioOLED.ipa" \
+            SOURCE="https://github.com/$GITHUB_REPOSITORY/releases/download/altstore/altstore.json" \
+            ICON="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/app/ui/assets/images/app_icon.png"
+          python3 - <<'PY'
+          import json, os
+          e = os.environ
+          v = {"version": e["VERSION"], "buildVersion": e["GITHUB_RUN_NUMBER"], "date": e["DATE"],
+               "localizedDescription": "Preview build " + e["GITHUB_RUN_NUMBER"], "downloadURL": e["URL"],
+               "size": int(e["SIZE"]), "sha256": e["SHA"], "minOSVersion": "16.0"}
+          app = {"name": "Stremio OLED", "bundleIdentifier": "net.lycro.stremiooled", "developerName": "Lycro0",
+                 "subtitle": "Stremio with an OLED theme and Discord presence",
+                 "localizedDescription": "Personal Stremio client for iPhone.", "iconURL": e["ICON"],
+                 "tintColor": "FA293D", "category": "entertainment", "screenshots": [], "versions": [v],
+                 "version": v["version"], "versionDate": v["date"], "versionDescription": v["localizedDescription"],
+                 "downloadURL": v["downloadURL"], "size": v["size"], "minOSVersion": "16.0",
+                 "appPermissions": {"entitlements": [], "privacy": {}}}
+          src = {"name": "Stremio OLED", "identifier": "net.lycro.stremiooled.source", "sourceURL": e["SOURCE"],
+                 "iconURL": e["ICON"], "tintColor": "FA293D", "apps": [app], "news": []}
+          json.dump(src, open("altstore.json", "w"), indent=2)
+          PY
+          gh release view altstore --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create altstore --repo "$GITHUB_REPOSITORY" --prerelease --title "AltStore source" --notes "Add this URL in AltStore/SideStore: $SOURCE"
+          gh release upload altstore altstore.json --clobber --repo "$GITHUB_REPOSITORY"

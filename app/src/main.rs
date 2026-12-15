@@ -38,6 +38,7 @@ use stremio_core::{
 use core_env::DesktopEnv;
 
 pub mod backup;
+mod trakt_scrobble;
 mod color_picker;
 pub mod community_addons;
 mod config;

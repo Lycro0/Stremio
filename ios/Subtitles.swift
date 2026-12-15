@@ -53,8 +53,10 @@ struct ExternalCaptions: View {
     let player: AVPlayer
     let videoID: String
     let mediaType: String
+    // The player's own controls open the picker; captions sit higher while the controls are visible.
+    @Binding var showing: Bool
+    var lifted = false
     @EnvironmentObject private var profile: Profile
-    @State private var showing = false
     @State private var cues: [Cue] = []
     @State private var tracks: [CaptionFile] = []
     @State private var provider: URL?
@@ -78,31 +80,30 @@ struct ExternalCaptions: View {
     }
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        ZStack {
             if !cues.isEmpty {
                 TimelineView(.periodic(from: .now, by: 0.12)) { _ in
                     if let line = caption(at: player.currentTime().seconds) {
-                        Text(verbatim: line).font(.headline).multilineTextAlignment(.center)
-                            .foregroundColor(.white).padding(6).background(.black.opacity(0.8))
-                            .cornerRadius(6).padding(.horizontal).padding(.bottom, 72)
+                        Text(verbatim: line).font(.title3.weight(.semibold)).multilineTextAlignment(.center)
+                            .foregroundColor(.white).shadow(color: .black, radius: 2)
+                            .padding(.horizontal, 8).padding(.vertical, 4).background(.black.opacity(0.55))
+                            .cornerRadius(6).padding(.horizontal, 24).padding(.bottom, lifted ? 120 : 28)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                            .animation(.easeInOut(duration: 0.2), value: lifted)
                     }
-                }.allowsHitTesting(false)
-            }
-            if !providers.isEmpty || !cues.isEmpty {
-                Button { showing = true } label: {
-                    Image(systemName: "captions.bubble.fill").font(.title2)
-                        .foregroundColor(cues.isEmpty ? .white : .red)
-                        .padding(8).background(.black.opacity(0.65), in: Circle())
-                }.accessibilityLabel("Add-on subtitles").padding()
+                }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        .allowsHitTesting(false)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(isPresented: $showing, onDismiss: { selected = nil; provider = nil; tracks = []; message = ""; loading = false }) {
             NavigationStack {
                 List {
                     Button("Turn off add-on subtitles") { cues = []; showing = false }
                     Section("Choose a provider") {
+                        if providers.isEmpty {
+                            Text("No installed add-on provides subtitles for this title.").foregroundColor(.secondary)
+                        }
                         ForEach(providers) { addon in
                             Button(addon.name) { provider = addon.manifest }
                         }

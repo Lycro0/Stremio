@@ -25,6 +25,7 @@ typedef void (*Token)(Handle *, Text, Text, int, int32_t, Text, void *);
  X(void, AuthorizationCodeVerifier_Challenge, (Handle *, Handle *)) \
  X(void, AuthorizationCodeVerifier_Verifier, (Handle *, Text *)) \
  X(void, AuthorizationCodeVerifier_Drop, (Handle *)) \
+ X(void, AuthorizationCodeChallenge_Challenge, (Handle *, Text *)) \
  X(void, AuthorizationCodeChallenge_Drop, (Handle *)) \
  X(void, AuthorizationArgs_Init, (Handle *)) \
  X(void, AuthorizationArgs_SetClientId, (Handle *, uint64_t)) \
@@ -60,6 +61,7 @@ static int phase;
 static bool connecting;
 static uintptr_t generation, publication;
 static time_t deadline;
+static void dropVerifier(void);
 static bool loadSDK(void) {
     if (client.opaque) return true;
     void *lib = dlopen("@executable_path/Frameworks/discord_partner_sdk.framework/discord_partner_sdk", RTLD_NOW | RTLD_LOCAL);
@@ -70,6 +72,9 @@ static bool loadSDK(void) {
     if (!client.opaque) return false;
     Client_SetApplicationId(&client, appID);
     return true;
+}
+static Text textValue(const char *value) {
+    return (Text){(uint8_t *)value, strlen(value)};
 }
 static bool success(Handle *result) {
     bool ok = ClientResult_Successful(result);
@@ -87,51 +92,63 @@ static void exchanged(Handle *result, Text access, Text refresh, int kind,
                       int32_t expires, Text scopes, void *user) {
     bool ok = success(result);
     if ((uintptr_t)user == generation) {
+        dropVerifier();
         if (ok) Client_UpdateToken(&client, kind, access, activated, NULL, user);
         else phase = 3;
     }
     Free(access.ptr); Free(refresh.ptr); Free(scopes.ptr);
 }
-typedef struct { uintptr_t id; Text verifier; } Request;
-static void releaseRequest(void *data) {
-    Request *request = data;
-    Free(request->verifier.ptr);
-    free(request);
+// External-browser OAuth2 (PKCE). The SDK's in-app Client_Authorize used an
+// embedded session that could pick up the wrong signed-in Discord account, so
+// Swift opens the authorize URL in Safari / the Discord app and hands the code
+// back through OLEDFinishLink. Only the verifier stays here.
+static Text pendingVerifier;
+static bool exchanging;
+static void dropVerifier(void) {
+    exchanging = false;
+    if (pendingVerifier.ptr) Free(pendingVerifier.ptr);
+    pendingVerifier = (Text){0};
 }
-static void authorized(Handle *result, Text code, Text redirect, void *user) {
-    Request *request = user;
-    bool ok = success(result);
-    if (generation == request->id) {
-        if (ok) Client_GetToken(&client, appID, code, request->verifier, redirect,
-                                exchanged, NULL, (void *)generation);
-        else phase = 3;
-    }
-    Free(code.ptr); Free(redirect.ptr);
+static bool copyText(Text value, char *out, size_t capacity) {
+    if (!value.ptr || value.length + 1 > capacity) return false;
+    memcpy(out, value.ptr, value.length);
+    out[value.length] = 0;
+    return true;
 }
-void OLEDLink(void) {
-    if (phase == 1 || phase == 2 || phase == 4) return;
-    if (!loadSDK()) { phase = 5; return; }
-    Request *request = calloc(1, sizeof(*request));
-    if (!request) { phase = 3; return; }
-    request->id = ++generation;
-    phase = 1;
+int OLEDBeginLink(char *challengeOut, char *scopesOut, size_t capacity) {
+    if (phase == 2 || phase == 4) return 0;
+    if (!loadSDK()) { phase = 5; return 0; }
+    ++generation;
+    dropVerifier();
     connecting = false;
-    deadline = time(NULL) + 180;
-    Handle args = {0}, verifier = {0}, challenge = {0};
-    Text scopes = {0};
+    Handle verifier = {0}, challenge = {0};
+    Text scopes = {0}, code = {0};
     Client_GetDefaultPresenceScopes(&scopes);
     Client_CreateAuthorizationCodeVerifier(&client, &verifier);
-    AuthorizationCodeVerifier_Verifier(&verifier, &request->verifier);
+    AuthorizationCodeVerifier_Verifier(&verifier, &pendingVerifier);
     AuthorizationCodeVerifier_Challenge(&verifier, &challenge);
-    AuthorizationArgs_Init(&args);
-    AuthorizationArgs_SetClientId(&args, appID);
-    AuthorizationArgs_SetScopes(&args, scopes);
-    AuthorizationArgs_SetCodeChallenge(&args, &challenge);
-    Client_Authorize(&client, &args, authorized, releaseRequest, request);
-    AuthorizationArgs_Drop(&args);
+    AuthorizationCodeChallenge_Challenge(&challenge, &code);
+    bool ok = pendingVerifier.ptr && copyText(code, challengeOut, capacity)
+           && copyText(scopes, scopesOut, capacity);
     AuthorizationCodeChallenge_Drop(&challenge);
     AuthorizationCodeVerifier_Drop(&verifier);
-    Free(scopes.ptr);
+    Free(code.ptr); Free(scopes.ptr);
+    if (!ok) { dropVerifier(); phase = 3; return 0; }
+    phase = 1;
+    deadline = time(NULL) + 300;
+    return 1;
+}
+void OLEDFinishLink(const char *code, const char *redirect) {
+    if (phase != 1 || exchanging || !pendingVerifier.ptr || !client.opaque) return;
+    deadline = time(NULL) + 120;
+    Client_GetToken(&client, appID, textValue(code), pendingVerifier, textValue(redirect),
+                    exchanged, NULL, (void *)generation);
+    exchanging = true;
+}
+void OLEDFailLink(void) {
+    ++generation;
+    dropVerifier();
+    if (phase == 1) phase = 3;
 }
 int OLEDStatus(void) { return phase; }
 void OLEDRun(void) {
@@ -153,6 +170,7 @@ void OLEDClear(void) {
 }
 void OLEDDisconnect(void) {
     ++generation;
+    dropVerifier();
     OLEDClear();
     if (client.opaque) Client_Disconnect(&client);
     phase = 0;
@@ -162,9 +180,6 @@ static void published(Handle *result, void *user) {
     bool ok = success(result);
     if ((uintptr_t)user == publication && (phase == 2 || phase == 4))
         phase = ok ? 2 : 4;
-}
-static Text textValue(const char *value) {
-    return (Text){(uint8_t *)value, strlen(value)};
 }
 void OLEDUpdate(const char *details, const char *state, int64_t startMS, int64_t endMS) {
     if (phase != 2 && phase != 4) return;

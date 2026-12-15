@@ -15,6 +15,48 @@ struct Title: Identifiable, Hashable {
     }
 }
 
+/// A library item with watch progress, parsed from `datastoreGet` (collection `libraryItem`).
+struct LibraryEntry: Identifiable, Hashable {
+    let id: String, type: String, name: String
+    let poster: URL?
+    /// Milliseconds, as stored by Stremio.
+    let timeOffset: Double, duration: Double
+    let videoId: String?
+    let lastWatched: Date?
+    let removed: Bool
+    /// 0...1 watch progress, or 0 when unknown.
+    var progress: Double { duration > 0 ? min(max(timeOffset / duration, 0), 1) : 0 }
+    var title: Title? {
+        var obj: [String:Any] = ["id":id,"type":type,"name":name]
+        if let poster { obj["poster"] = poster.absoluteString }
+        return Title(obj)
+    }
+    init?(_ obj: [String:Any]) {
+        guard let id = (obj["_id"] ?? obj["id"]) as? String, !id.isEmpty,
+              let type = obj["type"] as? String,
+              let name = obj["name"] as? String else { return nil }
+        func number(_ value: Any?) -> Double { (value as? NSNumber)?.doubleValue ?? 0 }
+        let state = obj["state"] as? [String:Any] ?? [:]
+        self.id = id
+        self.type = type
+        self.name = name
+        poster = (obj["poster"] as? String).flatMap { URL(string: $0) }
+        timeOffset = number(state["timeOffset"])
+        duration = number(state["duration"])
+        let video = state["video_id"] as? String
+        videoId = (video?.isEmpty ?? true) ? nil : video
+        lastWatched = (state["lastWatched"] as? String).flatMap(LibraryEntry.parseDate)
+        removed = obj["removed"] as? Bool ?? false
+    }
+    static func parseDate(_ text: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: text) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: text)
+    }
+}
+
 struct Episode: Identifiable {
     let id: String, name: String
     let season: Int, number: Int
@@ -109,6 +151,68 @@ enum API {
     }
 }
 
+extension API {
+    static let communityCollection = URL(string: "https://api.strem.io/addonscollection.json")!
+
+    /// Like `fetch`, but accepts any top-level JSON (e.g. arrays).
+    static func fetchJSON(_ url: URL) async throws -> Any {
+        guard url.scheme == "https" else { throw URLError(.unsupportedURL) }
+        let (data,response) = try await session.data(for: URLRequest(url: url, timeoutInterval: 18))
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        return try JSONSerialization.jsonObject(with: data)
+    }
+
+    /// All library entries, removed ones included; see `libraryItems` for the filtered list.
+    static func parseLibrary(_ items: [Object]) -> [LibraryEntry] { items.compactMap(LibraryEntry.init) }
+
+    /// Non-removed library entries, most recently watched first.
+    static func libraryItems(authKey: String) async throws -> [LibraryEntry] {
+        let items = try await account("datastoreGet",["authKey":authKey,"collection":"libraryItem","ids":[],"all":true]) as? [Object] ?? []
+        return parseLibrary(items).filter { !$0.removed }.sorted {
+            ($0.lastWatched ?? .distantPast) > ($1.lastWatched ?? .distantPast)
+        }
+    }
+
+    static func addonRecords(authKey: String) async throws -> [Object] {
+        let collection = try await account("addonCollectionGet",["type":"AddonCollectionGet","authKey":authKey,"update":true]) as? Object
+        guard let records = collection?["addons"] as? [Object] else { throw URLError(.cannotParseResponse) }
+        return records
+    }
+
+    static func setAddonRecords(authKey: String, _ records: [Object]) async throws {
+        _ = try await account("addonCollectionSet",["type":"AddonCollectionSet","authKey":authKey,"addons":records])
+    }
+
+    /// Community add-on records (`{transportUrl, manifest, flags}`), the same shape as the account collection.
+    static func communityRecords() async throws -> [Object] {
+        let json = try await fetchJSON(communityCollection)
+        if let list = json as? [Object] { return parseRecordList(list) }
+        if let obj = json as? Object, let list = obj["addons"] as? [Object] { return parseRecordList(list) }
+        throw URLError(.cannotParseResponse)
+    }
+
+    static func parseRecordList(_ list: [Object]) -> [Object] {
+        list.filter { $0["manifest"] is Object && $0["transportUrl"] is String }
+    }
+
+    /// Accepts `stremio://` or `https://` manifest links; returns the https manifest URL.
+    static func normalizeManifestURL(_ raw: String) -> URL? {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.lowercased().hasPrefix("stremio://") { text = "https://" + String(text.dropFirst("stremio://".count)) }
+        guard let url = URL(string: text), url.scheme == "https", url.host != nil else { return nil }
+        return url.lastPathComponent == "manifest.json" ? url : url.appendingPathComponent("manifest.json")
+    }
+
+    /// Downloads a manifest and builds an installable collection record.
+    static func addonRecord(manifestURL: URL) async throws -> Object {
+        let manifest = try await fetch(manifestURL)
+        guard manifest["id"] is String, manifest["name"] is String else { throw URLError(.cannotParseResponse) }
+        return ["transportUrl":manifestURL.absoluteString,"transportName":"http","manifest":manifest,"flags":Object()]
+    }
+}
+
 @MainActor final class Profile: ObservableObject {
     @Published var library = [Title]()
     @Published private(set) var installed = [Addon]()
@@ -117,6 +221,38 @@ enum API {
     @Published var error = ""
     @Published var busy = false
     private var key: String?
+    /// Raw collection records, parallel to `installed`.
+    private var records = [API.Object]()
+    var authKey: String? { key }
+
+    func isInstalled(transportUrl: String) -> Bool { installed.contains { $0.transportUrl == transportUrl } }
+
+    /// Installs a record (from `API.addonRecord` or `API.communityRecords`) and syncs the account.
+    func install(record: API.Object) async throws {
+        guard let token = key, let url = record["transportUrl"] as? String else { throw URLError(.userAuthenticationRequired) }
+        guard !isInstalled(transportUrl: url) else { return }
+        let updated = records + [record]
+        try await API.setAddonRecords(authKey: token, updated)
+        guard token == key else { return }
+        records = updated
+        installed = updated.map(Addon.init)
+    }
+
+    func install(manifestURL: URL) async throws {
+        try await install(record: try await API.addonRecord(manifestURL: manifestURL))
+    }
+
+    func uninstall(_ addon: Addon) async throws {
+        guard let token = key else { throw URLError(.userAuthenticationRequired) }
+        guard !addon.isProtected, let index = installed.firstIndex(where: { $0.id == addon.id }),
+              index < records.count else { return }
+        var updated = records
+        updated.remove(at: index)
+        try await API.setAddonRecords(authKey: token, updated)
+        guard token == key else { return }
+        records = updated
+        installed = updated.map(Addon.init)
+    }
     func login(_ email:String, _ password:String) async {
         guard !busy else { return }
         busy = true
@@ -136,6 +272,7 @@ enum API {
             let collection = try await API.account("addonCollectionGet",["type":"AddonCollectionGet","authKey":token,"update":true]) as? API.Object
             guard token == key else { return }
             guard let records = collection?["addons"] as? [API.Object] else { throw URLError(.cannotParseResponse) }
+            self.records = records
             installed = records.map(Addon.init)
             let items = try await API.account("datastoreGet",["authKey":token,"collection":"libraryItem","ids":[],"all":true]) as? [API.Object] ?? []
             guard token == key else { return }
@@ -149,6 +286,7 @@ enum API {
         signedIn = false
         library = []
         installed = []
+        records = []
         error = ""
         if let old { Task { _ = try? await API.account("logout",["authKey":old,"type":"Logout"]) } }
     }

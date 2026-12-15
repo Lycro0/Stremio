@@ -663,11 +663,23 @@ impl Env for DesktopEnv {
     }
 
     fn analytics_context(
-        _ctx: &Ctx,
-        _streaming_server: &StreamingServer,
-        _path: &str,
+        ctx: &Ctx,
+        streaming_server: &StreamingServer,
+        path: &str,
     ) -> serde_json::Value {
-        serde_json::Value::Null
+        // Same keys (camelCase) as stremio-core-web's AnalyticsContext.
+        serde_json::json!({
+            "appType": "stremio-native",
+            "appVersion": env!("CARGO_PKG_VERSION"),
+            "serverVersion": streaming_server
+                .settings
+                .ready()
+                .map(|settings| settings.server_version.to_owned()),
+            "shellVersion": env!("CARGO_PKG_VERSION"),
+            "systemLanguage": "en",
+            "appLanguage": ctx.profile.settings.interface_language.to_owned(),
+            "url": path,
+        })
     }
 
     #[cfg(debug_assertions)]
