@@ -1,0 +1,114 @@
+
+name: Windows OLED release
+
+on:
+  push:
+    tags: ["v*"]
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: 10
+  CARGO_HTTP_MULTIPLEXING: false
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-2022
+    permissions:
+      contents: read
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-07-31
+          targets: x86_64-pc-windows-msvc
+      - name: Provide libclang for autocxx bindings
+        shell: pwsh
+        run: |
+          $url = "https://api.nuget.org/v3-flatcontainer/libclang.runtime.win-x64/20.1.2/libclang.runtime.win-x64.20.1.2.nupkg"
+          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP/clang.zip"
+          Expand-Archive "$env:RUNNER_TEMP/clang.zip" "$env:RUNNER_TEMP/clang"
+          "LIBCLANG_PATH=$env:RUNNER_TEMP/clang/runtimes/win-x64/native" >> $env:GITHUB_ENV
+      - name: Restore vcpkg cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            vcpkg_installed
+            !vcpkg_installed/vcpkg/blds
+            !vcpkg_installed/vcpkg/pkgs
+          key: Windows-vcpkg-x86-64-v3-static-md-release-v1-${{ hashFiles('vcpkg.json', 'triplets/**', 'vcpkg-overlays/**') }}
+      - name: Install optimized static libtorrent
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          vcpkg install --triplet=x64-windows-v3-static-md-release --overlay-triplets="$PWD/triplets" --overlay-ports="$PWD/vcpkg-overlays" --x-install-root="$PWD/vcpkg_installed"
+      - name: Save vcpkg cache
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            vcpkg_installed
+            !vcpkg_installed/vcpkg/blds
+            !vcpkg_installed/vcpkg/pkgs
+          key: Windows-vcpkg-x86-64-v3-static-md-release-v1-${{ hashFiles('vcpkg.json', 'triplets/**', 'vcpkg-overlays/**') }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release
+        run: cargo build --locked --release --package stremio-native
+        env:
+          VCPKG_INSTALLED_DIR: ${{ github.workspace }}/vcpkg_installed
+          VCPKGRS_TRIPLET: x64-windows-v3-static-md-release
+          PKG_CONFIG_PATH: ${{ github.workspace }}/vcpkg_installed/x64-windows-v3-static-md-release/lib/pkgconfig
+      - name: Stage app-local MSVC runtime
+        shell: pwsh
+        run: ./scripts/stage_windows_msvc_runtime.ps1 -BuildRoot ./target/release
+      - name: Verify runtime bundle
+        shell: pwsh
+        run: |
+          $root = "target/release"
+          @("stremio-native.exe", "libmpv-2.dll", "licenses/mpv/LICENSE.GPL", "licenses/mpv/LICENSE.LGPL") | ForEach-Object {
+            if (-not (Test-Path (Join-Path $root $_))) { throw "Missing release artifact: $_" }
+          }
+      - name: Locate Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup unavailable" }
+          }
+          if (!(Test-Path $iscc)) { $iscc = (Get-Command ISCC.exe).Source }
+          "ISCC_EXE=$iscc" >> $env:GITHUB_ENV
+      - name: Build installer and updater archive
+        shell: cmd
+        run: |
+          set "SKIP_BUILD=1"
+          call setup\create_setup.cmd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          if-no-files-found: error
+          path: |
+            artifacts/*.exe
+            artifacts/*.zip
+
+  publish:
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+      - name: Publish Windows installer and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum *.exe *.zip > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Stremio Native OLED $GITHUB_REF_NAME" --notes "Unofficial Windows x64 build by Lycro0. Includes OLED Red and playback-synced Discord activity. Run StremioSetup to update your existing Stremio Native installation. Requires AVX2. Installer is unsigned." *.exe *.zip SHA256SUMS.txt
