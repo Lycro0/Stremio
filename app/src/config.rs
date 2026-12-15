@@ -102,10 +102,10 @@ impl Default for ThemeConfig {
         Self {
             active_preset_idx: 0,
             font_family: "Plus Jakarta Sans".to_string(),
-            background: "#0c0b11".to_string(),
-            secondary_background: "#1a173e".to_string(),
-            sidebar_background: "#0f0d2099".to_string(),
-            modal_background: "#0f0d20".to_string(),
+            background: "#000000".to_string(),
+            secondary_background: "#000000".to_string(),
+            sidebar_background: "#000000".to_string(),
+            modal_background: "#111111".to_string(),
             drawer_background: "#00000066".to_string(),
             control_background: "#ffffff0d".to_string(),
             overlay: "#ffffff0d".to_string(),
@@ -113,21 +113,21 @@ impl Default for ThemeConfig {
             overlay_pressed: "#ffffff20".to_string(),
             divider: "#ffffff14".to_string(),
             scrim: "#00000066".to_string(),
-            accent: "#7b5bf5".to_string(),
-            accent_hover: "#9275f7".to_string(),
+            accent: "#e51c33".to_string(),
+            accent_hover: "#ff4054".to_string(),
             success: "#22b365".to_string(),
             warning: "#f6c700".to_string(),
             info: "#1245a6".to_string(),
             danger: "#dc2626".to_string(),
-            focus: "#ffffffe6".to_string(),
-            title_bar: "#15122b".to_string(),
-            card_background: "#151320".to_string(),
-            card_border: "#201e2f".to_string(),
-            text_primary: "#ffffffe6".to_string(),
-            text_secondary: "#ffffff99".to_string(),
-            text_muted: "#ffffff66".to_string(),
-            skeleton_base: "#1a1828".to_string(),
-            skeleton_shimmer: "#2a2838".to_string(),
+            focus: "#ffffff".to_string(),
+            title_bar: "#000000".to_string(),
+            card_background: "#111111".to_string(),
+            card_border: "#303030".to_string(),
+            text_primary: "#ffffff".to_string(),
+            text_secondary: "#ffffffb3".to_string(),
+            text_muted: "#ffffff80".to_string(),
+            skeleton_base: "#141414".to_string(),
+            skeleton_shimmer: "#242424".to_string(),
             saved_colors: [
                 "#10b981", "#3b82f6", "#6366f1", "#8b5cf6", "#d946ef", "#f43f5e", "#ef4444",
                 "#f97316", "#7b5bf5",
@@ -150,7 +150,7 @@ impl Default for ThemeConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            config_version: 3,
+            config_version: 4,
             server_url: "http://127.0.0.1:11470".to_string(),
             active_tab: 0,
             auto_launch_player: true,
@@ -211,6 +211,21 @@ impl AppConfig {
                 self.hover_trailer_preview_delay_ms = DEFAULT_HOVER_PREVIEW_DELAY_MS;
             }
             self.config_version = 3;
+        }
+        if self.config_version < 4 {
+            let theme = &mut self.theme;
+            if theme.active_preset_idx == 0
+                && theme.background.eq_ignore_ascii_case("#0c0b11")
+                && theme.accent.eq_ignore_ascii_case("#7b5bf5")
+                && theme.secondary_background.eq_ignore_ascii_case("#1a173e")
+            {
+                let mut oled = ThemeConfig::default();
+                oled.font_family.clone_from(&theme.font_family);
+                oled.saved_colors.clone_from(&theme.saved_colors);
+                oled.saved_gradients.clone_from(&theme.saved_gradients);
+                *theme = oled;
+            }
+            self.config_version = 4;
         }
         self.config_version != original_version
     }
@@ -342,6 +357,23 @@ pub fn parse_color(hex: &str) -> Option<slint::Color> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn oled_migrates_stock_palette_once_and_preserves_swatches() {
+        let mut config = AppConfig {
+            config_version: 3,
+            ..Default::default()
+        };
+        config.theme.background = "#0c0b11".into();
+        config.theme.secondary_background = "#1a173e".into();
+        config.theme.accent = "#7B5BF5".into();
+        config.theme.saved_colors = vec!["#abcdef".into()];
+        assert!(config.migrate());
+        assert_eq!(config.theme.background, "#000000");
+        assert_eq!(config.theme.accent, "#e51c33");
+        assert_eq!(config.theme.saved_colors, ["#abcdef"]);
+        assert!(!config.migrate());
+    }
+
     fn legacy_config() -> AppConfig {
         let mut config = AppConfig {
             config_version: 0,
@@ -362,9 +394,9 @@ mod tests {
         let mut config = legacy_config();
 
         assert!(config.migrate());
-        assert_eq!(config.config_version, 3);
-        assert_eq!(config.theme.background, "#0c0b11");
-        assert_eq!(config.theme.secondary_background, "#1a173e");
+        assert_eq!(config.config_version, 4);
+        assert_eq!(config.theme.background, "#000000");
+        assert_eq!(config.theme.secondary_background, "#000000");
         assert_eq!(config.theme.success, "#22b365");
     }
 
@@ -374,7 +406,7 @@ mod tests {
         config.theme.accent = "#ff3366".to_string();
 
         assert!(config.migrate());
-        assert_eq!(config.config_version, 3);
+        assert_eq!(config.config_version, 4);
         assert_eq!(config.theme.background, "#08070d");
         assert_eq!(config.theme.accent, "#ff3366");
     }
@@ -390,7 +422,7 @@ mod tests {
         };
 
         assert!(config.migrate());
-        assert_eq!(config.config_version, 3);
+        assert_eq!(config.config_version, 4);
         assert_eq!(
             config.hover_trailer_preview_delay_ms,
             DEFAULT_HOVER_PREVIEW_DELAY_MS
@@ -425,7 +457,7 @@ mod tests {
         assert_eq!(config.theme.background, "#111111");
         assert_eq!(config.theme.accent, "#abcdef");
         assert_eq!(config.theme.drawer_background, "#00000066");
-        assert_eq!(config.theme.text_muted, "#ffffff66");
+        assert_eq!(config.theme.text_muted, "#ffffff80");
     }
 
     #[test]

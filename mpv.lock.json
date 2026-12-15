@@ -15,10 +15,12 @@
   "distribution": {
     "provider": "shinchiro/mpv-winbuild-cmake",
     "repository": "https://github.com/shinchiro/mpv-winbuild-cmake",
-    "release": "20260610",
-    "asset": "mpv-dev-x86_64-v3-20260610-git-304426c.7z",
-    "url": "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20260610/mpv-dev-x86_64-v3-20260610-git-304426c.7z",
-    "sha256": "d4b3d6df9fdb33d5591c4ece7d0cc24d2f7822b298f6a1528595e0ccff7424a6"
+    "release": "20261210",
+    "asset": "mpv-dev-x86_64-v3-20261210-git-afd386480c.7z",
+    "url": "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-x86_64-v3-20261210-git-afd386480c.7z",
+    "sha256": "457fbf56802c446617d5d888068ce38908f614182756a1321e849f0ef4d1e7f3",
+    "runtimeRevision": "afd386480c27e8556e9fdef503a9ca82ab754d4f",
+    "runtimeClientApi": "2.7"
   },
   "headers": {
     "client.h": {
@@ -57,7 +59,7 @@
       "linkName": "mpv",
       "runtimeLibrary": {
         "file": "bin/libmpv-2.dll",
-        "sha256": "ade5cac46cfc397a3d5cd356a968cda7acf0debffb705a16509dafdf93029f5e"
+        "sha256": "8679935fa6652c4f32edad39217c66b47c46e6bf9486154d3fc9db5cb721a43d"
       },
       "importLibrary": {
         "file": "lib/mpv.lib",

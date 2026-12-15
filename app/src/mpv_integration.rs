@@ -303,6 +303,46 @@ struct DiscordActivity {
     end_timestamp: Option<i64>,
 }
 
+impl DiscordActivity {
+    fn matches_playback(&self, other: &Self) -> bool {
+        // Ignore small differences between MPV event delivery and wall time.
+        fn close(a: Option<i64>, b: Option<i64>) -> bool {
+            match (a, b) {
+                (Some(a), Some(b)) => a.abs_diff(b) <= 750,
+                _ => a == b,
+            }
+        }
+        self.state == other.state
+            && self.details == other.details
+            && self.image == other.image
+            && close(self.start_timestamp, other.start_timestamp)
+            && close(self.end_timestamp, other.end_timestamp)
+    }
+}
+
+#[test]
+fn discord_updates_on_episode_seek_and_pause_but_ignores_clock_jitter() {
+    let mut next = DiscordActivity {
+        state: "Watching".into(),
+        details: "Show (1x1)".into(),
+        image: None,
+        start_timestamp: Some(100),
+        end_timestamp: Some(200),
+    };
+    let old = next.clone();
+    next.start_timestamp = Some(101);
+    assert!(old.matches_playback(&next));
+    next.details = "Show (1x2)".into();
+    assert!(!old.matches_playback(&next));
+    next.details.clone_from(&old.details);
+    next.start_timestamp = Some(5000);
+    assert!(!old.matches_playback(&next));
+    next.start_timestamp = None;
+    next.end_timestamp = None;
+    next.state = "Paused".into();
+    assert!(!old.matches_playback(&next));
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ExternalSubtitle {
     url: String,
@@ -392,8 +432,7 @@ struct SessionState {
     load_requested_at: Option<Instant>,
     last_discord_enabled: Option<bool>,
     last_discord_activity: Option<DiscordActivity>,
-    last_discord_projection_at: Option<Instant>,
-    last_discord_paused: Option<bool>,
+    last_discord_sent_at: Option<Instant>,
     // OS media-session throttle: metadata is keyed on (generation, duration, title, image) so
     // it refreshes on an episode switch, duration update, or when metadata/poster arrives.
     last_media_meta_key: Option<(u64, i64, String, Option<String>)>,
@@ -1588,8 +1627,7 @@ impl NativePlaybackBridge {
                 session.cached_video_hash = None;
                 session.load_requested_at = Some(Instant::now());
                 session.last_discord_activity = None;
-                session.last_discord_projection_at = None;
-                session.last_discord_paused = None;
+                session.last_discord_sent_at = None;
                 session.tidb_fetched_id = None;
                 session.tidb_segments.clear();
                 Some((session.playback_generation, url.clone(), start_at))
@@ -3254,6 +3292,67 @@ fn hdr_mode_index(mode: HdrMode) -> i32 {
     }
 }
 
+fn discord_clock(state: &PlaybackState, now_ms: i64) -> (String, Option<i64>, Option<i64>) {
+    let position = state.time.max(0.0);
+    let duration = state.duration.max(0.0);
+    if state.paused || state.buffering || state.seeking {
+        let label = if state.paused {
+            "Paused"
+        } else if state.buffering {
+            "Buffering"
+        } else {
+            "Seeking"
+        };
+        let mut status = format!("{label} at {}", format_discord_time(position as i64));
+        if duration > 0.0 {
+            status.push_str(&format!(" / {}", format_discord_time(duration as i64)));
+        }
+        return (status, None, None);
+    }
+    let speed = if state.speed > 0.0 { state.speed } else { 1.0 };
+    let elapsed_ms = (position * 1000.0 / speed).round() as i64;
+    let remaining_ms = ((duration - position).max(0.0) * 1000.0 / speed).round() as i64;
+    let status = if speed == 1.0 {
+        "Watching".to_owned()
+    } else {
+        format!("Watching at {speed}x")
+    };
+    (
+        status,
+        Some(now_ms - elapsed_ms),
+        (duration > 0.0).then_some(now_ms + remaining_ms),
+    )
+}
+
+#[test]
+fn discord_freezes_and_resumes_from_actual_position() {
+    let mut state = PlaybackState {
+        time: 75.25,
+        duration: 120.0,
+        speed: 1.0,
+        paused: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        discord_clock(&state, 100000),
+        ("Paused at 01:15 / 02:00".into(), None, None)
+    );
+    state.paused = false;
+    assert_eq!(
+        discord_clock(&state, 180000),
+        ("Watching".into(), Some(104750), Some(224750))
+    );
+    state.buffering = true;
+    assert_eq!(discord_clock(&state, 181000).2, None);
+    state.buffering = false;
+    state.time = 90.0;
+    state.speed = 2.0;
+    assert_eq!(
+        discord_clock(&state, 190000),
+        ("Watching at 2x".into(), Some(145000), Some(205000))
+    );
+}
+
 fn format_discord_time(seconds: i64) -> String {
     let hours = seconds / 3600;
     let minutes = (seconds / 60) % 60;
@@ -3295,7 +3394,6 @@ fn project_core_playback_state(
     model: &AppModel,
     duration_secs: i64,
     needs_media_meta: bool,
-    needs_discord_media: bool,
     needs_tidb_request: bool,
     needs_video_hash: bool,
 ) -> CorePlaybackProjection {
@@ -3344,10 +3442,8 @@ fn project_core_playback_state(
         None
     };
 
-    // Built for the OS media session whenever its metadata is stale, and for
-    // Discord on its own cadence. Gating the Discord case on `discord_enabled`
-    // here keeps this off the hot path when Discord is disabled.
-    let media = (needs_media_meta || (needs_discord_media && discord_enabled)).then(|| {
+    // Both integrations use the current title on every loaded playback event.
+    let media = needs_media_meta.then(|| {
         let title = model
             .player
             .selected
@@ -3366,11 +3462,11 @@ fn project_core_playback_state(
                             {
                                 match &video.series_info {
                                     Some(series_info) => format!(
-                                        "{} - {} ({}x{})",
+                                        "{} ({}x{}) - {}",
                                         meta_item.preview.name,
-                                        video.title,
                                         series_info.season,
-                                        series_info.episode
+                                        series_info.episode,
+                                        video.title
                                     ),
                                     None => format!("{} - {}", meta_item.preview.name, video.title),
                                 }
@@ -3449,15 +3545,10 @@ fn dispatch_state_to_core(
     let now = Instant::now();
     let current_time_secs = state.time.round().max(0.0) as i64;
     let duration_secs = state.duration.round().max(0.0) as i64;
-    let (needs_tidb_request, needs_discord_media, needs_media_meta, needs_video_hash) = {
+    let (needs_tidb_request, needs_media_meta, needs_video_hash) = {
         let current = lock_session(session);
         (
             state.loaded && duration_secs > 0 && current.tidb_fetched_id.is_none(),
-            state.loaded
-                && (current
-                    .last_discord_projection_at
-                    .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(5))
-                    || current.last_discord_paused != Some(state.paused)),
             state.loaded,
             !current.video_hash_resolved,
         )
@@ -3468,7 +3559,6 @@ fn dispatch_state_to_core(
             &model,
             duration_secs,
             needs_media_meta,
-            needs_discord_media,
             needs_tidb_request,
             needs_video_hash,
         )
@@ -3537,8 +3627,7 @@ fn dispatch_state_to_core(
             current.last_discord_enabled = Some(discord_enabled);
             if !discord_enabled {
                 current.last_discord_activity = None;
-                current.last_discord_projection_at = None;
-                current.last_discord_paused = None;
+                current.last_discord_sent_at = None;
             }
             Some(discord_enabled)
         }
@@ -3558,28 +3647,8 @@ fn dispatch_state_to_core(
             .as_ref()
             .and_then(|projection| projection.media.as_ref())
         {
-            let discord_state = if state.paused {
-                if duration_secs > 0 {
-                    format!(
-                        "Paused at {} / {}",
-                        format_discord_time(current_time_secs),
-                        format_discord_time(duration_secs)
-                    )
-                } else {
-                    "Paused".to_owned()
-                }
-            } else {
-                "Watching".to_owned()
-            };
-            let (start_timestamp, end_timestamp) = if state.paused {
-                (None, None)
-            } else {
-                let now_unix = chrono::Utc::now().timestamp();
-                (
-                    Some(now_unix - current_time_secs),
-                    (duration_secs > 0).then_some(now_unix + (duration_secs - current_time_secs)),
-                )
-            };
+            let (discord_state, start_timestamp, end_timestamp) =
+                discord_clock(state, chrono::Utc::now().timestamp_millis());
             let activity = DiscordActivity {
                 state: discord_state,
                 details: media.title.clone(),
@@ -3589,10 +3658,16 @@ fn dispatch_state_to_core(
             };
             let activity_changed = {
                 let mut current = lock_session(session);
-                current.last_discord_projection_at = Some(now);
-                current.last_discord_paused = Some(state.paused);
-                let changed = current.last_discord_activity.as_ref() != Some(&activity);
+                // Refresh even a stable activity after a Discord restart.
+                let changed = current
+                    .last_discord_activity
+                    .as_ref()
+                    .is_none_or(|old| !old.matches_playback(&activity))
+                    || current.last_discord_sent_at.is_none_or(|last| {
+                        now.saturating_duration_since(last) >= Duration::from_secs(30)
+                    });
                 if changed {
+                    current.last_discord_sent_at = Some(now);
                     current.last_discord_activity = Some(activity.clone());
                 }
                 changed
@@ -3611,8 +3686,7 @@ fn dispatch_state_to_core(
         let should_clear = {
             let mut current = lock_session(session);
             let changed = current.last_discord_activity.take().is_some();
-            current.last_discord_projection_at = None;
-            current.last_discord_paused = None;
+            current.last_discord_sent_at = None;
             changed
         };
         if should_clear {

@@ -32,6 +32,26 @@ struct DiscordWorker {
     retry_delay: Duration,
 }
 
+// discord-rich-presence only writes SET_ACTIVITY. Drain its reply on the
+// dedicated worker so a long session cannot fill the Windows pipe.
+fn activity_reply(client: &mut impl DiscordIpc) -> Result<(), String> {
+    loop {
+        let (opcode, reply) = client.recv().map_err(|e| e.to_string())?;
+        match opcode {
+            3 => client.send(reply, 4).map_err(|e| e.to_string())?,
+            1 if reply["evt"] == "ERROR" => {
+                return Err(format!(
+                    "Discord rejected activity ({})",
+                    reply["data"]["code"]
+                ));
+            }
+            1 if reply["cmd"] == "SET_ACTIVITY" => return Ok(()),
+            1 | 4 => continue,
+            _ => return Err("Discord closed activity connection".into()),
+        }
+    }
+}
+
 impl DiscordWorker {
     fn new() -> Self {
         Self {
@@ -70,7 +90,11 @@ impl DiscordWorker {
                 let Some(current_client) = self.client.as_mut() else {
                     return;
                 };
-                if let Err(error) = current_client.clear_activity() {
+                if let Err(error) = current_client
+                    .clear_activity()
+                    .map_err(|e| e.to_string())
+                    .and_then(|_| activity_reply(current_client))
+                {
                     tracing::error!(%error, "Discord RPC clear activity failed");
                     self.mark_connection_lost();
                 }
@@ -143,7 +167,11 @@ impl DiscordWorker {
             payload = payload.timestamps(timestamps);
         }
 
-        if let Err(error) = current_client.set_activity(payload) {
+        if let Err(error) = current_client
+            .set_activity(payload)
+            .map_err(|e| e.to_string())
+            .and_then(|_| activity_reply(current_client))
+        {
             tracing::error!(%error, "Discord RPC set activity failed");
             self.mark_connection_lost();
         }
@@ -232,7 +260,7 @@ impl DiscordRpc {
     ) -> Result<(), String> {
         self.send(DiscordCommand::SetActivity(ActivityState {
             state: state.to_string(),
-            details: details.to_string(),
+            details: details[..details.floor_char_boundary(128)].to_string(),
             large_image: large_image.map(ToString::to_string),
             start_timestamp,
             end_timestamp,

@@ -10,14 +10,14 @@
   #define ArtifactsDir "..\artifacts"
 #endif
 
-#define AppName "Stremio"
+#define AppName "Stremio Native OLED"
 #define AppExeName "stremio-native.exe"
 
 [Setup]
 AppId={{9B7477C6-8E3D-4EA7-A128-EB249D052C6C}
 AppName={#AppName}
 AppVersion={#AppVersion}
-AppPublisher=Stremio
+AppPublisher=Lycro0 (unofficial build)
 DefaultDirName={localappdata}\Programs\stremio-native
 DefaultGroupName=Stremio
 DisableProgramGroupPage=yes

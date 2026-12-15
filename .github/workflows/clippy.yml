@@ -2,42 +2,10 @@ name: Clippy
 
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - "**/*.rs"
-      - "**/*.slint"
-      - "**/Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".cargo/config.toml"
-      - "vcpkg.json"
-      - "triplets/**"
-      - "vcpkg-overlays/**"
-      - ".github/workflows/clippy.yml"
-  push:
-    branches: [main]
-    paths:
-      - "**/*.rs"
-      - "**/*.slint"
-      - "**/Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".cargo/config.toml"
-      - "vcpkg.json"
-      - "triplets/**"
-      - "vcpkg-overlays/**"
-      - ".github/workflows/clippy.yml"
-
-env:
-  CARGO_TERM_COLOR: always
-  CARGO_NET_RETRY: 10
-  CARGO_HTTP_MULTIPLEXING: false
-
 jobs:
   clippy:
     name: Rust workspace
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     env:
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_INSTALLED_DIR: ${{ github.workspace }}/vcpkg_installed

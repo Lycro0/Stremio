@@ -330,6 +330,7 @@ fn apply_theme(ui: &MainWindow, config: &config::AppConfig) {
     set_color!(&config.theme.overlay_pressed, set_overlay_pressed);
     set_color!(&config.theme.divider, set_divider);
     set_color!(&config.theme.scrim, set_scrim);
+    set_color!(&config.theme.accent, set_primary_accent);
     set_color!(&config.theme.accent, set_accent);
     set_color!(&config.theme.accent_hover, set_accent_hover);
     set_color!(&config.theme.success, set_success);

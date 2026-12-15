@@ -17,8 +17,8 @@ use tokio::task::JoinHandle;
 
 use crate::{MainWindow, tray};
 
-const REPOSITORY_OWNER: &str = "perpetus";
-const REPOSITORY_NAME: &str = "stremio-native";
+const REPOSITORY_OWNER: &str = "Lycro0";
+const REPOSITORY_NAME: &str = "stremio-native-oled";
 #[cfg(target_os = "windows")]
 const WINDOWS_ASSET_IDENTIFIER: &str = "stremio-native";
 #[cfg(target_os = "windows")]
@@ -614,8 +614,8 @@ mod tests {
 
     #[test]
     fn updater_targets_the_published_repository() {
-        assert_eq!(REPOSITORY_OWNER, "perpetus");
-        assert_eq!(REPOSITORY_NAME, "stremio-native");
+        assert_eq!(REPOSITORY_OWNER, "Lycro0");
+        assert_eq!(REPOSITORY_NAME, "stremio-native-oled");
     }
 
     #[test]
