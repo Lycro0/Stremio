@@ -45,7 +45,7 @@ targets:
         SUPPORTED_PLATFORMS: iphoneos
         SUPPORTS_MACCATALYST: NO
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
-        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) /usr/lib/swift @executable_path/Frameworks"
         ENABLE_BITCODE: NO
         GCC_C_LANGUAGE_STANDARD: gnu11
         CODE_SIGNING_ALLOWED: NO
