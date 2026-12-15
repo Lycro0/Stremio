@@ -44,6 +44,7 @@ for bin in "$app/StremioOLED" "$app"/Frameworks/*.framework/*; do
   file "$bin" | grep -q "Mach-O" || continue
   while read -r dep; do
     rel=${dep#@rpath/}
+    case "$rel" in libswift*.dylib) continue ;; esac  # Swift runtime ships with iOS
     if [[ ! -e "$app/Frameworks/$rel" ]]; then
       echo "missing $dep (needed by ${bin#$app/})"; missing=1
     fi
