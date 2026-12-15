@@ -1,5 +1,5 @@
 import AVKit
-import MobileVLCKit
+import KSPlayer
 import SwiftUI
 
 extension Notification.Name {
@@ -133,14 +133,17 @@ struct TrackChoice: Hashable {
     let name: String
 }
 
-private final class PlaybackSession: ObservableObject {
-    let player = VLCMediaPlayer()
+// KSPlayer engine: KSAVPlayer (AVPlayer) for compatible media, KSMEPlayer (FFmpeg) when AVPlayer fails
+// (MKV, HEVC in odd containers, EAC3/DTS, ASS). KSPlayerLayer switches engines on the first error itself.
+@MainActor
+private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     let videoID: String?
     let mediaTitle: String
     let mediaType: String
     private let url: URL
+    private var layer: KSPlayerLayer?
+    private weak var surface: UIView?
     private var resumeKey: String? { videoID.map { "resume." + $0 } }
-    private var ticker: Timer?
     private var running = false
     private var completed = false
     fileprivate var sync: StremioSync?
@@ -149,10 +152,11 @@ private final class PlaybackSession: ObservableObject {
     private var lastPublish = Date.distantPast
     private var watchedSinceSave = 0.0
     private var lastTick: Double?
-    private var lastAdvance = Date()
     private var pendingResume: Double?
-    private var tracksLoaded = false
-    private var appliedFill: Bool?
+    private var audioSource: [MediaPlayerTrack] = []
+    private var subtitleSource: [Int32: any SubtitleInfo] = [:]
+    private var avSubtitleSource: [MediaPlayerTrack] = []
+    private var fillMode = false
 
     @Published var failed = false
     @Published var ended = false
@@ -174,19 +178,33 @@ private final class PlaybackSession: ObservableObject {
         url = source.url
     }
 
-    // Seconds from VLC's clock, for the add-on caption overlay.
+    // Seconds from the engine's clock, for the caption overlays.
     var currentSeconds: Double {
-        let ms = Double(player.time.intValue)
-        return ms.isFinite && ms > 0 ? ms / 1000 : 0
+        let time = layer?.player.currentPlaybackTime ?? 0
+        return time.isFinite && time > 0 ? time : 0
     }
 
     private var totalSeconds: Double {
-        let ms = Double(player.media?.length.intValue ?? 0)
-        return ms > 0 ? ms / 1000 : 0
+        let total = layer?.player.duration ?? 0
+        return total.isFinite && total > 0 ? total : 0
     }
 
+    var canPip: Bool { AVPictureInPictureController.isPictureInPictureSupported() }
+
     func attach(_ view: UIView) {
-        player.drawable = view
+        surface = view
+        installView()
+    }
+
+    // KSPlayerLayer re-parents the new engine's view next to the old one when it falls back to FFmpeg;
+    // this also covers the first attach and any order of makeUIView vs. start().
+    private func installView() {
+        guard let surface, let view = layer?.player.view, view.superview !== surface else { return }
+        view.frame = surface.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.translatesAutoresizingMaskIntoConstraints = true
+        surface.addSubview(view)
+        applyContentMode()
     }
 
     func start() {
@@ -199,99 +217,156 @@ private final class PlaybackSession: ObservableObject {
             let seconds = UserDefaults.standard.double(forKey: key)
             if seconds > 0 { pendingResume = seconds }
         }
-        player.media = VLCMedia(url: url)
-        player.play()
-        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
-        RunLoop.main.add(timer, forMode: .common)
-        ticker = timer
+        KSOptions.firstPlayerType = KSAVPlayer.self
+        KSOptions.secondPlayerType = KSMEPlayer.self
+        KSOptions.isAutoPlay = true
+        let options = KSOptions()
+        options.autoSelectEmbedSubtitle = false
+        layer = KSPlayerLayer(url: url, isAutoPlay: true, options: options, delegate: self)
+        installView()
     }
 
-    private func tick() {
+    // MARK: KSPlayerLayerDelegate
+
+    func player(layer: KSPlayerLayer, state: KSPlayerState) {
         guard running else { return }
-        let state = player.state
-        if state == .error {
+        installView()
+        switch state {
+        case .readyToPlay:
+            layer.player.playbackRate = speed
+            applyContentMode()
+            loadTracks()
+        case .error:
             if !failed { failed = true }
-            return
-        }
-        if state == .ended {
+        case .playedToTheEnd:
             if !ended { ended = true }
-            return
+        default: break
         }
-        let time = currentSeconds
-        let total = totalSeconds
+        playing = state.isPlaying
+        buffering = state == .initialized || state == .preparing || state == .readyToPlay || state == .buffering
+        if !playing { lastTick = nil }
+        publish()
+    }
+
+    func player(layer: KSPlayerLayer, currentTime: TimeInterval, totalTime: TimeInterval) {
+        guard running else { return }
+        let time = currentTime.isFinite && currentTime > 0 ? currentTime : 0
+        let total = totalTime.isFinite && totalTime > 0 ? totalTime : 0
         position = time
         duration = total
-        let isPlaying = player.isPlaying
-        playing = isPlaying
-        if let last = lastTick, time != last { lastAdvance = Date() }
-        // VLC reports .buffering constantly; treat it as buffering only while the clock is stalled.
-        buffering = state == .opening || (isPlaying && Date().timeIntervalSince(lastAdvance) > 1)
+        let isPlaying = layer.state.isPlaying
         if isPlaying, let last = lastTick, time > last, time - last < 2 { watchedSinceSave += time - last }
         lastTick = isPlaying ? time : nil
-
-        if state == .playing && !tracksLoaded { loadTracks() }
-        if let resume = pendingResume, isPlaying, total > 0 {
+        if let resume = pendingResume, total > 0, layer.player.isReadyToPlay {
             pendingResume = nil
             if resume < total - 5 { seek(to: resume) }
         }
-        let phase = currentPhase()
-        if phase != reported || Date().timeIntervalSince(lastPublish) >= 5 { publish() }
+        if audioTracks.isEmpty, time > 0, time < 10 { loadTracks() }
+        if currentPhase() != reported || Date().timeIntervalSince(lastPublish) >= 5 { publish() }
     }
+
+    func player(layer: KSPlayerLayer, finish error: Error?) {
+        guard running else { return }
+        // KSPlayerLayer already retried with KSMEPlayer; an error here means both engines failed.
+        if error != nil {
+            if !failed { failed = true }
+        } else if !ended {
+            ended = true
+        }
+    }
+
+    func player(layer: KSPlayerLayer, bufferedCount: Int, consumeTime: TimeInterval) {}
 
     private func currentPhase() -> PlaybackSnapshot.Phase {
         if buffering { return .buffering }
-        if player.isPlaying { return .playing }
+        if playing { return .playing }
         return .paused
     }
 
+    // MARK: Tracks
+
     func loadTracks() {
-        func choices(_ names: [Any], _ indexes: [Any]) -> [TrackChoice] {
-            var result: [TrackChoice] = []
-            for (offset, raw) in indexes.enumerated() {
-                guard let index = (raw as? NSNumber)?.int32Value, index >= 0 else { continue }
-                let name = offset < names.count ? (names[offset] as? String ?? "") : ""
-                result.append(TrackChoice(index: index, name: name.isEmpty ? "Track \(index)" : name))
-            }
-            return result
+        guard let player = layer?.player else { return }
+        func label(_ track: MediaPlayerTrack, _ fallback: Int) -> String {
+            var parts: [String] = []
+            if let language = track.language, !language.isEmpty { parts.append(language) }
+            if !track.name.isEmpty, track.name != track.languageCode, !parts.contains(track.name) { parts.append(track.name) }
+            return parts.isEmpty ? "Track \(fallback)" : parts.joined(separator: " · ")
         }
-        let audio = choices(player.audioTrackNames, player.audioTrackIndexes)
-        let subs = choices(player.videoSubTitlesNames, player.videoSubTitlesIndexes)
-        if !audio.isEmpty || currentSeconds > 5 { tracksLoaded = true }
-        audioTracks = audio
-        subtitleTracks = subs
-        currentAudio = player.currentAudioTrackIndex
-        currentSubtitle = player.currentVideoSubTitleIndex
+        audioSource = player.tracks(mediaType: .audio)
+        audioTracks = audioSource.enumerated().map { TrackChoice(index: Int32($0.offset), name: label($0.element, $0.offset + 1)) }
+        currentAudio = Int32(audioSource.firstIndex(where: { $0.isEnabled }) ?? -1)
+
+        var subtitles: [TrackChoice] = []
+        subtitleSource = [:]
+        avSubtitleSource = []
+        if let infos = player.subtitleDataSouce?.infos {
+            // KSMEPlayer: decoded text/bitmap cues are pulled with search(for:) and drawn by EmbeddedCaptions.
+            for (offset, info) in infos.enumerated() {
+                let index = Int32(offset)
+                subtitleSource[index] = info
+                let name = (info as? MediaPlayerTrack).map { label($0, offset + 1) } ?? info.name
+                subtitles.append(TrackChoice(index: index, name: name.isEmpty ? "Track \(offset + 1)" : name))
+            }
+        } else {
+            // KSAVPlayer: AVPlayer renders enabled legible tracks itself.
+            avSubtitleSource = player.tracks(mediaType: .subtitle)
+            for (offset, track) in avSubtitleSource.enumerated() {
+                subtitles.append(TrackChoice(index: Int32(offset), name: label(track, offset + 1)))
+            }
+            if currentSubtitle >= 0, Int(currentSubtitle) >= avSubtitleSource.count { currentSubtitle = -1 }
+        }
+        subtitleTracks = subtitles
+        if subtitleSource[currentSubtitle] == nil, avSubtitleSource.isEmpty { currentSubtitle = -1 }
     }
 
     func selectAudio(_ index: Int32) {
-        player.currentAudioTrackIndex = index
+        guard let player = layer?.player, audioSource.indices.contains(Int(index)) else { return }
+        player.select(track: audioSource[Int(index)])
         currentAudio = index
     }
 
     func selectSubtitle(_ index: Int32) {
-        player.currentVideoSubTitleIndex = index
+        if !avSubtitleSource.isEmpty {
+            for (offset, track) in avSubtitleSource.enumerated() { track.isEnabled = Int32(offset) == index }
+        } else {
+            if let old = subtitleSource[currentSubtitle], currentSubtitle != index { old.isEnabled = false }
+            subtitleSource[index]?.isEnabled = true
+        }
         currentSubtitle = index
     }
 
+    // Embedded (FFmpeg-decoded) cues for the current time.
+    func embeddedCues(at time: Double) -> [SubtitlePart] {
+        guard let info = subtitleSource[currentSubtitle] else { return [] }
+        return info.search(for: time)
+    }
+
+    var showsEmbeddedCues: Bool { subtitleSource[currentSubtitle] != nil }
+
+    // MARK: Transport
+
     func togglePlay() {
-        if player.isPlaying {
-            player.pause()
+        guard let layer else { return }
+        if layer.state.isPlaying {
+            layer.pause()
         } else {
             if duration > 0, position >= duration - 0.5 { seek(to: 0) }
-            player.play()
-            player.rate = speed
+            layer.play()
+            layer.player.playbackRate = speed
         }
-        playing = !playing
+        playing = layer.state.isPlaying
         publish()
     }
 
     func seek(to seconds: Double) {
+        guard let layer else { return }
         let total = totalSeconds
         guard total > 0 else { return }
         let target = min(max(0, seconds), total)
         position = target
         lastTick = nil
-        player.position = Float(target / total)
+        layer.seek(time: target, autoPlay: layer.state.isPlaying || layer.state == .readyToPlay) { _ in }
         publish()
     }
 
@@ -299,22 +374,26 @@ private final class PlaybackSession: ObservableObject {
 
     func setSpeed(_ value: Float) {
         speed = value
-        player.rate = value
+        layer?.player.playbackRate = value
     }
 
-    // Aspect fill crops the video to the screen's ratio; nil restores the source framing.
+    // Fill crops to the screen's ratio; fit restores the source framing.
     func applyFill(_ fill: Bool) {
-        guard appliedFill != fill else { return }
-        appliedFill = fill
-        if fill {
-            let bounds = UIScreen.main.bounds
-            let w = Int(max(bounds.width, bounds.height)), h = Int(min(bounds.width, bounds.height))
-            guard w > 0, h > 0, let geometry = strdup("\(w):\(h)") else { return }
-            player.videoCropGeometry = geometry
-            free(geometry)
-        } else {
-            player.videoCropGeometry = nil
-        }
+        guard fillMode != fill else { return }
+        fillMode = fill
+        applyContentMode()
+    }
+
+    private func applyContentMode() {
+        guard let player = layer?.player else { return }
+        let mode: UIView.ContentMode = fillMode ? .scaleAspectFill : .scaleAspectFit
+        if player.contentMode != mode { player.contentMode = mode }
+        player.view?.clipsToBounds = true
+    }
+
+    func togglePip() {
+        guard let layer, canPip else { return }
+        layer.isPipActive.toggle()
     }
 
     private func publish(stopping: Bool = false) {
@@ -327,7 +406,7 @@ private final class PlaybackSession: ObservableObject {
         }
         let phase: PlaybackSnapshot.Phase = stopping ? .stopped : currentPhase()
         let event = PlaybackSnapshot(videoID: videoID, mediaTitle: mediaTitle, position: time,
-            duration: total > 0 ? total : nil, rate: player.isPlaying ? player.rate : 0, phase: phase)
+            duration: total > 0 ? total : nil, rate: phase == .playing ? speed : 0, phase: phase)
         NotificationCenter.default.post(name: .oledPlayback, object: event)
         report(phase, time: time, total: total)
     }
@@ -361,13 +440,19 @@ private final class PlaybackSession: ObservableObject {
         guard running else { return }
         completed = finished
         if finished, let key = resumeKey { UserDefaults.standard.removeObject(forKey: key) }
-        ticker?.invalidate()
-        ticker = nil
-        if !finished { player.pause() }
+        if !finished { layer?.pause() }
         publish(stopping: true)
         running = false
-        player.stop()
-        player.drawable = nil
+        if let layer {
+            if layer.isPipActive { layer.isPipActive = false }
+            layer.delegate = nil
+            layer.player.view?.removeFromSuperview()
+            layer.stop()
+        }
+        layer = nil
+        subtitleSource = [:]
+        avSubtitleSource = []
+        audioSource = []
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 }
@@ -380,12 +465,46 @@ private struct VideoSurface: UIViewRepresentable {
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         view.backgroundColor = .black
+        view.clipsToBounds = true
         view.isUserInteractionEnabled = false
         session.attach(view)
         return view
     }
     func updateUIView(_ view: UIView, context: Context) {
+        session.attach(view)
         session.applyFill(fill)
+    }
+}
+
+// Embedded subtitle cues decoded by KSMEPlayer (SRT/ASS/WebVTT text and PGS/VobSub bitmaps).
+private struct EmbeddedCaptions: View {
+    @ObservedObject var session: PlaybackSession
+    let lifted: Bool
+    var body: some View {
+        ZStack {
+            if session.showsEmbeddedCues {
+                TimelineView(.periodic(from: .now, by: 0.12)) { _ in
+                    let parts = session.embeddedCues(at: session.currentSeconds)
+                    VStack(spacing: 4) {
+                        ForEach(parts) { part in
+                            if let image = part.image {
+                                Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 160)
+                            } else if let text = part.text?.string, !text.isEmpty {
+                                Text(verbatim: text).font(.title3.weight(.semibold)).multilineTextAlignment(.center)
+                                    .foregroundColor(.white).shadow(color: .black, radius: 2)
+                                    .padding(.horizontal, 8).padding(.vertical, 4).background(.black.opacity(0.55))
+                                    .cornerRadius(6)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 24).padding(.bottom, lifted ? 120 : 28)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .animation(.easeInOut(duration: 0.2), value: lifted)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -441,6 +560,7 @@ struct Cinema: View {
             Color.clear.contentShape(Rectangle()).ignoresSafeArea()
                 .onTapGesture(count: 2) { session.fill.toggle() }
                 .onTapGesture { controls.toggle(); scheduleHide() }
+            EmbeddedCaptions(session: session, lifted: controls)
             if let id = session.videoID {
                 ExternalCaptions(time: { session.currentSeconds }, videoID: id, mediaType: mediaType,
                                  showing: $addonSubtitles, lifted: controls)
@@ -525,6 +645,11 @@ struct Cinema: View {
                 }
             }
             Spacer()
+            if session.canPip {
+                Button { session.togglePip() } label: {
+                    Image(systemName: "pip.enter").font(.title3).frame(width: 44, height: 44)
+                }.accessibilityLabel("Picture in Picture")
+            }
             AirPlayButton().frame(width: 44, height: 44)
         }
     }
@@ -549,7 +674,7 @@ struct Cinema: View {
         VStack(spacing: 6) {
             HStack(spacing: 12) {
                 Text(clock(scrubbing ? scrubValue : session.position)).font(.caption.monospacedDigit())
-                Slider(value: Binding(get: { scrubbing ? scrubValue : session.position },
+                SwiftUI.Slider(value: Binding(get: { scrubbing ? scrubValue : session.position },
                                       set: { scrubValue = $0 }),
                        in: 0...max(session.duration, 1), onEditingChanged: { editing in
                     if editing {

@@ -1,0 +1,54 @@
+# XcodeGen spec for the iPhone app. Generated project: ios/StremioOLED.xcodeproj (not committed).
+# Build with: bash ios/build.sh (CI) — it runs `xcodegen generate` and an unsigned xcodebuild.
+name: StremioOLED
+options:
+  bundleIdPrefix: net.lycro
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+packages:
+  # Open-source (GPL-3.0) KSPlayer: KSAVPlayer (AVPlayer) first, KSMEPlayer (FFmpeg) fallback.
+  # 2.3.4 is the last tag with Swift sources; later tags ship a prebuilt binary + unsafeFlags.
+  KSPlayer:
+    url: https://github.com/kingslay/KSPlayer
+    exactVersion: 2.3.4
+targets:
+  StremioOLED:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: .
+        excludes:
+          - "tests/**"
+          - "build.sh"
+          - "project.yml"
+          - "Info.plist"
+          - "*.xcodeproj"
+          - "*.xcodeproj/**"
+    dependencies:
+      - package: KSPlayer
+        product: KSPlayer
+    settings:
+      base:
+        PRODUCT_NAME: StremioOLED
+        PRODUCT_BUNDLE_IDENTIFIER: net.lycro.stremiooled
+        INFOPLIST_FILE: Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        SWIFT_OBJC_BRIDGING_HEADER: PresenceBridge.h
+        SWIFT_VERSION: "5.0"
+        SWIFT_STRICT_CONCURRENCY: minimal
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        ARCHS: arm64
+        SDKROOT: iphoneos
+        SUPPORTED_PLATFORMS: iphoneos
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+        ENABLE_BITCODE: NO
+        GCC_C_LANGUAGE_STANDARD: gnu11
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+        DEVELOPMENT_TEAM: ""

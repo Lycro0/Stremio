@@ -1,30 +1,20 @@
 #!/bin/bash
 set -euo pipefail
 app=Payload/StremioOLED.app
-mkdir -p "$app"
 swiftc -swift-version 5 -parse-as-library ios/API.swift ios/Addon.swift ios/tests/AccountTests.swift -o account-tests
 ./account-tests
-sdk=$(xcrun --sdk iphoneos --show-sdk-path)
-xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$sdk" -O2 -Wall -c ios/PresenceBridge.c -o bridge.o
-# VLC playback engine (LGPL-2.1) so MKV/HEVC/EAC3 add-on streams play.
-vlc_ver=3.7.5-a213fd11-6de05adc
-if [[ ! -d vlc/MobileVLCKit.framework ]]; then
-  curl -fLsS --retry 3 "https://download.videolan.org/pub/cocoapods/prod/MobileVLCKit-$vlc_ver.tar.xz" -o vlc.tar.xz
-  echo "a76f7a6cfcde4209b56f943e6e18400659d8a7a93ff482f8b1d059468d11e6be  vlc.tar.xz" | shasum -a 256 -c -
-  tar -xJf vlc.tar.xz MobileVLCKit-binary/MobileVLCKit.xcframework/ios-arm64_armv7_armv7s MobileVLCKit-binary/COPYING.txt
-  mkdir -p vlc && mv MobileVLCKit-binary/MobileVLCKit.xcframework/ios-arm64_armv7_armv7s/MobileVLCKit.framework vlc/
-  cp MobileVLCKit-binary/COPYING.txt vlc/COPYING-MobileVLCKit.txt
-fi
-xcrun --sdk iphoneos swiftc -import-objc-header ios/PresenceBridge.h bridge.o -F vlc -framework MobileVLCKit -framework AVFoundation -framework AudioToolbox -framework CoreMedia -framework CoreVideo -framework VideoToolbox -framework QuartzCore -framework OpenGLES -framework CoreText -framework CFNetwork -framework Security -lc++ -lz -lbz2 -liconv -lxml2 -Xlinker -rpath -Xlinker /usr/lib/swift -Xlinker -rpath -Xlinker @executable_path/Frameworks -swift-version 5 -parse-as-library -sdk "$sdk" -target arm64-apple-ios16.0 -O ios/*.swift -o "$app/StremioOLED"
-cp ios/Info.plist "$app/"
-mkdir -p "$app/Frameworks"
-if file vlc/MobileVLCKit.framework/MobileVLCKit | grep -q "dynamically linked"; then
-  rm -rf "$app/Frameworks/MobileVLCKit.framework"
-  cp -R vlc/MobileVLCKit.framework "$app/Frameworks/"
-  rm -rf "$app/Frameworks/MobileVLCKit.framework/Headers" "$app/Frameworks/MobileVLCKit.framework/Modules"
-  xcrun lipo "$app/Frameworks/MobileVLCKit.framework/MobileVLCKit" -thin arm64 -output "$app/Frameworks/MobileVLCKit.framework/MobileVLCKit"
-fi
-cp vlc/COPYING-MobileVLCKit.txt "$app/"
+# App build: XcodeGen project + SwiftPM KSPlayer (pinned in ios/project.yml), unsigned.
+command -v xcodegen >/dev/null || brew install xcodegen
+xcodegen generate --spec ios/project.yml
+xcodebuild -project ios/StremioOLED.xcodeproj -scheme StremioOLED -configuration Release \
+  -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+  -skipPackagePluginValidation -skipMacroValidation \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+built=build/Build/Products/Release-iphoneos/StremioOLED.app
+test -d "$built"
+rm -rf Payload
+mkdir -p Payload
+cp -R "$built" "$app"
 plutil -replace CFBundleVersion -string "${GITHUB_RUN_NUMBER:-1}" "$app/Info.plist"
 plutil -lint "$app/Info.plist"
 for size in 120 180; do
@@ -46,5 +36,19 @@ xcrun lipo "$framework/discord_partner_sdk" -verify_arch arm64
 test -x "$framework/discord_partner_sdk"
 test -x "$app/StremioOLED"
 xcrun lipo "$app/StremioOLED" -verify_arch arm64
+# Every @rpath dylib/framework the app (or an embedded framework) links must be in Frameworks/.
+echo "Embedded frameworks:"; ls -1 "$app/Frameworks"
+missing=0
+for bin in "$app/StremioOLED" "$app"/Frameworks/*.framework/*; do
+  [[ -f "$bin" && -x "$bin" ]] || continue
+  file "$bin" | grep -q "Mach-O" || continue
+  while read -r dep; do
+    rel=${dep#@rpath/}
+    if [[ ! -e "$app/Frameworks/$rel" ]]; then
+      echo "missing $dep (needed by ${bin#$app/})"; missing=1
+    fi
+  done < <(otool -L "$bin" | awk 'NR>1 && $1 ~ /^@rpath\// {print $1}')
+done
+test "$missing" = 0
 zip -qr StremioOLED.ipa Payload
 unzip -t StremioOLED.ipa

@@ -47,3 +47,5 @@ Thumbs.db
 Desktop.ini
 vlc/
 vlc.tar.xz
+ios/StremioOLED.xcodeproj/
+build/
