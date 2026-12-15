@@ -1,0 +1,36 @@
+name: iPhone IPA
+on:
+  workflow_dispatch:
+  push:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  iphone:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash ios/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iPhone
+          path: StremioOLED.ipa
+          if-no-files-found: error
+  release:
+    needs: iphone
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: iPhone
+      - name: Publish unsigned phone build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum StremioOLED.ipa > SHA256SUMS.txt
+          gh release create "ios-preview-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT" --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --prerelease --title "Stremio OLED for iPhone · Preview $GITHUB_RUN_NUMBER" --notes "Unsigned for sideloading on iOS 16+. Supports direct HTTPS playback. Sign with your own compatible provisioning profile. Discord publishing is not enabled in this preview." StremioOLED.ipa SHA256SUMS.txt
