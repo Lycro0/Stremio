@@ -114,10 +114,12 @@ private struct NativePlayer: UIViewControllerRepresentable {
 struct Cinema: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var session: PlaybackSession
+    private let mediaType: String
     private let onEnd: () -> Void
 
-    init(source: Source, videoID: String?, mediaTitle: String = "Video", onEnd: @escaping () -> Void) {
+    init(source: Source, videoID: String?, mediaTitle: String = "Video", mediaType: String = "movie", onEnd: @escaping () -> Void) {
         _session = StateObject(wrappedValue: PlaybackSession(source: source, videoID: videoID, mediaTitle: mediaTitle))
+        self.mediaType = mediaType
         self.onEnd = onEnd
     }
 
@@ -125,6 +127,9 @@ struct Cinema: View {
         ZStack(alignment: .topLeading) {
             Color.black.ignoresSafeArea()
             NativePlayer(player: session.player)
+            if let id = session.videoID {
+                ExternalCaptions(player: session.player, videoID: id, mediaType: mediaType)
+            }
             Button { dismiss() } label: {
                 Image(systemName: "xmark.circle.fill").font(.title).foregroundStyle(.white, .black.opacity(0.65))
                     .padding()

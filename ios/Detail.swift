@@ -72,8 +72,10 @@ struct Detail: View {
         .scrollContentBackground(.hidden).background(Color.black)
         .navigationBarTitleDisplayMode(.inline)
         .task { if episodes.isEmpty { await load() } }
-        .task(id: selected?.id) {
-            guard let current = selected, resolving else { return }
+        .task(id: (selected?.id ?? "") + profile.installed.map { $0.id.uuidString }.joined()) {
+            guard let current = selected else { return }
+            resolving = true
+            streams = []
             let results = await API.sources(profile.addons, title.type, current.id)
             guard !Task.isCancelled, selected?.id == current.id else { return }
             streams = results
@@ -85,7 +87,7 @@ struct Detail: View {
             }
         }
         .fullScreenCover(item: $playing, onDismiss: advance) { source in
-            Cinema(source: source, videoID: selected?.id, mediaTitle: presenceTitle) {
+            Cinema(source: source, videoID: selected?.id, mediaTitle: presenceTitle, mediaType: title.type) {
                 finished = source
                 playing = nil
             }
@@ -132,7 +134,7 @@ struct Detail: View {
         failed = false
         defer { loading = false }
         do {
-            episodes = try await API.episodes(title)
+            episodes = try await API.episodes(title, addons: profile.installed)
             if title.type == "movie" { select(episodes.first) }
             else { season = seasons.first(where: { $0 > 0 }) ?? seasons.first ?? 1 }
         } catch { failed = true }

@@ -9,6 +9,7 @@ import AVKit
             TabView {
                 Browse().tabItem { Label("Discover", systemImage:"sparkles.tv") }
                 Browse(library:true).tabItem { Label("Library",systemImage:"rectangle.stack") }
+                NavigationStack { Addons() }.tabItem { Label("Add-ons",systemImage:"puzzlepiece.extension") }
                 Account().tabItem { Label("Account",systemImage:"person.crop.circle") }
             }
             .environmentObject(profile).environmentObject(discord)
@@ -97,8 +98,9 @@ struct Account: View {
                 Section("Stremio") {
                     if profile.signedIn {
                         Label("Signed in",systemImage:"checkmark.circle.fill")
-                        Text("\(profile.library.count) titles · \(profile.addons.count) stream add-ons")
-                        Button("Refresh library") { Task { await profile.refresh() } }
+                        Text("\(profile.library.count) titles · \(profile.installed.count) installed add-ons")
+                        NavigationLink("Installed add-ons") { Addons() }
+                        Button("Refresh library and add-ons") { Task { await profile.refresh() } }
                         Button("Sign out",role:.destructive) { discord.disconnect(); profile.logout() }
                     } else {
                         TextField("Email",text:$email).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()

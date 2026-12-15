@@ -57,9 +57,26 @@ enum API {
         return (json["metas"] as? [Object] ?? []).compactMap(Title.init)
     }
 
-    static func episodes(_ title: Title) async throws -> [Episode] {
+    static func episodes(_ title: Title, addons: [Addon] = []) async throws -> [Episode] {
         if title.type == "movie" { return [Episode(id:title.id, name:title.name, season:0, number:0)] }
-        let json = try await fetch(cinema.appendingPathComponent("meta/series/\(title.id).json"))
+        let fallback = cinema.appendingPathComponent("manifest.json")
+        var providers = addons.filter { $0.supports("meta", title.type, title.id) }.compactMap(\.manifest)
+        if title.id.hasPrefix("tt") && !providers.contains(fallback) { providers.append(fallback) }
+        var responded = false
+        for manifest in providers {
+            try Task.checkCancellation()
+            guard let url = try? Addon.endpoint(manifest,"meta",title.type,title.id),
+                  let json = try? await fetch(url) else { continue }
+            responded = true
+            let episodes = parseEpisodes(json)
+            if !episodes.isEmpty { return episodes }
+        }
+        try Task.checkCancellation()
+        if !responded && !providers.isEmpty { throw URLError(.badServerResponse) }
+        return []
+    }
+
+    static func parseEpisodes(_ json: Object) -> [Episode] {
         let meta = json["meta"] as? Object
         let videos = meta?["videos"] as? [Object] ?? []
         return videos.compactMap { item -> Episode? in
@@ -69,11 +86,12 @@ enum API {
         }.sorted { ($0.season,$0.number) < ($1.season,$1.number) }
     }
 
-    static func sources(_ addons: [URL], _ type: String, _ video: String) async -> [Source] {
+    static func sources(_ addons: [Addon], _ type: String, _ video: String) async -> [Source] {
         await withTaskGroup(of: [Source].self) { group in
-            for manifest in addons {
+            for addon in addons {
+                guard addon.supports("stream",type,video), let manifest = addon.manifest,
+                      let endpoint = try? Addon.endpoint(manifest,"stream",type,video) else { continue }
                 group.addTask {
-                    let endpoint = manifest.deletingLastPathComponent().appendingPathComponent("stream/\(type)/\(video).json")
                     guard let obj = try? await fetch(endpoint), let streams = obj["streams"] as? [Object] else { return [] }
                     return streams.compactMap { stream -> Source? in
                         guard let raw = stream["url"] as? String, let url = URL(string:raw),
@@ -93,7 +111,8 @@ enum API {
 
 @MainActor final class Profile: ObservableObject {
     @Published var library = [Title]()
-    @Published var addons = [URL]()
+    @Published private(set) var installed = [Addon]()
+    var addons: [Addon] { installed.filter { $0.resources.contains("stream") && $0.manifest != nil } }
     @Published var signedIn = false
     @Published var error = ""
     @Published var busy = false
@@ -114,17 +133,10 @@ enum API {
     func refresh() async {
         guard let token = key else { return }
         do {
-            let collection = try await API.account("addonCollectionGet",["type":"AddonCollectionGet","authKey":token,"update":false]) as? API.Object
+            let collection = try await API.account("addonCollectionGet",["type":"AddonCollectionGet","authKey":token,"update":true]) as? API.Object
             guard token == key else { return }
-            addons = (collection?["addons"] as? [API.Object] ?? []).compactMap { addon -> URL? in
-                guard let raw = addon["transportUrl"] as? String, let url = URL(string:raw),
-                      url.scheme == "https", url.lastPathComponent == "manifest.json",
-                      let manifest = addon["manifest"] as? API.Object,
-                      let resources = manifest["resources"] as? [Any],
-                      resources.contains(where: { ($0 as? String ?? ($0 as? API.Object)?["name"] as? String) == "stream" })
-                      else { return nil }
-                return url
-            }
+            guard let records = collection?["addons"] as? [API.Object] else { throw URLError(.cannotParseResponse) }
+            installed = records.map(Addon.init)
             let items = try await API.account("datastoreGet",["authKey":token,"collection":"libraryItem","ids":[],"all":true]) as? [API.Object] ?? []
             guard token == key else { return }
             library = items.compactMap(Title.init).sorted { $0.name < $1.name }
@@ -136,7 +148,7 @@ enum API {
         key = nil
         signedIn = false
         library = []
-        addons = []
+        installed = []
         error = ""
         if let old { Task { _ = try? await API.account("logout",["authKey":old,"type":"Logout"]) } }
     }
