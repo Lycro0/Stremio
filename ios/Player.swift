@@ -970,7 +970,7 @@ struct Cinema: View {
                 session.sync = StremioSync(authKey: key, videoID: id, mediaType: mediaType, mediaTitle: session.mediaTitle)
             }
             Orientation.request(.landscape)
-            sleep.onFire = { [weak session] in Task { @MainActor in session?.pauseForSleep() } }
+            sleep.onFire = { [weak session] in Task { @MainActor [weak session] in session?.pauseForSleep() } }
             session.start()
             scheduleHide()
         }

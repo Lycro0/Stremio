@@ -137,7 +137,7 @@ final class SleepTimer: ObservableObject {
         deadline = Date().addingTimeInterval(d)
         remaining = d
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tick() }
+            Task { @MainActor [weak self] in self?.tick() }
         }
     }
 
