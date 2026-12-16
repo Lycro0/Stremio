@@ -168,6 +168,11 @@ struct LibraryView: View {
                         }
                     }
                     ToolbarItem(placement: .navigationBarTrailing) {
+                        NavigationLink { CollectionsView() } label: {
+                            Image(systemName: "rectangle.stack")
+                        }
+                    }
+                    ToolbarItem(placement: .navigationBarTrailing) {
                         Menu {
                             Picker("Sort", selection: $sort) {
                                 ForEach(LibSort.allCases) { Text($0.rawValue).tag($0) }
@@ -178,6 +183,7 @@ struct LibraryView: View {
             }
             .navigationDestination(for: Title.self) { Detail(title: $0) }
             .searchable(text: $query, prompt: "Search library")
+            .newCollectionPrompt()
         }
         .tint(libAccent)
         .preferredColorScheme(.dark)
@@ -260,6 +266,7 @@ struct LibraryView: View {
         Button { toggleFavorite(entry) } label: {
             Label(fav ? "Unfavorite" : "Favorite", systemImage: fav ? "star.slash" : "star")
         }
+        AddToCollectionMenu(title: entry.title)
         if !entry.raw.isEmpty {
             Button { Task { await setWatched(entry, !entry.watched) } } label: {
                 Label(entry.watched ? "Mark as Unwatched" : "Mark as Watched",

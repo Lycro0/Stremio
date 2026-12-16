@@ -1,5 +1,51 @@
 import SwiftUI
 
+/// Manifest-resource categories used by the filter chips.
+private enum AddonFilter: String, CaseIterable, Identifiable {
+    case all = "All", streams = "Streams", catalogs = "Catalogs", subtitles = "Subtitles", metadata = "Metadata"
+    var id: String { rawValue }
+    var resource: String? {
+        switch self {
+        case .all: return nil
+        case .streams: return "stream"
+        case .catalogs: return "catalog"
+        case .subtitles: return "subtitles"
+        case .metadata: return "meta"
+        }
+    }
+    func matches(_ addon: Addon) -> Bool {
+        guard let resource else { return true }
+        return addon.resources.contains(resource)
+    }
+}
+
+/// Times a GET of an add-on manifest (or legacy transport) and reports ms or an error.
+enum AddonHealth {
+    static func check(_ raw: String) async -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.lowercased().hasPrefix("stremio://") { text = "https://" + text.dropFirst("stremio://".count) }
+        guard let url = URL(string: text), url.scheme == "https" || url.scheme == "http", url.host != nil else {
+            return "Unsupported link"
+        }
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        let start = Date()
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let ms = Int(Date().timeIntervalSince(start) * 1000)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                return "HTTP \(http.statusCode) · \(ms) ms"
+            }
+            if !Addon.isLegacyTransport(text), !((try? JSONSerialization.jsonObject(with: data)) is [String: Any]) {
+                return "Invalid manifest · \(ms) ms"
+            }
+            return "OK · \(ms) ms"
+        } catch {
+            if (error as? URLError)?.code == .timedOut { return "Timed out" }
+            return "Error: " + error.localizedDescription
+        }
+    }
+}
+
 struct Addons: View {
     @EnvironmentObject private var profile: Profile
     @Environment(\.openURL) private var openURL
@@ -12,7 +58,16 @@ struct Addons: View {
     @State private var working = Set<String>()
     @State private var notice = ""
     @State private var pendingRemoval: Addon?
+    @State private var query = ""
+    @State private var filter = AddonFilter.all
+    @State private var editMode = EditMode.inactive
+    @State private var draft = [Addon]()
+    @State private var savingOrder = false
+    @State private var details: AddonDetailItem?
+    @State private var health = [String: String]()
     private let accent = Color(red:0.98,green:0.16,blue:0.24)
+
+    private var reordering: Bool { editMode == .active }
 
     var body: some View {
         List {
@@ -22,23 +77,49 @@ struct Addons: View {
             }
             .pickerStyle(.segmented)
             .listRowBackground(Color.black)
-            installField
+            .disabled(reordering)
+            if !reordering {
+                installField
+                searchField
+                filterChips
+            }
             if !profile.error.isEmpty { Text(profile.error).foregroundColor(.red).listRowBackground(Color.black) }
             if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(.secondary).listRowBackground(Color.black) }
-            if tab == 0 { installedList } else { communityList }
+            if tab == 0 {
+                if reordering { reorderList } else { installedList }
+            } else { communityList }
         }
         .listStyle(.plain)
+        .environment(\.editMode, $editMode)
         .navigationTitle("Add-ons")
         .scrollContentBackground(.hidden).background(Color.black)
-        .refreshable { await refresh() }
+        .refreshable { if !reordering { await refresh() } }
         .task(id:tab) { if tab == 1 && community.isEmpty { await loadCommunity() } }
         .toolbar {
-            Button { Task { await refresh() } } label: { Label("Refresh",systemImage:"arrow.clockwise") }
-                .disabled(refreshing || (tab == 0 && !profile.signedIn))
+            ToolbarItemGroup(placement:.navigationBarTrailing) {
+                if tab == 0 && profile.signedIn && profile.installed.count > 1 {
+                    if reordering {
+                        Button("Cancel") { editMode = .inactive; draft = [] }.disabled(savingOrder)
+                        Button("Save") { Task { await saveOrder() } }.disabled(savingOrder).tint(accent)
+                    } else {
+                        Button { draft = profile.installed; editMode = .active } label: {
+                            Label("Reorder",systemImage:"arrow.up.arrow.down")
+                        }
+                    }
+                }
+                if !reordering {
+                    Button { Task { await refresh() } } label: { Label("Refresh",systemImage:"arrow.clockwise") }
+                        .disabled(refreshing || (tab == 0 && !profile.signedIn))
+                }
+            }
         }
         .confirmationDialog("Uninstall add-on?", isPresented:Binding(get:{ pendingRemoval != nil }, set:{ if !$0 { pendingRemoval = nil } }),
                             titleVisibility:.visible, presenting:pendingRemoval) { addon in
             Button("Uninstall \(addon.name)", role:.destructive) { Task { await uninstall(addon) } }
+        }
+        .sheet(item:$details) { item in
+            AddonDetails(addon:item.addon, record:item.record, accent:accent)
+                .environmentObject(profile)
         }
     }
 
@@ -58,14 +139,81 @@ struct Addons: View {
         .listRowBackground(Color.black).listRowSeparator(.hidden)
     }
 
+    private var searchField: some View {
+        HStack(spacing:8) {
+            Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+            TextField(tab == 0 ? "Filter installed add-ons" : "Search community add-ons", text:$query)
+                .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search)
+            if !query.isEmpty {
+                Button { query = "" } label: { Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary) }
+                    .buttonStyle(.plain)
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius:12).fill(Color.white.opacity(0.08)))
+        .listRowBackground(Color.black).listRowSeparator(.hidden)
+    }
+
+    private var filterChips: some View {
+        ScrollView(.horizontal, showsIndicators:false) {
+            HStack(spacing:8) {
+                ForEach(AddonFilter.allCases) { item in
+                    Button { filter = item } label: {
+                        Text(item.rawValue).font(.subheadline.weight(.semibold))
+                            .padding(.horizontal,14).padding(.vertical,7)
+                            .foregroundColor(filter == item ? .white : .secondary)
+                            .background(Capsule().fill(filter == item ? accent : Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .listRowBackground(Color.black).listRowSeparator(.hidden)
+    }
+
+    private func visible(_ addon: Addon) -> Bool {
+        guard filter.matches(addon) else { return false }
+        let term = query.trimmingCharacters(in:.whitespacesAndNewlines)
+        if term.isEmpty { return true }
+        return addon.name.localizedCaseInsensitiveContains(term)
+            || addon.summary.localizedCaseInsensitiveContains(term)
+            || addon.addonID.localizedCaseInsensitiveContains(term)
+    }
+
+    /// Share / copy / details / health actions shared by both lists.
+    @ViewBuilder private func moreMenu(_ addon: Addon, record: API.Object?) -> some View {
+        Menu {
+            Button { details = AddonDetailItem(addon:addon, record:record) } label: { Label("Details",systemImage:"info.circle") }
+            if let url = URL(string:addon.transportUrl), !addon.transportUrl.isEmpty {
+                ShareLink(item:url) { Label("Share add-on link",systemImage:"square.and.arrow.up") }
+            }
+            Button { UIPasteboard.general.string = addon.transportUrl; notice = "Link copied." } label: {
+                Label("Copy link",systemImage:"doc.on.doc")
+            }
+            .disabled(addon.transportUrl.isEmpty)
+            Button { Task { await checkHealth(addon) } } label: { Label("Check health",systemImage:"waveform.path.ecg") }
+        } label: {
+            Image(systemName:"ellipsis.circle").font(.title3).foregroundColor(.white)
+        }
+    }
+
+    @ViewBuilder private func healthLabel(_ addon: Addon) -> some View {
+        if let status = health[addon.transportUrl] {
+            Text(status).font(.caption).foregroundColor(status.hasPrefix("OK") ? .green : accent)
+        }
+    }
+
     @ViewBuilder private var installedList: some View {
         if profile.installed.isEmpty {
             Text(profile.signedIn ? "No add-ons loaded." : "Sign in to load your add-ons.")
                 .foregroundStyle(.secondary).listRowBackground(Color.black)
         }
-        ForEach(profile.installed) { addon in
+        ForEach(profile.installed.filter(visible)) { addon in
             VStack(alignment:.leading, spacing:10) {
                 AddonCard(addon:addon, accent:accent) {
+                    healthLabel(addon)
+                    Spacer(minLength:0)
+                    moreMenu(addon, record:nil)
                     if let url = addon.configureURL {
                         Button("Configure") { openURL(url) }.buttonStyle(.bordered).tint(.white)
                     }
@@ -95,14 +243,50 @@ struct Addons: View {
             }
             .listRowBackground(Color.black).listRowSeparator(.hidden)
         }
+        if !profile.installed.isEmpty && !profile.installed.contains(where: visible) {
+            Text("No installed add-ons match.").foregroundStyle(.secondary).listRowBackground(Color.black)
+        }
+    }
+
+    @ViewBuilder private var reorderList: some View {
+        Text("Drag to set priority. Stremio uses this order for streams and catalogs.")
+            .font(.footnote).foregroundStyle(.secondary).listRowBackground(Color.black)
+        if savingOrder { ProgressView().listRowBackground(Color.black) }
+        ForEach(draft) { addon in
+            HStack(spacing:12) {
+                AsyncImage(url:addon.logo) { image in image.resizable().scaledToFit() } placeholder: {
+                    Image(systemName:"puzzlepiece.extension.fill").foregroundStyle(accent)
+                }
+                .frame(width:32, height:32).clipShape(RoundedRectangle(cornerRadius:7))
+                VStack(alignment:.leading, spacing:2) {
+                    Text(addon.name).foregroundColor(.white).lineLimit(1)
+                    Text(addon.resources.map { $0.capitalized }.joined(separator:" · "))
+                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if addon.isProtected {
+                    Spacer(minLength:0)
+                    Image(systemName:"lock.fill").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .listRowBackground(Color.black)
+        }
+        .onMove { from, to in draft.move(fromOffsets:from, toOffset:to) }
     }
 
     @ViewBuilder private var communityList: some View {
         if !communityState.isEmpty {
             Text(communityState).foregroundStyle(.secondary).listRowBackground(Color.black)
         }
-        ForEach(Array(community.enumerated()), id:\.element.id) { index, addon in
+        let indices = community.indices.filter { visible(community[$0]) }
+        if community.count > 0 && indices.isEmpty {
+            Text("No community add-ons match.").foregroundStyle(.secondary).listRowBackground(Color.black)
+        }
+        ForEach(indices, id:\.self) { index in
+            let addon = community[index]
             AddonCard(addon:addon, accent:accent) {
+                healthLabel(addon)
+                Spacer(minLength:0)
+                moreMenu(addon, record:index < communityRecords.count ? communityRecords[index] : nil)
                 if profile.isInstalled(transportUrl:addon.transportUrl) {
                     Label("Installed", systemImage:"checkmark").font(.subheadline).foregroundStyle(.secondary)
                 } else if addon.configurable, let url = addon.configureURL {
@@ -136,6 +320,45 @@ struct Addons: View {
         }
     }
 
+    private func checkHealth(_ addon: Addon) async {
+        let key = addon.transportUrl
+        health[key] = "Checking…"
+        health[key] = await AddonHealth.check(key)
+    }
+
+    /// Re-reads the account collection, applies the drafted order by transport URL, and saves it.
+    /// Records not in the draft (e.g. added elsewhere meanwhile) keep their relative order at the end.
+    private func saveOrder() async {
+        guard let token = profile.authKey, !savingOrder else { return }
+        savingOrder = true
+        defer { savingOrder = false }
+        do {
+            let records = try await API.addonRecords(authKey:token)
+            var buckets = [String: [API.Object]]()
+            for record in records { buckets[record["transportUrl"] as? String ?? "", default:[]].append(record) }
+            var ordered = [API.Object]()
+            for addon in draft {
+                if var list = buckets[addon.transportUrl], !list.isEmpty {
+                    ordered.append(list.removeFirst())
+                    buckets[addon.transportUrl] = list
+                }
+            }
+            for record in records {
+                let key = record["transportUrl"] as? String ?? ""
+                if var list = buckets[key], !list.isEmpty {
+                    ordered.append(list.removeFirst())
+                    buckets[key] = list
+                }
+            }
+            guard ordered.count == records.count else { throw URLError(.cannotParseResponse) }
+            try await API.setAddonRecords(authKey:token, ordered)
+            await profile.refresh()
+            editMode = .inactive
+            draft = []
+            notice = "Add-on order saved."
+        } catch { notice = "Couldn’t save the new order. Try again." }
+    }
+
     private func installLink() async {
         guard let url = API.normalizeManifestURL(link) else { notice = "Enter a valid https:// or stremio:// add-on URL."; return }
         guard !working.contains("link") else { return }
@@ -166,6 +389,156 @@ struct Addons: View {
             try await profile.uninstall(addon)
             notice = "\(addon.name) removed."
         } catch { notice = "Couldn’t remove \(addon.name)." }
+    }
+}
+
+private struct AddonDetailItem: Identifiable {
+    let id = UUID()
+    let addon: Addon
+    let record: API.Object?
+}
+
+/// Per-add-on details: resources, types, id prefixes, catalogs, version, links, health.
+private struct AddonDetails: View {
+    let addon: Addon
+    let record: API.Object?
+    let accent: Color
+    @EnvironmentObject private var profile: Profile
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @State private var manifest: API.Object?
+    @State private var loadState = ""
+    @State private var health = ""
+
+    private struct ResourceRow: Identifiable {
+        let id = UUID()
+        let name: String, types: [String], prefixes: [String]
+    }
+
+    private var resourceRows: [ResourceRow] {
+        guard let data = manifest else { return [] }
+        return (data["resources"] as? [Any] ?? []).compactMap { item in
+            let full = item as? API.Object
+            guard let name = item as? String ?? full?["name"] as? String else { return nil }
+            return ResourceRow(name:name,
+                               types:full?["types"] as? [String] ?? data["types"] as? [String] ?? [],
+                               prefixes:full?["idPrefixes"] as? [String] ?? data["idPrefixes"] as? [String] ?? [])
+        }
+    }
+
+    private var types: [String] { manifest?["types"] as? [String] ?? [] }
+    private var prefixes: [String] { manifest?["idPrefixes"] as? [String] ?? [] }
+    private var catalogs: [API.Object] { manifest?["catalogs"] as? [API.Object] ?? [] }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Add-on") {
+                    row("Name", addon.name)
+                    if !addon.addonID.isEmpty { row("ID", addon.addonID) }
+                    row("Version", addon.version.isEmpty ? "—" : addon.version)
+                    if addon.isProtected { row("Protected", "Yes") }
+                    if addon.isOfficial { row("Official", "Yes") }
+                    row("Configurable", addon.configurable ? "Yes" : "No")
+                    if let url = addon.configureURL {
+                        Button { openURL(url) } label: { Label("Open configure page",systemImage:"slider.horizontal.3") }
+                            .tint(accent)
+                    }
+                }
+                .listRowBackground(Color.white.opacity(0.07))
+                Section("Link") {
+                    Text(addon.transportUrl).font(.footnote.monospaced()).foregroundStyle(.secondary)
+                        .textSelection(.enabled).lineLimit(4)
+                    if let url = URL(string:addon.transportUrl), !addon.transportUrl.isEmpty {
+                        ShareLink(item:url) { Label("Share add-on link",systemImage:"square.and.arrow.up") }.tint(accent)
+                    }
+                    Button { UIPasteboard.general.string = addon.transportUrl } label: { Label("Copy link",systemImage:"doc.on.doc") }
+                        .tint(accent)
+                    Button { Task { health = "Checking…"; health = await AddonHealth.check(addon.transportUrl) } } label: {
+                        HStack {
+                            Label("Check health",systemImage:"waveform.path.ecg")
+                            Spacer()
+                            if !health.isEmpty {
+                                Text(health).font(.caption).foregroundColor(health.hasPrefix("OK") ? .green : accent)
+                            }
+                        }
+                    }
+                    .tint(accent)
+                }
+                .listRowBackground(Color.white.opacity(0.07))
+                if !loadState.isEmpty {
+                    Text(loadState).foregroundStyle(.secondary).listRowBackground(Color.black)
+                }
+                if !resourceRows.isEmpty {
+                    Section("Resources") {
+                        ForEach(resourceRows) { item in
+                            VStack(alignment:.leading, spacing:3) {
+                                Text(item.name.capitalized).foregroundColor(.white)
+                                if !item.types.isEmpty {
+                                    Text("Types: " + item.types.joined(separator:", ")).font(.caption).foregroundStyle(.secondary)
+                                }
+                                if !item.prefixes.isEmpty {
+                                    Text("ID prefixes: " + item.prefixes.joined(separator:", ")).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                    .listRowBackground(Color.white.opacity(0.07))
+                }
+                if !types.isEmpty || !prefixes.isEmpty {
+                    Section("Supports") {
+                        if !types.isEmpty { row("Types", types.joined(separator:", ")) }
+                        if !prefixes.isEmpty { row("ID prefixes", prefixes.joined(separator:", ")) }
+                    }
+                    .listRowBackground(Color.white.opacity(0.07))
+                }
+                if !catalogs.isEmpty {
+                    Section("Catalogs (\(catalogs.count))") {
+                        ForEach(Array(catalogs.enumerated()), id:\.offset) { _, catalog in
+                            VStack(alignment:.leading, spacing:2) {
+                                Text(catalog["name"] as? String ?? catalog["id"] as? String ?? "Catalog").foregroundColor(.white)
+                                Text(((catalog["type"] as? String) ?? "").capitalized + " · " + ((catalog["id"] as? String) ?? ""))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .listRowBackground(Color.white.opacity(0.07))
+                }
+            }
+            .scrollContentBackground(.hidden).background(Color.black)
+            .navigationTitle(addon.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() }.tint(accent) }
+            .task { await loadManifest() }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        HStack(alignment:.top) {
+            Text(label).foregroundStyle(.secondary)
+            Spacer(minLength:12)
+            Text(value).foregroundColor(.white).multilineTextAlignment(.trailing)
+        }
+    }
+
+    /// Uses the given record, else the account record with the same transport URL, else the manifest itself.
+    private func loadManifest() async {
+        if let data = record?["manifest"] as? API.Object { manifest = data; return }
+        loadState = "Loading manifest…"
+        if let token = profile.authKey, let records = try? await API.addonRecords(authKey:token),
+           let match = records.first(where: { $0["transportUrl"] as? String == addon.transportUrl }),
+           let data = match["manifest"] as? API.Object {
+            manifest = data
+            loadState = ""
+            return
+        }
+        if let url = addon.manifest ?? addon.subtitleManifest, let data = try? await API.fetch(url) {
+            manifest = data
+            loadState = ""
+            return
+        }
+        loadState = "Couldn’t load manifest details."
     }
 }
 

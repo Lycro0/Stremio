@@ -188,7 +188,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     private var audioSource: [MediaPlayerTrack] = []
     private var subtitleSource: [Int32: any SubtitleInfo] = [:]
     private var avSubtitleSource: [MediaPlayerTrack] = []
-    private var fillMode = false
+    private var aspectMode = AspectMode.fit
     private var audioPrefApplied = false
     private var subtitlePrefApplied = false
     let presence: PresenceMeta
@@ -206,7 +206,11 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     @Published var playing = false
     @Published var buffering = true
     @Published var speed: Float = 1
-    @Published var fill = false
+    @Published var aspect = AspectMode.fit
+    // "Dolby Vision" / "HDR10" / "HLG" / "4K" chips for the header, from the enabled video track.
+    @Published private(set) var videoBadges: [String] = []
+    // Positive = audio later. KSMEPlayer only (applied through KSOptions.videoDelay).
+    @Published private(set) var audioDelay = 0.0
     @Published var audioTracks: [TrackChoice] = []
     @Published var subtitleTracks: [TrackChoice] = []
     @Published var currentAudio: Int32 = -1
@@ -269,14 +273,34 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
             let seconds = UserDefaults.standard.double(forKey: key)
             if seconds > 0 { pendingResume = seconds }
         }
-        KSOptions.firstPlayerType = KSAVPlayer.self
-        KSOptions.secondPlayerType = KSMEPlayer.self
+        let defaults = UserDefaults.standard
+        if defaults.bool(forKey: "player.preferFFmpeg") {
+            KSOptions.firstPlayerType = KSMEPlayer.self
+            KSOptions.secondPlayerType = nil
+        } else {
+            KSOptions.firstPlayerType = KSAVPlayer.self
+            KSOptions.secondPlayerType = KSMEPlayer.self
+        }
         KSOptions.isAutoPlay = true
         // Keep playing audio when backgrounded / locked (needs UIBackgroundModes audio).
         KSOptions.canBackgroundPlay = UserDefaults.standard.object(forKey: "player.backgroundPlay") as? Bool ?? true
         let options = KSOptions()
         options.autoSelectEmbedSubtitle = false
         options.registerRemoteControll = false // we register our own targets below
+        // Forward buffer: maxBufferDuration caps read-ahead; the start threshold stays small for fast starts.
+        let buffer = defaults.object(forKey: "player.bufferSeconds") as? Double ?? 30
+        options.maxBufferDuration = min(max(buffer, 5), 300)
+        options.preferredForwardBufferDuration = min(options.preferredForwardBufferDuration, options.maxBufferDuration)
+        options.isSecondOpen = true
+        options.hardwareDecode = true
+        // HDR off: tone-map to SDR. On: nil lets KSPlayer output the content's own range (HDR10/HLG/DV).
+        if !(defaults.object(forKey: "player.hdr") as? Bool ?? true) { options.destinationDynamicRange = .sdr }
+        // Night mode style compressor + makeup gain (FFmpeg filter; KSMEPlayer only).
+        if defaults.bool(forKey: "player.audioBoost") {
+            options.audioFilters = ["acompressor=threshold=0.1:ratio=4:attack=20:release=250:makeup=3"]
+        }
+        // "player.matchFrameRate": KSOptions.updateVideo only sets AVDisplayCriteria on tvOS/visionOS;
+        // iOS has no display-mode switching API, so there is nothing to apply on iPhone.
         layer = KSPlayerLayer(url: url, isAutoPlay: true, options: options, delegate: self)
         installView()
         setupNowPlaying()
@@ -294,6 +318,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
             layer.player.playbackRate = speed
             applyContentMode()
             loadTracks()
+            applyAudioDelay()
         case .error:
             if !failed { failed = true }
         case .playedToTheEnd:
@@ -444,8 +469,24 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
             if currentSubtitle >= 0, Int(currentSubtitle) >= avSubtitleSource.count { currentSubtitle = -1 }
         }
         if subtitles != subtitleTracks { subtitleTracks = subtitles }
+        updateVideoBadges(player.tracks(mediaType: .video).first { $0.isEnabled })
         if currentSubtitle >= 0, subtitleSource[currentSubtitle] == nil, avSubtitleSource.isEmpty { currentSubtitle = -1 }
         applyPreferences()
+    }
+
+    private func updateVideoBadges(_ track: MediaPlayerTrack?) {
+        var badges: [String] = []
+        if let track {
+            switch track.dynamicRange {
+            case .dolbyVision: badges.append("Dolby Vision")
+            case .hdr10: badges.append("HDR10")
+            case .hlg: badges.append("HLG")
+            default: break
+            }
+        }
+        let size = track?.naturalSize ?? layer?.player.naturalSize ?? .zero
+        if max(size.width, size.height) >= 3200 { badges.append("4K") }
+        if badges != videoBadges { videoBadges = badges }
     }
 
     // Once per stream, when tracks first show up: preferred audio/subtitle language from Settings.
@@ -610,18 +651,45 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         publish()
     }
 
-    // Fill crops to the screen's ratio; fit restores the source framing.
-    func applyFill(_ fill: Bool) {
-        guard fillMode != fill else { return }
-        fillMode = fill
+    var supportsAudioDelay: Bool { layer?.player is KSMEPlayer }
+
+    func setAudioDelay(_ value: Double) {
+        let rounded = (min(max(value, -5), 5) * 10).rounded() / 10
+        if audioDelay != rounded { audioDelay = rounded }
+        applyAudioDelay()
+    }
+
+    // videoClockSync shows video videoDelay seconds later than audio; audio later == video earlier.
+    private func applyAudioDelay() {
+        layer?.options.videoDelay = -audioDelay
+    }
+
+    func toggleFill() { aspect = aspect == .fill ? .fit : .fill }
+
+    // Fit / Fill use the engine's content mode; fixed ratios stretch the view into a centred box of that ratio.
+    func applyAspect(_ mode: AspectMode) {
+        guard aspectMode != mode else { return }
+        aspectMode = mode
         applyContentMode()
     }
 
-    private func applyContentMode() {
-        guard let player = layer?.player else { return }
-        let mode: UIView.ContentMode = fillMode ? .scaleAspectFill : .scaleAspectFit
+    fileprivate func applyContentMode() {
+        guard let player = layer?.player, let view = player.view else { return }
+        let mode: UIView.ContentMode
+        if let ratio = aspectMode.ratio, let bounds = surface?.bounds, bounds.width > 0, bounds.height > 0 {
+            mode = .scaleToFill
+            var size = CGSize(width: bounds.width, height: bounds.width / ratio)
+            if size.height > bounds.height { size = CGSize(width: bounds.height * ratio, height: bounds.height) }
+            view.autoresizingMask = []
+            view.frame = CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+                                width: size.width, height: size.height)
+        } else {
+            mode = aspectMode == .fill ? .scaleAspectFill : .scaleAspectFit
+            if let bounds = surface?.bounds, view.superview === surface { view.frame = bounds }
+            view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        }
         if player.contentMode != mode { player.contentMode = mode }
-        player.view?.clipsToBounds = true
+        view.clipsToBounds = true
     }
 
     func togglePip() {
@@ -694,20 +762,51 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
 
 // MARK: - Video surface
 
+enum AspectMode: String, CaseIterable, Hashable {
+    case fit, fill, wide, standard, scope
+    var label: String {
+        switch self {
+        case .fit: return "Fit"
+        case .fill: return "Fill"
+        case .wide: return "16:9"
+        case .standard: return "4:3"
+        case .scope: return "2.35:1"
+        }
+    }
+    var ratio: CGFloat? {
+        switch self {
+        case .fit, .fill: return nil
+        case .wide: return 16.0 / 9.0
+        case .standard: return 4.0 / 3.0
+        case .scope: return 2.35
+        }
+    }
+}
+
+// Re-lays out fixed-ratio framing on rotation / size changes.
+private final class VideoSurfaceView: UIView {
+    var onLayout: (@MainActor () -> Void)?
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        onLayout?()
+    }
+}
+
 private struct VideoSurface: UIViewRepresentable {
     let session: PlaybackSession
-    let fill: Bool
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
+    let aspect: AspectMode
+    func makeUIView(context: Context) -> VideoSurfaceView {
+        let view = VideoSurfaceView()
         view.backgroundColor = .black
         view.clipsToBounds = true
         view.isUserInteractionEnabled = false
+        view.onLayout = { [weak session] in session?.applyContentMode() }
         session.attach(view)
         return view
     }
-    func updateUIView(_ view: UIView, context: Context) {
+    func updateUIView(_ view: VideoSurfaceView, context: Context) {
         session.attach(view)
-        session.applyFill(fill)
+        session.applyAspect(aspect)
     }
 }
 
@@ -818,9 +917,9 @@ struct Cinema: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            VideoSurface(session: session, fill: session.fill).ignoresSafeArea()
+            VideoSurface(session: session, aspect: session.aspect).ignoresSafeArea()
             Color.clear.contentShape(Rectangle()).ignoresSafeArea()
-                .onTapGesture(count: 2) { session.fill.toggle() }
+                .onTapGesture(count: 2) { session.toggleFill() }
                 .onTapGesture {
                     openMenus = 0 // a tap outside closes any open menu
                     controls.toggle()
@@ -831,7 +930,7 @@ struct Cinema: View {
                               onSeek: { session.seek(to: $0); scheduleHide() },
                               onSkip: { session.skip($0); scheduleHide() },
                               onToggleControls: { openMenus = 0; controls.toggle(); scheduleHide() },
-                              onToggleFill: { session.fill.toggle() },
+                              onToggleFill: { session.toggleFill() },
                               onTogglePlay: { session.togglePlay(); scheduleHide() },
                               onHoldSpeed: { session.setTemporaryRate($0) })
                 .ignoresSafeArea()
@@ -989,6 +1088,11 @@ struct Cinema: View {
                     Text(verbatim: episode).font(.subheadline).foregroundColor(.white.opacity(0.7)).lineLimit(1)
                 }
             }
+            ForEach(session.videoBadges, id: \.self) { badge in
+                Text(verbatim: badge).font(.caption2.weight(.bold)).padding(.horizontal, 6).padding(.vertical, 2)
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.white.opacity(0.8), lineWidth: 1))
+                    .fixedSize()
+            }
             Spacer()
             CinemaSleepMenu(timer: sleep, opened: menuOpened, closed: menuClosed).frame(height: 44).accessibilityLabel("Sleep timer")
             Menu {
@@ -1035,6 +1139,8 @@ struct Cinema: View {
                 Spacer()
                 // Extension point: footer buttons (subtitle style, downloads).
                 speedMenu
+                aspectMenu
+                if session.supportsAudioDelay { audioDelayMenu }
                 if session.audioTracks.count > 1 { audioMenu }
                 subtitlesMenu
                 if mediaType == "series" {
@@ -1063,6 +1169,41 @@ struct Cinema: View {
         } label: {
             Image(systemName: "gauge.with.dots.needle.67percent").frame(width: 40, height: 40)
         }.accessibilityLabel("Playback speed")
+    }
+
+    private var aspectMenu: some View {
+        Menu {
+            Picker("Aspect ratio", selection: Binding(get: { session.aspect }, set: {
+                session.aspect = $0; showToast($0.label); scheduleHide()
+            })) {
+                ForEach(AspectMode.allCases, id: \.self) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }
+            .pickerStyle(.inline)
+            .onAppear(perform: menuOpened).onDisappear(perform: menuClosed)
+        } label: {
+            Image(systemName: "aspectratio").frame(width: 40, height: 40)
+        }.accessibilityLabel("Aspect ratio")
+    }
+
+    private var audioDelayMenu: some View {
+        Menu {
+            Group {
+                Button { changeAudioDelay(0.1) } label: { Label("Audio later (+0.1s)", systemImage: "plus") }
+                Button { changeAudioDelay(-0.1) } label: { Label("Audio earlier (−0.1s)", systemImage: "minus") }
+                Button { changeAudioDelay(-session.audioDelay) } label: { Label("Reset", systemImage: "arrow.counterclockwise") }
+            }
+            .onAppear(perform: menuOpened).onDisappear(perform: menuClosed)
+        } label: {
+            Image(systemName: "waveform.badge.plus").frame(width: 40, height: 40)
+        }.accessibilityLabel("Audio delay")
+    }
+
+    private func changeAudioDelay(_ step: Double) {
+        session.setAudioDelay(session.audioDelay + step)
+        showToast(String(format: "Audio delay %+.1fs", session.audioDelay))
+        scheduleHide()
     }
 
     private func speedLabel(_ value: Float) -> String {

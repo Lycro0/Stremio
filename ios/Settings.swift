@@ -12,7 +12,21 @@ struct SettingsView: View {
     @State private var source: Source?
     private let accent = Color(red: 0.98, green: 0.16, blue: 0.24)
 
+    @State private var unlocked = false
+
     var body: some View {
+        if Parental.settingsLocked && Parental.hasPIN && !unlocked {
+            PINPad(title: "Enter PIN to open Settings") { pin in
+                let ok = Parental.verify(pin: pin)
+                if ok { unlocked = true }
+                return ok
+            }
+        } else {
+            settingsContent
+        }
+    }
+
+    private var settingsContent: some View {
         NavigationStack {
             Form {
                 account
@@ -29,6 +43,22 @@ struct SettingsView: View {
                         } label: {
                             Label("Downloads", systemImage: "arrow.down.circle")
                         }
+                    }
+                }
+                Section("Sources") {
+                    NavigationLink { MediaServersView() } label: {
+                        Label("Media servers (Jellyfin/Emby)", systemImage: "server.rack")
+                    }
+                    NavigationLink { FileSourcesView() } label: {
+                        Label("Files & network shares", systemImage: "folder")
+                    }
+                }
+                Section("Library") {
+                    NavigationLink { CollectionsView() } label: {
+                        Label("Collections & playlists", systemImage: "square.stack")
+                    }
+                    NavigationLink { ParentalSettingsView() } label: {
+                        Label("Parental controls", systemImage: "lock.shield")
                     }
                 }
                 integrations
@@ -197,6 +227,11 @@ struct PlayerSettingsView: View {
     @AppStorage("player.backgroundPlay") private var backgroundPlay = true
     @AppStorage("player.doubleTapCenter") private var doubleTapCenter = "playPause"
     @AppStorage("player.holdSpeed") private var holdSpeed = 2.0
+    @AppStorage("player.bufferSeconds") private var bufferSeconds = 30.0
+    @AppStorage("player.hdr") private var hdr = true
+    @AppStorage("player.preferFFmpeg") private var preferFFmpeg = false
+    @AppStorage("player.audioBoost") private var audioBoost = false
+    @AppStorage("player.matchFrameRate") private var matchFrameRate = false
 
     private static let speeds: [Double] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
     static let languages: [(code: String, name: String)] = [
@@ -229,6 +264,18 @@ struct PlayerSettingsView: View {
                     Text("2x").tag(2.0)
                     Text("3x").tag(3.0)
                 }
+            }
+            Section("Video & audio") {
+                Picker("Buffer", selection: $bufferSeconds) {
+                    Text("10 s").tag(10.0)
+                    Text("30 s").tag(30.0)
+                    Text("60 s").tag(60.0)
+                    Text("120 s").tag(120.0)
+                }
+                Toggle("HDR & Dolby Vision", isOn: $hdr)
+                Toggle("Always use FFmpeg engine", isOn: $preferFFmpeg)
+                Toggle("Volume boost", isOn: $audioBoost)
+                Toggle("Match frame rate", isOn: $matchFrameRate)
             }
             Section("Languages") {
                 Picker("Audio", selection: $audioLang) {

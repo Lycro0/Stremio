@@ -1,7 +1,8 @@
 import SwiftUI
 
-// Home tab modelled on the official Stremio layout: a Continue Watching row,
-// then one horizontal row per catalog of the user's installed add-ons.
+// Home tab modelled on the official Stremio / Infuse layout: a featured hero carousel,
+// Continue Watching, Up Next and library rows, then one row per add-on catalog.
+// Row order and visibility are user-editable ("Edit Home", AppStorage "home.rows").
 
 private let homeAccent = Color(red:0.98, green:0.16, blue:0.24)
 
@@ -142,6 +143,100 @@ fileprivate enum HomeLoader {
     }
 }
 
+/// Extra metadata used by the hero carousel and the "Because you watched" row.
+fileprivate struct HomeMeta {
+    var background: URL?
+    var logo: URL?
+    var year = ""
+    var genres = [String]()
+
+    init(_ meta: API.Object) {
+        func url(_ key: String) -> URL? {
+            guard let raw = meta[key] as? String, let value = URL(string: raw), value.scheme == "https" else { return nil }
+            return value
+        }
+        background = url("background")
+        logo = url("logo")
+        if let text = meta["releaseInfo"] as? String { year = text }
+        else if let value = meta["year"] { year = "\(value)" }
+        genres = meta["genres"] as? [String] ?? meta["genre"] as? [String] ?? []
+        if genres.isEmpty {
+            let links = meta["links"] as? [API.Object] ?? []
+            genres = links.filter { ($0["category"] as? String) == "Genres" }.compactMap { $0["name"] as? String }
+        }
+    }
+}
+
+/// User row order / visibility, stored as JSON in AppStorage "home.rows".
+fileprivate struct HomeLayout: Codable {
+    var order = [String]()
+    var hidden = [String]()
+}
+
+fileprivate enum HomeSection {
+    static let hero = "hero", continuing = "continue", upNext = "upnext", downloads = "downloads"
+    static let added = "added", because = "because"
+    static let fixed = [hero, continuing, upNext, downloads, added, because]
+}
+
+extension HomeLoader {
+    @MainActor static func metaProviders(_ profile: Profile, _ title: Title) -> [URL] {
+        let fallback = API.cinema.appendingPathComponent("manifest.json")
+        var providers = profile.installed.filter { $0.supports("meta", title.type, title.id) }.compactMap(\.manifest)
+        if title.id.hasPrefix("tt") && !providers.contains(fallback) { providers.append(fallback) }
+        return providers
+    }
+
+    static func meta(_ title: Title, providers: [URL]) async -> HomeMeta? {
+        for manifest in providers {
+            if Task.isCancelled { return nil }
+            guard let url = try? Addon.endpoint(manifest, "meta", title.type, title.id),
+                  let json = try? await API.fetch(url),
+                  let object = json["meta"] as? API.Object else { continue }
+            let parsed = HomeMeta(object)
+            if parsed.background == nil && parsed.genres.isEmpty && parsed.logo == nil { continue }
+            return parsed
+        }
+        return nil
+    }
+
+    static func encode(_ text: String) -> String {
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~")
+        return text.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+    }
+
+    /// Catalog endpoint with a genre extra (`.../catalog/{type}/{id}/genre=X.json`).
+    static func genreURL(_ manifest: URL, type: String, key: String, genre: String) -> URL? {
+        guard var parts = URLComponents(url: manifest, resolvingAgainstBaseURL: false),
+              parts.percentEncodedPath.hasSuffix("manifest.json") else { return nil }
+        var path = String(parts.percentEncodedPath.dropLast("manifest.json".count))
+        path += "catalog/\(encode(type))/\(encode(key))/genre=\(encode(genre))"
+        parts.percentEncodedPath = path + ".json"
+        return parts.url
+    }
+
+    /// First catalog (installed add-ons, then Cinemeta) of `type` that accepts a genre filter for `genre`.
+    static func genreCatalog(_ manifests: [URL], type: String, genre: String) async -> URL? {
+        for manifest in manifests {
+            if Task.isCancelled { return nil }
+            guard let json = try? await API.fetch(manifest) else { continue }
+            for data in json["catalogs"] as? [API.Object] ?? [] {
+                guard data["type"] as? String == type, let key = data["id"] as? String else { continue }
+                let extra = data["extra"] as? [API.Object] ?? []
+                var required = data["extraRequired"] as? [String] ?? []
+                required += extra.compactMap { $0["isRequired"] as? Bool == true ? $0["name"] as? String : nil }
+                if required.contains(where: { $0 != "genre" }) { continue }
+                let names = extra.compactMap { $0["name"] as? String } + (data["extraSupported"] as? [String] ?? [])
+                guard names.contains("genre") else { continue }
+                let options = extra.first { $0["name"] as? String == "genre" }?["options"] as? [String] ?? []
+                if !options.isEmpty && !options.contains(genre) { continue }
+                if let url = genreURL(manifest, type: type, key: key, genre: genre) { return url }
+            }
+        }
+        return nil
+    }
+}
+
 struct HomeView: View {
     @EnvironmentObject private var profile: Profile
     @State private var resume = [HomeResume]()
@@ -149,22 +244,38 @@ struct HomeView: View {
     @ObservedObject private var downloads = DownloadManager.shared
     @State private var rows = [HomeRow]()
     @State private var loading = false
+    @State private var heroMeta = [String: HomeMeta]()
+    @State private var heroIndex = 0
+    @State private var heroTouched = Date()
+    @State private var because: (source: Title, titles: [Title])?
+    @State private var editing = false
+    @AppStorage("home.rows") private var layoutJSON = ""
+    private let heroTimer = Timer.publish(every: 6, on: .main, in: .common).autoconnect()
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 28) {
-                    if !continuing.isEmpty { resumeRow("Continue Watching", continuing) }
-                    if !upNext.isEmpty { resumeRow("Up Next", upNext) }
-                    if !downloads.items.isEmpty { downloadedRow }
-                    if !added.isEmpty { addedRow }
-                    ForEach(rows) { row in catalogRow(row) }
+                    ForEach(visibleSections, id: \.self) { id in section(id) }
                     if loading && rows.isEmpty { ProgressView().frame(maxWidth: .infinity).padding(40) }
                 }
                 .padding(.vertical, 12)
             }
             .background(Color.black.ignoresSafeArea())
             .navigationTitle("Board")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button { editing = true } label: { Image(systemName: "slider.horizontal.3") }
+                        .tint(homeAccent).accessibilityLabel("Edit Home")
+                }
+            }
+            .sheet(isPresented: $editing) {
+                HomeEditSheet(entries: allSections.map { ($0, label($0)) }, layoutJSON: $layoutJSON)
+            }
+            .onReceive(heroTimer) { _ in
+                guard heroItems.count > 1, Date().timeIntervalSince(heroTouched) >= 5 else { return }
+                withAnimation(.easeInOut(duration: 0.5)) { heroIndex = (heroIndex + 1) % heroItems.count }
+            }
             .navigationDestination(for: Title.self) { Detail(title: $0) }
             .navigationDestination(for: HomeSeeAll.self) { HomeCatalogGrid(target: $0) }
             .refreshable {
@@ -172,6 +283,95 @@ struct HomeView: View {
                 await reload()
             }
             .task(id: "\(profile.signedIn)-\(profile.installed.count)") { await reload() }
+        }
+    }
+
+    // MARK: Sections / layout
+
+    private var layout: HomeLayout {
+        guard let data = layoutJSON.data(using: .utf8),
+              let value = try? JSONDecoder().decode(HomeLayout.self, from: data) else { return HomeLayout() }
+        return value
+    }
+
+    private var allSections: [String] {
+        let known = HomeSection.fixed + rows.map(\.id)
+        let set = Set(known)
+        var result = [String]()
+        for id in layout.order where set.contains(id) && !result.contains(id) { result.append(id) }
+        for id in known where !result.contains(id) { result.append(id) }
+        return result
+    }
+
+    private var visibleSections: [String] {
+        let hidden = Set(layout.hidden)
+        return allSections.filter { !hidden.contains($0) }
+    }
+
+    private func label(_ id: String) -> String {
+        switch id {
+        case HomeSection.hero: return "Featured"
+        case HomeSection.continuing: return "Continue Watching"
+        case HomeSection.upNext: return "Up Next"
+        case HomeSection.downloads: return "Downloaded"
+        case HomeSection.added: return "Recently Added to Library"
+        case HomeSection.because: return "Because You Watched"
+        default:
+            guard let row = rows.first(where: { $0.id == id }) else { return id }
+            return "\(row.heading) (\(row.addon))"
+        }
+    }
+
+    @ViewBuilder private func section(_ id: String) -> some View {
+        switch id {
+        case HomeSection.hero: if !heroItems.isEmpty { heroCarousel }
+        case HomeSection.continuing: if !continuing.isEmpty { resumeRow("Continue Watching", continuing) }
+        case HomeSection.upNext: if !upNext.isEmpty { resumeRow("Up Next", upNext) }
+        case HomeSection.downloads: if !downloads.items.isEmpty { downloadedRow }
+        case HomeSection.added: if !added.isEmpty { addedRow }
+        case HomeSection.because: if let because, !because.titles.isEmpty { becauseRow(because.source, because.titles) }
+        default: if let row = rows.first(where: { $0.id == id }) { catalogRow(row) }
+        }
+    }
+
+    // MARK: Hero
+
+    private var heroItems: [Title] {
+        guard let row = rows.first(where: { $0.loaded && !$0.titles.isEmpty }) else { return [] }
+        return Array(row.titles.prefix(5))
+    }
+
+    private var heroCarousel: some View {
+        let items = heroItems
+        return VStack(spacing: 10) {
+            TabView(selection: $heroIndex) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, title in
+                    HomeHeroCard(title: title, meta: heroMeta[title.id]).tag(index)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .frame(height: 470)
+            .onChange(of: heroIndex) { _ in heroTouched = Date() }
+            HStack(spacing: 6) {
+                ForEach(items.indices, id: \.self) { index in
+                    Capsule().fill(index == heroIndex ? homeAccent : Color.white.opacity(0.3))
+                        .frame(width: index == heroIndex ? 18 : 6, height: 6)
+                }
+            }
+            .animation(.easeInOut(duration: 0.25), value: heroIndex)
+        }
+    }
+
+    private func becauseRow(_ source: Title, _ titles: [Title]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Because you watched \(source.name)").font(.title3.bold()).lineLimit(1).padding(.horizontal)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 12) {
+                    ForEach(titles) { title in
+                        NavigationLink(value: title) { HomePosterCard(title: title) }.buttonStyle(.plain)
+                    }
+                }.padding(.horizontal)
+            }
         }
     }
 
@@ -290,11 +490,13 @@ struct HomeView: View {
     @MainActor private func reload() async {
         loading = true
         defer { loading = false }
+        var recent: Title?
         if let token = HomeLoader.authKey(profile), profile.signedIn {
             let items = await HomeLoader.library(token)
             resume = HomeLoader.resume(items)
             added = HomeLoader.recentlyAdded(items)
-        } else { resume = []; added = [] }
+            recent = resume.first?.title ?? added.first?.title
+        } else { resume = []; added = []; because = nil }
         var fresh = HomeLoader.rows(profile)
         for i in fresh.indices {
             if let old = rows.first(where: { $0.id == fresh[i].id }), old.loaded {
@@ -318,6 +520,39 @@ struct HomeView: View {
                 }
             }
         }
+        async let hero: Void = loadHeroMeta()
+        async let similar: Void = loadBecause(recent)
+        _ = await (hero, similar)
+    }
+
+    /// Fetch meta (backdrop, logo, year, genres) for the hero items concurrently.
+    @MainActor private func loadHeroMeta() async {
+        let items = heroItems
+        if heroIndex >= max(items.count, 1) { heroIndex = 0 }
+        let jobs = items.filter { heroMeta[$0.id] == nil }.map { ($0, HomeLoader.metaProviders(profile, $0)) }
+        await withTaskGroup(of: (String, HomeMeta?).self) { group in
+            for (title, providers) in jobs {
+                group.addTask { (title.id, await HomeLoader.meta(title, providers: providers)) }
+            }
+            for await (id, meta) in group { if let meta { heroMeta[id] = meta } }
+        }
+    }
+
+    /// "Because you watched X": genre of the most recent library item, via a genre-filterable catalog.
+    @MainActor private func loadBecause(_ source: Title?) async {
+        guard let source else { because = nil; return }
+        if because?.source.id == source.id { return }
+        guard let meta = await HomeLoader.meta(source, providers: HomeLoader.metaProviders(profile, source)),
+              let genre = meta.genres.first else { because = nil; return }
+        var manifests = profile.installed.filter { addon in addon.catalogs.contains { $0.type == source.type } }
+            .compactMap(\.manifest)
+        let cinema = API.cinema.appendingPathComponent("manifest.json")
+        if !manifests.contains(cinema) { manifests.append(cinema) }
+        guard let url = await HomeLoader.genreCatalog(manifests, type: source.type, genre: genre),
+              let json = try? await API.fetch(url) else { because = nil; return }
+        let seen = Set(resume.map(\.id) + added.map(\.id) + [source.id])
+        let titles = (json["metas"] as? [API.Object] ?? []).compactMap(Title.init).filter { !seen.contains($0.id) }
+        because = titles.isEmpty ? nil : (source, Array(titles.prefix(20)))
     }
 }
 
@@ -399,5 +634,121 @@ fileprivate struct HomeResumeCard: View {
             if !item.label.isEmpty { Text(item.label).font(.caption).foregroundStyle(.secondary) }
         }
         .frame(width: 240, alignment: .leading)
+    }
+}
+
+fileprivate struct HomeHeroCard: View {
+    let title: Title
+    let meta: HomeMeta?
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            Color.black
+            Color.clear
+                .overlay {
+                    AsyncImage(url: meta?.background ?? title.poster) { image in image.resizable().scaledToFill() }
+                    placeholder: { Color(white: 0.06) }
+                }
+                .clipped()
+            LinearGradient(colors: [.black.opacity(0.0), .black.opacity(0.15), .black.opacity(0.85), .black],
+                           startPoint: .top, endPoint: .bottom)
+            VStack(spacing: 10) {
+                if let logo = meta?.logo {
+                    AsyncImage(url: logo) { image in image.resizable().scaledToFit() }
+                    placeholder: { titleText }
+                        .frame(maxWidth: 260, maxHeight: 90)
+                } else { titleText }
+                if !info.isEmpty {
+                    Text(info).font(.caption.weight(.semibold)).foregroundColor(.white.opacity(0.75)).lineLimit(1)
+                }
+                HStack(spacing: 12) {
+                    NavigationLink(value: title) {
+                        Label("Play", systemImage: "play.fill").font(.subheadline.weight(.bold))
+                            .frame(width: 130, height: 42).background(homeAccent).foregroundColor(.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    NavigationLink(value: title) {
+                        Label("Details", systemImage: "info.circle").font(.subheadline.weight(.bold))
+                            .frame(width: 130, height: 42).background(Color.white.opacity(0.16)).foregroundColor(.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 18)
+        }
+        .clipped()
+    }
+
+    private var titleText: some View {
+        Text(title.name).font(.largeTitle.bold()).multilineTextAlignment(.center).lineLimit(2)
+            .foregroundColor(.white).shadow(radius: 6)
+    }
+
+    private var info: String {
+        var parts = [String]()
+        if let year = meta?.year, !year.isEmpty { parts.append(year) }
+        parts.append(title.type == "series" ? "Series" : "Movie")
+        if let genres = meta?.genres, !genres.isEmpty { parts.append(genres.prefix(3).joined(separator: ", ")) }
+        return parts.joined(separator: "  \u{00B7}  ")
+    }
+}
+
+/// "Edit Home": drag to reorder rows, toggle to show or hide them.
+fileprivate struct HomeEditSheet: View {
+    let entries: [(String, String)]
+    @Binding var layoutJSON: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var order = [String]()
+    @State private var hidden = Set<String>()
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(order, id: \.self) { id in
+                        Toggle(isOn: Binding(get: { !hidden.contains(id) },
+                                             set: { on in if on { hidden.remove(id) } else { hidden.insert(id) } })) {
+                            Text(name(id)).lineLimit(1)
+                        }
+                        .tint(homeAccent)
+                    }
+                    .onMove { from, to in order.move(fromOffsets: from, toOffset: to) }
+                } footer: { Text("Drag to reorder. Switch off rows you don't want on the Board.") }
+            }
+            .environment(\.editMode, .constant(.active))
+            .scrollContentBackground(.hidden)
+            .background(Color.black.ignoresSafeArea())
+            .navigationTitle("Edit Home")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Reset") { order = entries.map { $0.0 }; hidden = [] }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Done") { save(); dismiss() }.bold().tint(homeAccent)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .onAppear {
+            order = entries.map { $0.0 }
+            if let data = layoutJSON.data(using: .utf8), let stored = try? JSONDecoder().decode(HomeLayout.self, from: data) {
+                hidden = Set(stored.hidden)
+            }
+        }
+    }
+
+    private func name(_ id: String) -> String { entries.first { $0.0 == id }?.1 ?? id }
+
+    private func save() {
+        // Keep hidden ids of rows that are temporarily missing (e.g. add-on offline).
+        var stored = HomeLayout()
+        if let data = layoutJSON.data(using: .utf8), let old = try? JSONDecoder().decode(HomeLayout.self, from: data) { stored = old }
+        let current = Set(order)
+        stored.order = order + stored.order.filter { !current.contains($0) }
+        stored.hidden = Array(hidden) + stored.hidden.filter { !current.contains($0) }
+        if let data = try? JSONEncoder().encode(stored), let text = String(data: data, encoding: .utf8) { layoutJSON = text }
     }
 }

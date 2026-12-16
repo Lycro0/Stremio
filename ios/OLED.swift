@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @StateObject var discord = DiscordPresence()
     @StateObject var profile = Profile()
+    @State private var openedFile: Source?
 
     init() {
         let tab = UITabBarAppearance()
@@ -63,7 +64,21 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             .preferredColorScheme(.dark)
             .tint(Color(red: 0.98, green: 0.16, blue: 0.24))
             .background(Color.black.ignoresSafeArea())
-            .onOpenURL { url in discord.handle(url: url) }
+            .onOpenURL { url in
+                if url.isFileURL {
+                    // "Open in" / AirDrop / Files share: copy into Imported and play.
+                    if let local = try? ImportedFiles.importFile(url) {
+                        openedFile = Source(name: local.lastPathComponent, url: local)
+                    }
+                } else {
+                    discord.handle(url: url)
+                }
+            }
+            .fullScreenCover(item: $openedFile) { src in
+                Cinema(source: src, videoID: nil, mediaTitle: src.name) {}
+                    .environmentObject(profile)
+                    .environmentObject(discord)
+            }
         }
     }
 }

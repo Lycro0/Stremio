@@ -14,7 +14,14 @@ private struct DetailMeta {
     var rating = ""
     var genres = [String]()
     var cast = [String]()
+    /// Character names keyed by actor, when the add-on provides them (e.g. TMDB `credits_cast`).
+    var characters = [String: String]()
+    var directors = [String]()
+    var writers = [String]()
+    var certification = ""
+    var released = ""
     var trailer: URL?
+    var trailerID: String?
     var videos = [String: DetailVideo]()
 
     init() {}
@@ -46,9 +53,29 @@ private struct DetailMeta {
         if cast.isEmpty {
             cast = links.filter { ($0["category"] as? String) == "Cast" }.compactMap { $0["name"] as? String }
         }
+        for credit in meta["credits_cast"] as? [API.Object] ?? [] {
+            guard let name = credit["name"] as? String, !name.isEmpty else { continue }
+            if !cast.contains(name) { cast.append(name) }
+            if let role = credit["character"] as? String, !role.isEmpty { characters[name] = role }
+        }
+        func people(_ key: String, _ category: String) -> [String] {
+            if let list = meta[key] as? [String], !list.isEmpty { return list }
+            if let single = meta[key] as? String, !single.isEmpty {
+                return single.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            }
+            return links.filter { ($0["category"] as? String)?.lowercased() == category }.compactMap { $0["name"] as? String }
+        }
+        directors = people("director", "directors")
+        writers = people("writer", "writers")
+        certification = text("certification")
+        if certification.isEmpty { certification = text("ageRating") }
+        released = (meta["released"] as? String).map { String($0.prefix(10)) } ?? ""
         let ytID = (meta["trailerStreams"] as? [API.Object])?.compactMap { $0["ytId"] as? String }.first
             ?? (meta["trailers"] as? [API.Object])?.compactMap { $0["source"] as? String }.first
-        if let ytID, !ytID.isEmpty { trailer = URL(string: "https://www.youtube.com/watch?v=" + ytID) }
+        if let ytID, let clean = TrailerPlayer.extractID(ytID) {
+            trailerID = clean
+            trailer = URL(string: "https://www.youtube.com/watch?v=" + clean)
+        }
         for item in meta["videos"] as? [API.Object] ?? [] {
             guard let id = item["id"] as? String else { continue }
             var thumb: URL?
@@ -97,6 +124,10 @@ private struct FallbackImage: View {
     }
 }
 
+private struct DetailTrailer: Identifiable {
+    let id: String
+}
+
 private struct DetailStreamGroup: Identifiable {
     let order: Int
     let addon: String
@@ -138,6 +169,7 @@ struct Detail: View {
     @State private var meta = DetailMeta()
     @State private var progressTick = 0
     @State private var expandedDescription = false
+    @State private var trailerItem: DetailTrailer?
     @AppStorage("autoNext") private var autoNext = true
     @ObservedObject private var downloads = DownloadManager.shared
 
@@ -231,6 +263,7 @@ struct Detail: View {
                     actions
                     if !meta.description.isEmpty { descriptionView }
                     if !meta.cast.isEmpty { castView }
+                    if !meta.directors.isEmpty || !meta.writers.isEmpty { creditsView }
                     content
                 }
                 .padding(.horizontal, 16)
@@ -296,6 +329,7 @@ struct Detail: View {
             }
         }
         .onChange(of: playing?.id) { _ in progressTick += 1 }
+        .fullScreenCover(item: $trailerItem) { item in TrailerPlayer(youtubeID: item.id) }
     }
 
     // MARK: Hero
@@ -340,6 +374,11 @@ struct Detail: View {
             HStack(spacing: 12) {
                 if !meta.releaseInfo.isEmpty { Text(meta.releaseInfo) }
                 if !meta.runtime.isEmpty { Text(meta.runtime) }
+                if !meta.certification.isEmpty {
+                    Text(meta.certification).font(.caption.weight(.bold))
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.white.opacity(0.6), lineWidth: 1))
+                }
                 if !meta.rating.isEmpty {
                     HStack(spacing: 4) {
                         Text("IMDb").font(.caption2.weight(.heavy)).foregroundColor(.black)
@@ -353,9 +392,19 @@ struct Detail: View {
                 }
             }
             .font(.subheadline.weight(.semibold)).foregroundColor(.white.opacity(0.85))
+            if let date = formattedRelease {
+                Text("Released \(date)").font(.footnote).foregroundColor(.white.opacity(0.55))
+            }
             if !meta.genres.isEmpty {
-                Text(meta.genres.prefix(4).joined(separator: " · "))
-                    .font(.subheadline).foregroundColor(.white.opacity(0.6))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(meta.genres.prefix(6), id: \.self) { genre in
+                            Text(genre).font(.caption.weight(.semibold)).foregroundColor(.white.opacity(0.85))
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .overlay(Capsule().stroke(Color.white.opacity(0.25), lineWidth: 1))
+                        }
+                    }
+                }
             }
         }
     }
@@ -371,7 +420,9 @@ struct Detail: View {
                     .background(inLibrary ? Color(white: 0.14) : detailAccent, in: RoundedRectangle(cornerRadius: 12))
             }
             if let trailer = meta.trailer {
-                Button { openURL(trailer) } label: {
+                Button {
+                    if let id = meta.trailerID { trailerItem = DetailTrailer(id: id) } else { openURL(trailer) }
+                } label: {
                     Label("Trailer", systemImage: "play.rectangle.fill")
                         .font(.subheadline.weight(.semibold))
                         .padding(.vertical, 12).padding(.horizontal, 16)
@@ -403,13 +454,44 @@ struct Detail: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(meta.cast.prefix(15), id: \.self) { name in
-                        Text(name).font(.footnote).foregroundColor(.white.opacity(0.85))
-                            .padding(.horizontal, 12).padding(.vertical, 7)
-                            .background(Color(white: 0.11), in: Capsule())
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(name).font(.footnote.weight(.semibold)).foregroundColor(.white.opacity(0.9))
+                            if let role = meta.characters[name] {
+                                Text(role).font(.caption2).foregroundColor(.white.opacity(0.5))
+                            }
+                        }
+                        .lineLimit(1)
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(Color(white: 0.11), in: RoundedRectangle(cornerRadius: 12))
                     }
                 }
             }
         }
+    }
+
+    private var creditsView: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !meta.directors.isEmpty { creditLine(meta.directors.count > 1 ? "Directors" : "Director", meta.directors) }
+            if !meta.writers.isEmpty { creditLine(meta.writers.count > 1 ? "Writers" : "Writer", meta.writers) }
+        }
+    }
+
+    private func creditLine(_ label: String, _ names: [String]) -> some View {
+        (Text(label + "  ").foregroundColor(.white.opacity(0.5)) +
+         Text(names.prefix(4).joined(separator: ", ")).foregroundColor(.white.opacity(0.85)))
+            .font(.footnote)
+    }
+
+    /// meta.released ("2024-05-17") as a medium date, nil if absent or unparsable.
+    private var formattedRelease: String? {
+        guard !meta.released.isEmpty, !isSeries else { return nil }
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.dateFormat = "yyyy-MM-dd"
+        guard let date = parser.date(from: meta.released) else { return nil }
+        let out = DateFormatter()
+        out.dateStyle = .medium
+        return out.string(from: date)
     }
 
     // MARK: Episodes / streams
@@ -458,6 +540,20 @@ struct Detail: View {
                 if selected?.season != newSeason { select(nil) }
             }
             Spacer()
+            let inSeason = episodes.filter { $0.season == season }
+            let allWatched = !inSeason.isEmpty && inSeason.allSatisfy { DetailProgress.watched($0.id) }
+            Menu {
+                Button {
+                    for episode in inSeason { DetailProgress.setWatched(episode.id, !allWatched) }
+                    progressTick += 1
+                } label: {
+                    Label(allWatched ? "Mark season unwatched" : "Mark season watched",
+                          systemImage: allWatched ? "eye.slash" : "eye")
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle").font(.title3).foregroundColor(.white.opacity(0.8))
+            }
+            .accessibilityLabel("Season options")
             Toggle("Play next", isOn: $autoNext).fixedSize().font(.footnote).foregroundColor(.white.opacity(0.7))
         }
     }
