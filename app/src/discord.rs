@@ -1,4 +1,5 @@
-use discord_rich_presence::{DiscordIpc, DiscordIpcClient, activity};
+use serde_json::{Value, json};
+use std::io::{Read, Write};
 use std::{
     sync::mpsc::{self, RecvTimeoutError, Sender},
     time::{Duration, Instant},
@@ -36,13 +37,148 @@ struct DiscordWorker {
     retry_delay: Duration,
 }
 
-// discord-rich-presence only writes SET_ACTIVITY. Drain its reply on the
-// dedicated worker so a long session cannot fill the Windows pipe.
-fn activity_reply(client: &mut impl DiscordIpc) -> Result<(), String> {
+trait IpcStream: Read + Write + Send {}
+impl<T: Read + Write + Send> IpcStream for T {}
+
+/// One connection per Discord IPC endpoint. Modded or multiple Discord
+/// clients can listen on discord-ipc-1/2/..., and the one the user sees is not
+/// necessarily the first, so activity is published to every endpoint.
+struct DiscordIpcClient {
+    pipes: Vec<(usize, Box<dyn IpcStream>)>,
+}
+
+fn ipc_send(stream: &mut dyn IpcStream, opcode: u32, payload: &Value) -> Result<(), String> {
+    let data = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
+    let mut frame = Vec::with_capacity(8 + data.len());
+    frame.extend_from_slice(&opcode.to_le_bytes());
+    frame.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    frame.extend_from_slice(&data);
+    stream
+        .write_all(&frame)
+        .map_err(|e| format!("failed to write to IPC socket: {e}"))?;
+    stream.flush().map_err(|e| e.to_string())
+}
+
+fn ipc_recv(stream: &mut dyn IpcStream) -> Result<(u32, Value), String> {
+    let mut header = [0u8; 8];
+    stream
+        .read_exact(&mut header)
+        .map_err(|e| format!("failed to read IPC socket: {e}"))?;
+    let opcode = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
+    let len = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
+    if len > 1 << 20 {
+        return Err("oversized IPC frame".into());
+    }
+    let mut body = vec![0u8; len];
+    stream
+        .read_exact(&mut body)
+        .map_err(|e| format!("failed to read IPC socket: {e}"))?;
+    Ok((opcode, serde_json::from_slice(&body).unwrap_or(Value::Null)))
+}
+
+#[cfg(windows)]
+fn open_endpoint(index: usize) -> Option<Box<dyn IpcStream>> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(format!(r"\\?\pipe\discord-ipc-{index}"))
+        .ok()
+        .map(|file| Box::new(file) as Box<dyn IpcStream>)
+}
+
+#[cfg(unix)]
+fn open_endpoint(index: usize) -> Option<Box<dyn IpcStream>> {
+    let mut dirs: Vec<String> = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"]
+        .iter()
+        .filter_map(|key| std::env::var(key).ok())
+        .collect();
+    dirs.push("/tmp".into());
+    let mut candidates = Vec::new();
+    for dir in dirs {
+        candidates.push(format!("{dir}/discord-ipc-{index}"));
+        candidates.push(format!("{dir}/app/com.discordapp.Discord/discord-ipc-{index}"));
+        candidates.push(format!("{dir}/snap.discord/discord-ipc-{index}"));
+    }
+    candidates
+        .into_iter()
+        .find_map(|path| std::os::unix::net::UnixStream::connect(path).ok())
+        .map(|stream| Box::new(stream) as Box<dyn IpcStream>)
+}
+
+impl DiscordIpcClient {
+    fn connect() -> Result<Self, String> {
+        let mut pipes = Vec::new();
+        for index in 0..10 {
+            let Some(mut stream) = open_endpoint(index) else {
+                continue;
+            };
+            let ready = ipc_send(
+                stream.as_mut(),
+                0,
+                &json!({"v": 1, "client_id": DISCORD_APP_ID}),
+            )
+            .and_then(|_| ipc_recv(stream.as_mut()));
+            match ready {
+                Ok((1, reply)) if reply["evt"] == "READY" => {
+                    tracing::info!(endpoint = index, "Discord IPC endpoint ready");
+                    pipes.push((index, stream));
+                }
+                Ok(_) => tracing::warn!(endpoint = index, "Discord IPC endpoint refused handshake"),
+                Err(error) => {
+                    tracing::warn!(endpoint = index, %error, "Discord IPC handshake failed")
+                }
+            }
+        }
+        if pipes.is_empty() {
+            return Err("no Discord IPC endpoint accepted the handshake".into());
+        }
+        Ok(Self { pipes })
+    }
+
+    /// Sends the activity (or null to clear) to every endpoint. Endpoints that
+    /// fail are dropped; the call only fails when none remain.
+    fn send_activity(&mut self, activity: Value) -> Result<(), String> {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let payload = json!({
+            "cmd": "SET_ACTIVITY",
+            "args": {"pid": std::process::id(), "activity": activity},
+            "nonce": nonce.to_string(),
+        });
+        let mut last_error = None;
+        self.pipes.retain_mut(|(index, stream)| {
+            match ipc_send(stream.as_mut(), 1, &payload).and_then(|_| activity_reply(stream.as_mut())) {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::warn!(endpoint = *index, %error, "Discord IPC endpoint dropped");
+                    last_error = Some(error);
+                    false
+                }
+            }
+        });
+        if self.pipes.is_empty() {
+            Err(last_error.unwrap_or_else(|| "no Discord IPC endpoint".into()))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn close(&mut self) {
+        for (_, stream) in &mut self.pipes {
+            let _ = ipc_send(stream.as_mut(), 2, &json!({}));
+        }
+        self.pipes.clear();
+    }
+}
+
+// Drain the SET_ACTIVITY reply so a long session cannot fill the pipe.
+fn activity_reply(client: &mut dyn IpcStream) -> Result<(), String> {
     loop {
-        let (opcode, reply) = client.recv().map_err(|e| e.to_string())?;
+        let (opcode, reply) = ipc_recv(client)?;
         match opcode {
-            3 => client.send(reply, 4).map_err(|e| e.to_string())?,
+            3 => ipc_send(client, 4, &reply)?,
             1 if reply["evt"] == "ERROR" => {
                 return Err(format!(
                     "Discord rejected activity ({})",
@@ -94,11 +230,7 @@ impl DiscordWorker {
                 let Some(current_client) = self.client.as_mut() else {
                     return;
                 };
-                if let Err(error) = current_client
-                    .clear_activity()
-                    .map_err(|e| e.to_string())
-                    .and_then(|_| activity_reply(current_client))
-                {
+                if let Err(error) = current_client.send_activity(Value::Null) {
                     tracing::error!(%error, "Discord RPC clear activity failed");
                     self.mark_connection_lost();
                 }
@@ -132,9 +264,8 @@ impl DiscordWorker {
             return;
         }
 
-        let mut next_client = DiscordIpcClient::new(DISCORD_APP_ID);
-        match next_client.connect() {
-            Ok(()) => {
+        match DiscordIpcClient::connect() {
+            Ok(next_client) => {
                 tracing::info!("Discord RPC connected successfully");
                 self.client = Some(next_client);
                 self.retry_delay = INITIAL_RETRY_DELAY;
@@ -159,36 +290,27 @@ impl DiscordWorker {
             return;
         };
 
-        let mut payload = activity::Activity::new()
-            .activity_type(activity::ActivityType::Watching)
-            .state(&activity_state.state)
-            .details(&activity_state.details);
-        payload = payload.assets(
-            activity::Assets::new()
-                .large_image(
-                    activity_state
-                        .large_image
-                        .as_deref()
-                        .unwrap_or("stremio_logo"),
-                )
-                .large_text("Stremio Native OLED by Lycro0"),
-        );
-
-        let timestamps = match (activity_state.start_timestamp, activity_state.end_timestamp) {
-            (Some(start), Some(end)) => Some(activity::Timestamps::new().start(start).end(end)),
-            (Some(start), None) => Some(activity::Timestamps::new().start(start)),
-            (None, Some(end)) => Some(activity::Timestamps::new().end(end)),
-            (None, None) => None,
-        };
-        if let Some(timestamps) = timestamps {
-            payload = payload.timestamps(timestamps);
+        let mut payload = json!({
+            "type": 3,
+            "state": activity_state.state,
+            "details": activity_state.details,
+            "assets": {
+                "large_image": activity_state.large_image.as_deref().unwrap_or("stremio_logo"),
+                "large_text": "Stremio Native OLED by Lycro0",
+            },
+        });
+        let mut timestamps = serde_json::Map::new();
+        if let Some(start) = activity_state.start_timestamp {
+            timestamps.insert("start".into(), json!(start));
+        }
+        if let Some(end) = activity_state.end_timestamp {
+            timestamps.insert("end".into(), json!(end));
+        }
+        if !timestamps.is_empty() {
+            payload["timestamps"] = Value::Object(timestamps);
         }
 
-        if let Err(error) = current_client
-            .set_activity(payload)
-            .map_err(|e| e.to_string())
-            .and_then(|_| activity_reply(current_client))
-        {
+        if let Err(error) = current_client.send_activity(payload) {
             tracing::error!(%error, "Discord RPC set activity failed");
             self.mark_connection_lost();
         }
@@ -213,9 +335,7 @@ impl DiscordWorker {
         self.next_retry_at = Instant::now();
         if let Some(mut current_client) = self.client.take() {
             tracing::info!("Discord RPC disconnecting");
-            if let Err(error) = current_client.close() {
-                tracing::error!(%error, "Discord RPC disconnect failed");
-            }
+            current_client.close();
         }
     }
 }
