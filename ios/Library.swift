@@ -1,7 +1,8 @@
 import SwiftUI
 
 // Library tab modeled on the official Stremio Library layout: type filter, sort menu,
-// poster grid with watch progress, pull-to-refresh, and remove-from-library.
+// poster grid or list with watch progress, search, local favorites, watched filters,
+// pull-to-refresh, and a context menu (favorite, mark watched, remove).
 
 fileprivate let libAccent = Color(red:0.98, green:0.16, blue:0.24)
 
@@ -12,7 +13,21 @@ fileprivate struct LibEntry: Identifiable {
     let lastWatched: Date?
     let modified: Date?
     let timesWatched: Int
+    let flagged: Bool
     var id: String { title.id }
+    var watched: Bool { timesWatched > 0 || flagged }
+}
+
+fileprivate enum LibFilter: String, CaseIterable, Identifiable {
+    case all = "All", favorites = "Favorites", watched = "Watched", unwatched = "Unwatched"
+    var id: String { rawValue }
+}
+
+/// Local-only favorites (not synced to Stremio).
+fileprivate enum LibFavorites {
+    static let key = "library.favorites"
+    static func load() -> Set<String> { Set(UserDefaults.standard.stringArray(forKey: key) ?? []) }
+    static func save(_ ids: Set<String>) { UserDefaults.standard.set(Array(ids).sorted(), forKey: key) }
 }
 
 fileprivate enum LibSort: String, CaseIterable, Identifiable {
@@ -48,16 +63,39 @@ fileprivate enum LibStore {
             return LibEntry(title: title, raw: obj, progress: progress,
                             lastWatched: parseDate(state["lastWatched"]),
                             modified: parseDate(obj["_mtime"]),
-                            timesWatched: Int(number(state["timesWatched"])))
+                            timesWatched: Int(number(state["timesWatched"])),
+                            flagged: number(state["flaggedWatched"]) > 0)
         }
+    }
+
+    static func stamp() -> String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.string(from: Date())
     }
 
     static func remove(_ entry: LibEntry, key: String) async throws {
         var item = entry.raw
         item["removed"] = true
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        item["_mtime"] = f.string(from: Date())
+        item["_mtime"] = stamp()
+        _ = try await API.account("datastorePut",
+            ["authKey":key, "collection":"libraryItem", "changes":[item]])
+    }
+
+    /// Same state fields Player.swift writes when it flags an item as watched.
+    static func setWatched(_ entry: LibEntry, _ watched: Bool, key: String) async throws {
+        var item = entry.raw
+        var state = item["state"] as? API.Object ?? [:]
+        if watched {
+            state["flaggedWatched"] = Int64(1)
+            state["timesWatched"] = Int64(max(entry.timesWatched, 0) + 1)
+            state["timeOffset"] = Int64(0)
+        } else {
+            state["flaggedWatched"] = Int64(0)
+            state["timesWatched"] = Int64(0)
+        }
+        item["state"] = state
+        item["_mtime"] = stamp()
         _ = try await API.account("datastorePut",
             ["authKey":key, "collection":"libraryItem", "changes":[item]])
     }
@@ -70,6 +108,10 @@ struct LibraryView: View {
     @State private var sort = LibSort.lastWatched
     @State private var loading = false
     @State private var failed = false
+    @State private var filter = LibFilter.all
+    @State private var query = ""
+    @State private var favorites = LibFavorites.load()
+    @AppStorage("library.layout") private var layout = "grid"
 
     private let columns = [GridItem(.adaptive(minimum: 104), spacing: 12)]
 
@@ -77,8 +119,25 @@ struct LibraryView: View {
         ["all"] + Set(entries.map(\.title.type)).sorted()
     }
 
+    private var typed: [LibEntry] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        return entries.filter {
+            (type == "all" || $0.title.type == type)
+                && (q.isEmpty || $0.title.name.localizedCaseInsensitiveContains(q))
+        }
+    }
+
+    private func matches(_ e: LibEntry, _ f: LibFilter) -> Bool {
+        switch f {
+        case .all: return true
+        case .favorites: return favorites.contains(e.id)
+        case .watched: return e.watched
+        case .unwatched: return !e.watched
+        }
+    }
+
     private var shown: [LibEntry] {
-        let filtered = entries.filter { type == "all" || $0.title.type == type }
+        let filtered = typed.filter { matches($0, filter) }
         switch sort {
         case .lastWatched:
             return filtered.sorted {
@@ -103,6 +162,11 @@ struct LibraryView: View {
             .navigationTitle("Library")
             .toolbar {
                 if profile.signedIn {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button { layout = layout == "list" ? "grid" : "list" } label: {
+                            Image(systemName: layout == "list" ? "square.grid.2x2" : "list.bullet")
+                        }
+                    }
                     ToolbarItem(placement: .navigationBarTrailing) {
                         Menu {
                             Picker("Sort", selection: $sort) {
@@ -113,6 +177,7 @@ struct LibraryView: View {
                 }
             }
             .navigationDestination(for: Title.self) { Detail(title: $0) }
+            .searchable(text: $query, prompt: "Search library")
         }
         .tint(libAccent)
         .preferredColorScheme(.dark)
@@ -137,7 +202,7 @@ struct LibraryView: View {
                     HStack(spacing: 8) {
                         ForEach(types, id: \.self) { t in
                             Button { type = t } label: {
-                                Text(label(t)).font(.subheadline.weight(.semibold))
+                                Text("\(label(t)) \(count(t))").font(.subheadline.weight(.semibold))
                                     .padding(.horizontal, 14).padding(.vertical, 7)
                                     .foregroundColor(type == t ? .white : .gray)
                                     .background(Capsule().fill(type == t ? libAccent : Color.white.opacity(0.08)))
@@ -147,19 +212,39 @@ struct LibraryView: View {
                     }
                     .padding(.horizontal)
                 }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(LibFilter.allCases) { f in
+                            Button { filter = f } label: {
+                                Text("\(f.rawValue) \(typed.filter { matches($0, f) }.count)")
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 12).padding(.vertical, 6)
+                                    .foregroundColor(filter == f ? libAccent : .gray)
+                                    .overlay(Capsule().stroke(filter == f ? libAccent : Color.white.opacity(0.15)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal)
+                }
                 if shown.isEmpty {
                     Text(loading ? "Loading…" : failed ? "Couldn’t load your library. Pull to retry." : "Nothing here yet.")
                         .foregroundColor(.gray).frame(maxWidth: .infinity).padding(.top, 60)
+                } else if layout == "list" {
+                    LazyVStack(spacing: 10) {
+                        ForEach(shown) { entry in
+                            NavigationLink(value: entry.title) { listRow(entry) }
+                                .buttonStyle(.plain)
+                                .contextMenu { menu(entry) }
+                        }
+                    }
+                    .padding(.horizontal)
                 } else {
                     LazyVGrid(columns: columns, spacing: 16) {
                         ForEach(shown) { entry in
                             NavigationLink(value: entry.title) { poster(entry) }
                                 .buttonStyle(.plain)
-                                .contextMenu {
-                                    Button(role: .destructive) {
-                                        Task { await remove(entry) }
-                                    } label: { Label("Remove from library", systemImage: "trash") }
-                                }
+                                .contextMenu { menu(entry) }
                         }
                     }
                     .padding(.horizontal)
@@ -168,6 +253,52 @@ struct LibraryView: View {
             .padding(.vertical, 8)
         }
         .refreshable { await profile.refresh(); await load() }
+    }
+
+    @ViewBuilder private func menu(_ entry: LibEntry) -> some View {
+        let fav = favorites.contains(entry.id)
+        Button { toggleFavorite(entry) } label: {
+            Label(fav ? "Unfavorite" : "Favorite", systemImage: fav ? "star.slash" : "star")
+        }
+        if !entry.raw.isEmpty {
+            Button { Task { await setWatched(entry, !entry.watched) } } label: {
+                Label(entry.watched ? "Mark as Unwatched" : "Mark as Watched",
+                      systemImage: entry.watched ? "eye.slash" : "checkmark.circle")
+            }
+        }
+        Button(role: .destructive) {
+            Task { await remove(entry) }
+        } label: { Label("Remove from library", systemImage: "trash") }
+    }
+
+    private func listRow(_ entry: LibEntry) -> some View {
+        HStack(spacing: 12) {
+            Color.white.opacity(0.06)
+                .frame(width: 56, height: 84)
+                .overlay(
+                    AsyncImage(url: entry.title.poster) { $0.resizable().scaledToFill() } placeholder: {
+                        Image(systemName: "film").foregroundColor(.gray)
+                    }
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(entry.title.name).font(.subheadline.weight(.semibold)).foregroundColor(.white).lineLimit(1)
+                    if favorites.contains(entry.id) {
+                        Image(systemName: "star.fill").font(.caption2).foregroundColor(libAccent)
+                    }
+                }
+                Text(label(entry.title.type)).font(.caption).foregroundColor(.gray)
+                if entry.progress > 0.01 {
+                    ProgressView(value: entry.progress).tint(libAccent)
+                }
+            }
+            Spacer()
+            if entry.watched {
+                Image(systemName: "checkmark.circle.fill").foregroundColor(libAccent)
+            }
+        }
+        .contentShape(Rectangle())
     }
 
     private func poster(_ entry: LibEntry) -> some View {
@@ -190,9 +321,27 @@ struct LibraryView: View {
                         .frame(height: 4)
                     }
                 }
+                .overlay(alignment: .topTrailing) {
+                    HStack(spacing: 4) {
+                        if favorites.contains(entry.id) { Image(systemName: "star.fill") }
+                        if entry.watched { Image(systemName: "checkmark.circle.fill") }
+                    }
+                    .font(.caption).foregroundColor(.white)
+                    .padding(5)
+                    .shadow(radius: 2)
+                }
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             Text(entry.title.name).font(.caption).foregroundColor(.white).lineLimit(1)
         }
+    }
+
+    private func count(_ t: String) -> Int {
+        t == "all" ? entries.count : entries.filter { $0.title.type == t }.count
+    }
+
+    private func toggleFavorite(_ entry: LibEntry) {
+        if favorites.contains(entry.id) { favorites.remove(entry.id) } else { favorites.insert(entry.id) }
+        LibFavorites.save(favorites)
     }
 
     private func label(_ t: String) -> String {
@@ -220,9 +369,19 @@ struct LibraryView: View {
             // Fall back to the basic list Profile already has (no progress info).
             if entries.isEmpty {
                 entries = profile.library.map {
-                    LibEntry(title: $0, raw: [:], progress: 0, lastWatched: nil, modified: nil, timesWatched: 0)
+                    LibEntry(title: $0, raw: [:], progress: 0, lastWatched: nil, modified: nil, timesWatched: 0, flagged: false)
                 }
             }
+            failed = entries.isEmpty
+        }
+    }
+
+    @MainActor private func setWatched(_ entry: LibEntry, _ watched: Bool) async {
+        guard let key = LibStore.authKey(profile), !entry.raw.isEmpty else { return }
+        do {
+            try await LibStore.setWatched(entry, watched, key: key)
+            await load()
+        } catch {
             failed = entries.isEmpty
         }
     }

@@ -1,5 +1,6 @@
 import AVKit
 import KSPlayer
+import MediaPlayer
 import SwiftUI
 
 extension Notification.Name {
@@ -216,6 +217,9 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     private var segments: [SkipSegment] = []
     private var segmentsRequested = false
     private var autoSkipped: Set<Double> = []
+    // Lock screen / Control Center: our own remote command targets and the static Now Playing fields.
+    private var remoteTargets: [(MPRemoteCommand, Any)] = []
+    private var nowPlayingBase: [String: Any] = [:]
 
     init(source: Source, videoID: String?, mediaTitle: String, mediaType: String, presence: PresenceMeta) {
         self.mediaTitle = mediaTitle
@@ -268,10 +272,14 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         KSOptions.firstPlayerType = KSAVPlayer.self
         KSOptions.secondPlayerType = KSMEPlayer.self
         KSOptions.isAutoPlay = true
+        // Keep playing audio when backgrounded / locked (needs UIBackgroundModes audio).
+        KSOptions.canBackgroundPlay = UserDefaults.standard.object(forKey: "player.backgroundPlay") as? Bool ?? true
         let options = KSOptions()
         options.autoSelectEmbedSubtitle = false
+        options.registerRemoteControll = false // we register our own targets below
         layer = KSPlayerLayer(url: url, isAutoPlay: true, options: options, delegate: self)
         installView()
+        setupNowPlaying()
         NotificationCenter.default.post(name: .oledPresenceMeta, object: presence)
         publish()
     }
@@ -514,6 +522,79 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
 
     func skip(_ delta: Double) { seek(to: position + delta) }
 
+    func remotePlay() { if layer?.state.isPlaying == false { togglePlay() } }
+    func remotePause() { if layer?.state.isPlaying == true { togglePlay() } }
+
+    // Press-and-hold speed: changes the engine rate only; `speed` stays the rate to return to.
+    func setTemporaryRate(_ rate: Float?) {
+        guard let layer, layer.state.isPlaying else { return }
+        layer.player.playbackRate = rate ?? speed
+        updateNowPlaying(time: currentSeconds, total: totalSeconds, rate: rate ?? speed)
+    }
+
+    // MARK: Now Playing / remote commands
+
+    private func setupNowPlaying() {
+        var base: [String: Any] = [MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue]
+        if let episode = presence.episodeLine, !episode.isEmpty {
+            base[MPMediaItemPropertyTitle] = episode
+            base[MPMediaItemPropertyArtist] = presence.showName
+            base[MPMediaItemPropertyAlbumTitle] = presence.showName
+        } else {
+            base[MPMediaItemPropertyTitle] = presence.showName
+        }
+        nowPlayingBase = base
+        if let poster = presence.poster {
+            Task { [weak self] in
+                guard let result = try? await URLSession.shared.data(from: poster),
+                      let image = UIImage(data: result.0) else { return }
+                guard let self, self.running else { return }
+                self.nowPlayingBase[MPMediaItemPropertyArtwork] =
+                    MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+                self.updateNowPlaying(time: self.currentSeconds, total: self.totalSeconds)
+            }
+        }
+
+        let center = MPRemoteCommandCenter.shared()
+        func add(_ command: MPRemoteCommand, _ action: @escaping @MainActor (PlaybackSession, MPRemoteCommandEvent) -> Void) {
+            command.isEnabled = true
+            let target = command.addTarget { [weak self] event in
+                guard self != nil else { return .commandFailed }
+                Task { @MainActor [weak self] in if let self { action(self, event) } }
+                return .success
+            }
+            remoteTargets.append((command, target))
+        }
+        add(center.playCommand) { s, _ in s.remotePlay() }
+        add(center.pauseCommand) { s, _ in s.remotePause() }
+        add(center.togglePlayPauseCommand) { s, _ in s.togglePlay() }
+        center.skipForwardCommand.preferredIntervals = [10]
+        center.skipBackwardCommand.preferredIntervals = [10]
+        add(center.skipForwardCommand) { s, _ in s.skip(10) }
+        add(center.skipBackwardCommand) { s, _ in s.skip(-10) }
+        add(center.changePlaybackPositionCommand) { s, event in
+            if let e = event as? MPChangePlaybackPositionCommandEvent { s.seek(to: e.positionTime) }
+        }
+        updateNowPlaying(time: 0, total: 0)
+    }
+
+    private func updateNowPlaying(time: Double, total: Double, rate: Float? = nil) {
+        guard running else { return }
+        var info = nowPlayingBase
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = time
+        if total > 0 { info[MPMediaItemPropertyPlaybackDuration] = total }
+        info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? Double(rate ?? speed) : 0.0
+        info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func teardownNowPlaying() {
+        for (command, target) in remoteTargets { command.removeTarget(target) }
+        remoteTargets = []
+        nowPlayingBase = [:]
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
     // Sleep timer: pause and push progress (publish saves resume + Trakt pause/progress).
     func pauseForSleep() {
         guard let layer, layer.state.isPlaying else { return }
@@ -560,6 +641,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         let event = PlaybackSnapshot(videoID: videoID, mediaTitle: mediaTitle, position: time,
             duration: total > 0 ? total : nil, rate: phase == .playing ? speed : 0, phase: phase)
         NotificationCenter.default.post(name: .oledPlayback, object: event)
+        if !stopping { updateNowPlaying(time: time, total: total) }
         report(phase, time: time, total: total)
     }
 
@@ -605,6 +687,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         subtitleSource = [:]
         avSubtitleSource = []
         audioSource = []
+        teardownNowPlaying()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 }
@@ -688,6 +771,7 @@ struct Cinema: View {
     private let showName: String?
     private let episodeTitle: String?
     private let onEnd: () -> Void
+    private let nextTitle: String?
     @AppStorage("player.autoNext") private var autoNext = true
     @State private var controls = true
     @State private var scrubbing = false
@@ -712,7 +796,7 @@ struct Cinema: View {
 
     init(source: Source, videoID: String?, mediaTitle: String = "Video", mediaType: String = "movie",
          showName: String? = nil, episodeTitle: String? = nil, poster: URL? = nil,
-         onEnd: @escaping () -> Void) {
+         nextTitle: String? = nil, onEnd: @escaping () -> Void) {
         let meta = PresenceMeta(showName: showName ?? mediaTitle, episodeLine: episodeTitle, poster: poster)
         _session = StateObject(wrappedValue: PlaybackSession(source: source, videoID: videoID, mediaTitle: mediaTitle,
                                                              mediaType: mediaType, presence: meta))
@@ -721,6 +805,7 @@ struct Cinema: View {
         self.episodeTitle = episodeTitle
         self.poster = poster
         self.onEnd = onEnd
+        self.nextTitle = nextTitle
     }
 
     private var titleParts: (String, String?) {
@@ -746,7 +831,9 @@ struct Cinema: View {
                               onSeek: { session.seek(to: $0); scheduleHide() },
                               onSkip: { session.skip($0); scheduleHide() },
                               onToggleControls: { openMenus = 0; controls.toggle(); scheduleHide() },
-                              onToggleFill: { session.fill.toggle() })
+                              onToggleFill: { session.fill.toggle() },
+                              onTogglePlay: { session.togglePlay(); scheduleHide() },
+                              onHoldSpeed: { session.setTemporaryRate($0) })
                 .ignoresSafeArea()
             EmbeddedCaptions(session: session, lifted: controls && !locked)
             if let id = session.videoID {
@@ -854,7 +941,7 @@ struct Cinema: View {
     private var cornerCards: some View {
         VStack(alignment: .trailing, spacing: 12) {
             if showUpNext {
-                UpNextCard(title: "Next episode", subtitle: showName ?? titleParts.0, thumbnail: poster, countdown: 10,
+                UpNextCard(title: nextTitle ?? "Next episode", subtitle: showName ?? titleParts.0, thumbnail: poster, countdown: 10,
                            onPlay: { finish() }, onCancel: { upNextDismissed = true })
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             } else if let segment = session.activeSegment, !locked {
@@ -903,7 +990,7 @@ struct Cinema: View {
                 }
             }
             Spacer()
-            SleepTimerMenu(timer: sleep).frame(height: 44).accessibilityLabel("Sleep timer")
+            CinemaSleepMenu(timer: sleep, opened: menuOpened, closed: menuClosed).frame(height: 44).accessibilityLabel("Sleep timer")
             Menu {
                 Toggle(isOn: $showStats) { Label("Stats for nerds", systemImage: "chart.bar.doc.horizontal") }
                     .onAppear(perform: menuOpened).onDisappear(perform: menuClosed)
@@ -1048,10 +1135,43 @@ private struct PlayerGestureHost: View {
     let onSkip: (Double) -> Void
     let onToggleControls: () -> Void
     let onToggleFill: () -> Void
+    let onTogglePlay: () -> Void
+    let onHoldSpeed: (Float?) -> Void
 
     var body: some View {
         PlayerGestureLayer(enabled: enabled, position: clock.position, duration: clock.duration,
-                           onSeek: onSeek, onSkip: onSkip, onToggleControls: onToggleControls, onToggleFill: onToggleFill)
+                           onSeek: onSeek, onSkip: onSkip, onToggleControls: onToggleControls, onToggleFill: onToggleFill,
+                           onTogglePlay: onTogglePlay, onHoldSpeed: onHoldSpeed)
+    }
+}
+
+// Sleep timer menu that reports open/close like the other menus, so auto-hide doesn't dismiss it.
+private struct CinemaSleepMenu: View {
+    @ObservedObject var timer: SleepTimer
+    let opened: () -> Void
+    let closed: () -> Void
+
+    var body: some View {
+        Menu {
+            Group {
+                ForEach(SleepTimer.Option.allCases) { opt in
+                    Button { timer.set(opt) } label: {
+                        if opt == timer.option { Label(opt.label, systemImage: "checkmark") } else { Text(opt.label) }
+                    }
+                }
+            }
+            .onAppear(perform: opened).onDisappear(perform: closed)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: timer.option == .off ? "moon" : "moon.fill")
+                if let r = timer.remaining {
+                    Text(String(format: "%d:%02d", Int(r) / 60, Int(r) % 60)).font(.caption.monospacedDigit())
+                } else if timer.isEndOfEpisode {
+                    Text("End").font(.caption)
+                }
+            }
+            .foregroundColor(timer.option == .off ? .white : Cinema.accent)
+        }
     }
 }
 

@@ -222,11 +222,20 @@ extension API {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.lowercased().hasPrefix("stremio://") { text = "https://" + String(text.dropFirst("stremio://".count)) }
         guard let url = URL(string: text), url.scheme == "https", url.host != nil else { return nil }
+        if Addon.isLegacyTransport(text) {
+            while text.hasSuffix("/") { text.removeLast() }
+            return URL(string: text)
+        }
         return url.lastPathComponent == "manifest.json" ? url : url.appendingPathComponent("manifest.json")
     }
 
     /// Downloads a manifest and builds an installable collection record.
     static func addonRecord(manifestURL: URL) async throws -> Object {
+        if Addon.isLegacyTransport(manifestURL.absoluteString) {
+            let response = try await fetchWeb(try Addon.legacyRequestURL(manifestURL, method: "meta", params: []))
+            guard let manifest = Addon.manifestFromLegacy(response) else { throw URLError(.cannotParseResponse) }
+            return ["transportUrl":manifestURL.absoluteString,"transportName":"http","manifest":manifest,"flags":Object()]
+        }
         let manifest = try await fetch(manifestURL)
         guard manifest["id"] is String, manifest["name"] is String else { throw URLError(.cannotParseResponse) }
         return ["transportUrl":manifestURL.absoluteString,"transportName":"http","manifest":manifest,"flags":Object()]
@@ -460,5 +469,68 @@ final class SessionStore {
         records = []
         error = ""
         if let old { Task { _ = try? await API.account("logout",["authKey":old,"type":"Logout"]) } }
+    }
+}
+
+// MARK: - Subtitles
+
+struct AddonSubtitle: Hashable {
+    let url: URL
+    let lang: String
+    let label: String?
+}
+
+extension API {
+    /// GET JSON object over http or https (subtitle add-ons such as legacy OpenSubtitles may use http).
+    static func fetchWeb(_ url: URL) async throws -> Object {
+        guard url.scheme == "https" || url.scheme == "http" else { throw URLError(.unsupportedURL) }
+        let (data,response) = try await session.data(for: URLRequest(url: url, timeoutInterval: 18))
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let json = try JSONSerialization.jsonObject(with: data) as? Object else { throw URLError(.badServerResponse) }
+        return json
+    }
+
+    /// Parses v3 `{subtitles:[…]}` or legacy JSON-RPC `{result:{all:[…]}}` responses.
+    static func parseSubtitles(_ json: Object, label: String? = nil) -> [AddonSubtitle] {
+        let list = json["subtitles"] as? [Object] ?? (json["result"] as? Object)?["all"] as? [Object] ?? []
+        return list.compactMap { item in
+            guard let raw = item["url"] as? String, let url = URL(string: raw),
+                  url.scheme == "https" || url.scheme == "http", url.host != nil else { return nil }
+            return AddonSubtitle(url: url, lang: item["lang"] as? String ?? "und", label: label)
+        }
+    }
+
+    /// Queries every subtitle-capable add-on (v3 and legacy) concurrently; results deduped by URL, add-on order kept.
+    static func subtitles(addons: [Addon], type: String, id: String, videoHash: String? = nil,
+                          videoSize: Int64? = nil, filename: String? = nil) async -> [AddonSubtitle] {
+        var requests = [URL]()
+        var labels = [String]()
+        for addon in addons where addon.supports("subtitles", type, id) {
+            let url: URL?
+            if let legacy = addon.legacyTransport {
+                url = try? Addon.legacySubtitlesURL(legacy, id: id, videoHash: videoHash, videoSize: videoSize, filename: filename)
+            } else if let manifest = addon.subtitleManifest {
+                url = try? Addon.subtitlesEndpoint(manifest, type: type, id: id, videoHash: videoHash, videoSize: videoSize, filename: filename)
+            } else { url = nil }
+            if let url { requests.append(url); labels.append(addon.name) }
+        }
+        let batches = await withTaskGroup(of: (Int, [AddonSubtitle]).self) { group -> [Int:[AddonSubtitle]] in
+            for (index, url) in requests.enumerated() {
+                let label = labels[index]
+                group.addTask {
+                    guard let json = try? await fetchWeb(url) else { return (index, []) }
+                    return (index, parseSubtitles(json, label: label))
+                }
+            }
+            var all = [Int:[AddonSubtitle]]()
+            for await (index, list) in group { all[index] = list }
+            return all
+        }
+        var seen = Set<URL>()
+        var result = [AddonSubtitle]()
+        for index in requests.indices {
+            for sub in batches[index] ?? [] where seen.insert(sub.url).inserted { result.append(sub) }
+        }
+        return result
     }
 }

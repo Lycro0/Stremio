@@ -161,8 +161,36 @@ struct Detail: View {
 
     /// The real title of an episode (from meta.videos, then the episode list), or nil if only generic.
     private func episodeTitle(_ episode: Episode) -> String? {
-        let candidates = [meta.videos[episode.id]?.title ?? "", episode.name]
+        let candidates = [meta.videos[episode.id]?.title ?? "", episode.name].map(stripShowPrefix)
         return candidates.first { !$0.isEmpty && !Self.isGenericName($0, number: episode.number) && $0 != title.name }
+    }
+
+    /// Drops a leading "Show – " / "Show: " / "Show - " so the episode line never repeats the show name.
+    private func stripShowPrefix(_ name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let show = title.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !show.isEmpty, trimmed.count > show.count,
+              trimmed.lowercased().hasPrefix(show.lowercased()) else { return trimmed }
+        let rest = trimmed.dropFirst(show.count)
+        for sep in [" – ", " — ", " - ", ": ", " : ", " | "] where rest.hasPrefix(sep) {
+            let stripped = rest.dropFirst(sep.count).trimmingCharacters(in: .whitespaces)
+            return stripped.isEmpty ? trimmed : stripped
+        }
+        return trimmed
+    }
+
+    /// The episode after the selected one in list order (what auto-next will play).
+    private var nextEpisode: Episode? {
+        guard isSeries, let current = selected,
+              let index = episodes.firstIndex(where: { $0.id == current.id }),
+              episodes.indices.contains(index + 1) else { return nil }
+        return episodes[index + 1]
+    }
+
+    private var nextEpisodeTitle: String? {
+        guard let next = nextEpisode else { return nil }
+        if let real = episodeTitle(next) { return real }
+        return next.season == 0 ? "Special \(next.number)" : "Episode \(next.number)"
     }
 
     /// Mirrors desktop `format_player_title`: "Show - Title (SxE)", specials show just their real title.
@@ -260,7 +288,8 @@ struct Detail: View {
         }
         .fullScreenCover(item: $playing, onDismiss: advance) { source in
             Cinema(source: source, videoID: selected?.id, mediaTitle: presenceTitle, mediaType: title.type,
-                   showName: title.name, episodeTitle: selectedEpisodeTitle, poster: meta.poster ?? title.poster) {
+                   showName: title.name, episodeTitle: selectedEpisodeTitle, poster: meta.poster ?? title.poster,
+                   nextTitle: nextEpisodeTitle) {
                 if let id = selected?.id { DetailProgress.setWatched(id, true) }
                 finished = source
                 playing = nil

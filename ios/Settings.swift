@@ -32,6 +32,7 @@ struct SettingsView: View {
                     }
                 }
                 integrations
+                addonHelpers
                 Section("Open a video") {
                     TextField("HTTPS video or HLS link", text: $direct)
                         .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
@@ -56,6 +57,49 @@ struct SettingsView: View {
     }
 
     @State private var storageUsed = ""
+    @State private var installing: String?
+    @State private var installError: String?
+
+    private static let subtitleAddons: [(name: String, url: String)] = [
+        ("OpenSubtitles v3", "https://opensubtitles-v3.strem.io/manifest.json"),
+        ("OpenSubtitles (legacy)", "https://opensubtitles.strem.io/stremio/v1"),
+    ]
+
+    @ViewBuilder private var addonHelpers: some View {
+        Section {
+            ForEach(Self.subtitleAddons, id: \.url) { item in
+                if profile.isInstalled(transportUrl: item.url) {
+                    LabeledContent(item.name) {
+                        Label("Installed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    }
+                } else {
+                    Button {
+                        guard let url = URL(string: item.url) else { return }
+                        installing = item.url
+                        Task {
+                            do { try await profile.install(manifestURL: url) }
+                            catch { installError = error.localizedDescription }
+                            installing = nil
+                        }
+                    } label: {
+                        HStack {
+                            Text("Install \(item.name)")
+                            Spacer()
+                            if installing == item.url { ProgressView() }
+                        }
+                    }
+                    .disabled(installing != nil || !profile.signedIn)
+                }
+            }
+        } header: { Text("Add-ons") } footer: {
+            Text("One-tap install for subtitle add-ons. Requires being logged in.")
+        }
+        .alert("Couldn't install add-on", isPresented: Binding(
+            get: { installError != nil }, set: { if !$0 { installError = nil } }
+        )) {
+            Button("OK", role: .cancel) { installError = nil }
+        } message: { Text(installError ?? "") }
+    }
 
     /// Bytes used by downloaded files in Documents (where DownloadManager stores them).
     static func downloadsSize() -> String {
@@ -150,6 +194,9 @@ struct PlayerSettingsView: View {
     @AppStorage("player.defaultSpeed") private var defaultSpeed = 1.0
     @AppStorage("player.preferredAudioLang") private var audioLang = ""
     @AppStorage("player.preferredSubLang") private var subLang = "en"
+    @AppStorage("player.backgroundPlay") private var backgroundPlay = true
+    @AppStorage("player.doubleTapCenter") private var doubleTapCenter = "playPause"
+    @AppStorage("player.holdSpeed") private var holdSpeed = 2.0
 
     private static let speeds: [Double] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
     static let languages: [(code: String, name: String)] = [
@@ -170,6 +217,17 @@ struct PlayerSettingsView: View {
                 Toggle("Gestures (seek, brightness, volume)", isOn: $gestures)
                 Picker("Default speed", selection: $defaultSpeed) {
                     ForEach(Self.speeds, id: \.self) { Text(String(format: "%gx", $0)).tag($0) }
+                }
+                Toggle("Background playback", isOn: $backgroundPlay)
+                Picker("Double-tap center", selection: $doubleTapCenter) {
+                    Text("Play/Pause").tag("playPause")
+                    Text("Zoom").tag("fill")
+                }
+                Picker("Hold for fast-forward", selection: $holdSpeed) {
+                    Text("Off").tag(0.0)
+                    Text("1.5x").tag(1.5)
+                    Text("2x").tag(2.0)
+                    Text("3x").tag(3.0)
                 }
             }
             Section("Languages") {

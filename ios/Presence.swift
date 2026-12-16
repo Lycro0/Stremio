@@ -259,16 +259,30 @@ fileprivate enum PresenceTokenStore {
         rate == rate.rounded() ? String(Int(rate)) : String(format: "%g", rate)
     }
 
+    /// "Chainsaw Man - The Movie: Reze Arc" with show "Chainsaw Man" -> "The Movie: Reze Arc".
+    private static func dropPrefix(_ line: String, _ show: String) -> String {
+        var text = line.trimmingCharacters(in: .whitespaces)
+        let showName = show.trimmingCharacters(in: .whitespaces)
+        if !showName.isEmpty, text.lowercased().hasPrefix(showName.lowercased()) {
+            let rest = String(text.dropFirst(showName.count))
+            let trimmed = rest.trimmingCharacters(in: CharacterSet(charactersIn: " -–—:|·"))
+            if !trimmed.isEmpty { text = trimmed }
+        }
+        return text
+    }
+
     /// Mirrors desktop mpv_integration.rs: details = media title, state = discord_clock().
     private func publish() {
         guard sharing, status == 2 || status == 4, let (snapshot, _) = latest else { return }
         let now = Date()
         var details: String
+        var episode: String?
         var image = Self.fallbackImage
         if let (info, _) = meta, !info.showName.trimmingCharacters(in: .whitespaces).isEmpty {
+            // Show name on the top line, episode on the line below (Discord "state").
             details = info.showName
-            if let line = info.episodeLine?.trimmingCharacters(in: .whitespaces), !line.isEmpty {
-                details += " - " + line
+            if let line = info.episodeLine.map({ Self.dropPrefix($0, info.showName) }), !line.isEmpty {
+                episode = line
             }
             if let poster = info.poster, poster.scheme?.lowercased() == "https",
                poster.absoluteString.utf8.count <= 256 {
@@ -290,7 +304,8 @@ fileprivate enum PresenceTokenStore {
         let state: String
         switch snapshot.phase {
         case .playing:
-            state = rate == 1 ? "Watching" : "Watching at \(Self.speedLabel(rate))x"
+            let watching = rate == 1 ? "Watching" : "Watching at \(Self.speedLabel(rate))x"
+            state = episode ?? watching
             let nowMS = Int64(now.timeIntervalSince1970 * 1000)
             start = nowMS - Int64((livePosition * 1000 / rate).rounded())
             if let duration = snapshot.duration, duration > 0 {
@@ -299,7 +314,7 @@ fileprivate enum PresenceTokenStore {
         case .paused, .buffering:
             var text = "\(snapshot.phase == .paused ? "Paused" : "Buffering") at \(Self.clock(position))"
             if let duration = snapshot.duration, duration > 0 { text += " / \(Self.clock(duration))" }
-            state = text
+            state = episode.map { "\($0) · \(snapshot.phase == .paused ? "Paused" : "Buffering")" } ?? text
         case .stopped:
             return
         }

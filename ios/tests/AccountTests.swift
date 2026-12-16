@@ -44,8 +44,60 @@ import Foundation
         precondition(API.normalizeManifestURL(" https://example.com/a ")?.absoluteString == "https://example.com/a/manifest.json")
         precondition(API.normalizeManifestURL("http://example.com/manifest.json") == nil)
         precondition(API.parseRecordList([["transportUrl":"https://a/manifest.json","manifest":["name":"A"]],["name":"bad"]]).count == 1)
+        try subtitleChecks()
         try sessionChecks()
         print("Account add-on and routing checks passed")
+    }
+
+    static func subtitleChecks() throws {
+        // v3 endpoint with extras.
+        let v3 = Addon(["manifest":["name":"OS3","types":["movie","series"],"resources":["subtitles"],"idPrefixes":["tt"]],
+                        "transportUrl":"https://opensubtitles-v3.strem.io/manifest.json"])
+        precondition(v3.supports("subtitles","series","tt1:2:3") && !v3.isLegacy)
+        let plain = try Addon.subtitlesEndpoint(v3.subtitleManifest!, type:"series", id:"tt1:2:3")
+        precondition(plain.absoluteString == "https://opensubtitles-v3.strem.io/subtitles/series/tt1%3A2%3A3.json")
+        let extra = try Addon.subtitlesEndpoint(v3.subtitleManifest!, type:"movie", id:"tt9",
+                                                videoHash:"abc", videoSize:42, filename:"a b.mkv")
+        precondition(extra.absoluteString == "https://opensubtitles-v3.strem.io/subtitles/movie/tt9/videoHash=abc&videoSize=42&filename=a%20b.mkv.json")
+        let http = Addon(["manifest":["name":"H","resources":["subtitles"],"types":["movie"]],"transportUrl":"http://x.com/manifest.json"])
+        precondition(http.manifest == nil && http.subtitleManifest != nil)
+        // v3 response parsing.
+        let subs = API.parseSubtitles(["subtitles":[["id":"1","url":"https://s.com/1.srt","lang":"eng"],
+                                                    ["id":"2","url":"http://s.com/2.srt","lang":"fre"],
+                                                    ["id":"3","url":"ftp://bad","lang":"x"],["id":"4"]]], label:"OS3")
+        precondition(subs.count == 2 && subs[0].lang == "eng" && subs[1].url.scheme == "http" && subs[0].label == "OS3")
+        // Legacy response parsing.
+        let legacySubs = API.parseSubtitles(["jsonrpc":"2.0","id":1,"result":["id":"tt1 1 1","all":[["id":"9","url":"https://s.com/9.srt","lang":"spa"]]]])
+        precondition(legacySubs == [AddonSubtitle(url:URL(string:"https://s.com/9.srt")!, lang:"spa", label:nil)])
+        // Legacy manifest mapping.
+        let meta: API.Object = ["jsonrpc":"2.0","id":1,"result":["methods":["subtitles.get","subtitles.find","stats.get"],
+            "manifest":["methods":["subtitles.get","subtitles.find","stats.get"],"name":"OpenSubtitles",
+                        "id":"org.stremio.opensubtitles","description":"Subs","version":"0.24.0",
+                        "types":["series","movie","other"],"logo":"http://www.strem.io/l.png"]]]
+        let manifest = Addon.manifestFromLegacy(meta)!
+        precondition(manifest["id"] as? String == "org.stremio.opensubtitles" && manifest["resources"] as? [String] == ["subtitles"])
+        let legacy = Addon(["manifest":manifest,"transportUrl":"https://opensubtitles.strem.io/stremio/v1"])
+        precondition(legacy.isLegacy && legacy.manifest == nil && legacy.supports("subtitles","series","tt1:1:1"))
+        precondition(legacy.name == "OpenSubtitles" && legacy.version == "0.24.0")
+        // Legacy request encoding.
+        let metaURL = try Addon.legacyRequestURL(legacy.legacyTransport!, method:"meta", params:[])
+        precondition(metaURL.absoluteString.hasPrefix("https://opensubtitles.strem.io/stremio/v1/q.json?b="))
+        func decode(_ url: URL) -> API.Object {
+            let b = URLComponents(url:url, resolvingAgainstBaseURL:false)!.queryItems!.first { $0.name == "b" }!.value!
+            return try! JSONSerialization.jsonObject(with: Data(base64Encoded: b)!) as! API.Object
+        }
+        precondition(decode(metaURL)["method"] as? String == "meta" && (decode(metaURL)["params"] as? [Any])?.isEmpty == true)
+        let subURL = try Addon.legacySubtitlesURL(legacy.legacyTransport!, id:"tt1:2:3", videoHash:"h", videoSize:7)
+        let body = decode(subURL)
+        let query = ((body["params"] as? [Any])?[1] as? API.Object)?["query"] as? API.Object
+        precondition(body["method"] as? String == "subtitles.find" && body["jsonrpc"] as? String == "2.0")
+        precondition(query?["itemHash"] as? String == "tt1 2 3" && query?["videoHash"] as? String == "h"
+                     && (query?["videoSize"] as? NSNumber)?.int64Value == 7 && query?["filename"] == nil)
+        precondition((body["params"] as? [Any])?.first is NSNull)
+        // Install URL normalisation keeps legacy transports as-is.
+        precondition(API.normalizeManifestURL("https://opensubtitles.strem.io/stremio/v1/")?.absoluteString == "https://opensubtitles.strem.io/stremio/v1")
+        precondition(API.normalizeManifestURL("stremio://opensubtitles.strem.io/stremio/v1")?.absoluteString == "https://opensubtitles.strem.io/stremio/v1")
+        print("Subtitle add-on checks passed")
     }
 
     static func sessionChecks() throws {

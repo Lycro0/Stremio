@@ -57,6 +57,10 @@ struct PlayerGestureLayer: View {
     let onSkip: (Double) -> Void
     let onToggleControls: () -> Void
     let onToggleFill: () -> Void
+    /// Centre double-tap play/pause. nil keeps the old behaviour (centre double-tap = fill/fit).
+    let onTogglePlay: (() -> Void)?
+    /// Press-and-hold speed: called with the hold rate on press, nil on release.
+    let onHoldSpeed: (Float?) -> Void
 
     init(enabled: Bool,
          position: Double,
@@ -64,7 +68,9 @@ struct PlayerGestureLayer: View {
          onSeek: @escaping (Double) -> Void,
          onSkip: @escaping (Double) -> Void,
          onToggleControls: @escaping () -> Void,
-         onToggleFill: @escaping () -> Void) {
+         onToggleFill: @escaping () -> Void,
+         onTogglePlay: (() -> Void)? = nil,
+         onHoldSpeed: @escaping (Float?) -> Void = { _ in }) {
         self.enabled = enabled
         self.position = position
         self.duration = duration
@@ -72,7 +78,13 @@ struct PlayerGestureLayer: View {
         self.onSkip = onSkip
         self.onToggleControls = onToggleControls
         self.onToggleFill = onToggleFill
+        self.onTogglePlay = onTogglePlay
+        self.onHoldSpeed = onHoldSpeed
     }
+
+    @AppStorage("player.doubleTapCenter") private var doubleTapCenter = "playPause"
+    @AppStorage("player.holdSpeed") private var holdSpeed = 2.0
+    @State private var holding = false
 
     private enum PanMode { case undecided, ignored, scrub, brightness, volume }
     private enum Side { case left, right }
@@ -118,6 +130,7 @@ struct PlayerGestureLayer: View {
                 skipBubble(size: size)
                 scrubPill
                 levelHUD
+                holdPill
             }
             .frame(width: size.width, height: size.height)
             .onTapGesture(count: 2, coordinateSpace: .local) { loc in
@@ -130,8 +143,50 @@ struct PlayerGestureLayer: View {
             }
             .simultaneousGesture(dragGesture(size: size))
             .simultaneousGesture(pinchGesture)
+            .simultaneousGesture(holdGesture)
         }
         .allowsHitTesting(enabled)
+        .onChange(of: enabled) { on in if !on { endHold() } }
+        .onDisappear { endHold() }
+    }
+
+    // MARK: Press and hold speed
+
+    private var holdGesture: some Gesture {
+        LongPressGesture(minimumDuration: 0.5, maximumDistance: 10)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
+            .onChanged { value in
+                guard enabled, holdSpeed > 0, !holding, panMode == .undecided else { return }
+                if case .second(true, _) = value {
+                    holding = true
+                    onHoldSpeed(Float(holdSpeed))
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                }
+            }
+            .onEnded { _ in endHold() }
+    }
+
+    private func endHold() {
+        guard holding else { return }
+        holding = false
+        onHoldSpeed(nil)
+    }
+
+    @ViewBuilder
+    private var holdPill: some View {
+        if holding {
+            Text(String(format: "%gx \u{25B6}\u{25B6}", holdSpeed))
+                .font(.system(size: 15, weight: .semibold))
+                .monospacedDigit()
+                .foregroundColor(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Capsule().fill(Color.black.opacity(0.6)))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(.top, 24)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+        }
     }
 
     // MARK: Double tap
@@ -141,7 +196,11 @@ struct PlayerGestureLayer: View {
         let side: Side
         if loc.x < third { side = .left }
         else if loc.x > third * 2 { side = .right }
-        else { onToggleFill(); return } // centre double-tap: fill/fit, like most players
+        else {
+            // Centre double-tap: play/pause by default, or fill/fit per Settings.
+            if doubleTapCenter == "fill" || onTogglePlay == nil { onToggleFill() } else { onTogglePlay?() }
+            return
+        }
 
         let delta = side == .left ? -skipStep : skipStep
         if skipSide == side { skipTotal += delta } else { skipSide = side; skipTotal = delta }
@@ -215,7 +274,7 @@ struct PlayerGestureLayer: View {
     private func dragGesture(size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 12, coordinateSpace: .local)
             .onChanged { v in
-                guard enabled else { return }
+                guard enabled, !holding else { return }
                 if panMode == .undecided {
                     let s = v.startLocation
                     if s.x < edgeInset || s.x > size.width - edgeInset ||

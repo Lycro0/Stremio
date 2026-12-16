@@ -26,6 +26,11 @@ struct Addon: Identifiable {
         let prefixes: [String]
     }
     private let rules: [Rule]
+    /// Legacy (Stremio v1) transport base, e.g. `https://opensubtitles.strem.io/stremio/v1`.
+    let legacyTransport: URL?
+    /// http(s) v3 manifest URL used only for subtitles (http allowed, unlike `manifest`).
+    let subtitleManifest: URL?
+    var isLegacy: Bool { legacyTransport != nil }
 
     func supports(_ resource: String, _ type: String, _ identifier: String) -> Bool {
         rules.contains { rule in
@@ -61,6 +66,10 @@ struct Addon: Identifiable {
         summary = data["description"] as? String ?? ""
         if let raw = data["logo"] as? String, let url = URL(string:raw), url.scheme == "https" { logo = url } else { logo = nil }
         transportUrl = record["transportUrl"] as? String ?? ""
+        let transport = URL(string: transportUrl)
+        let webScheme = transport?.scheme == "https" || transport?.scheme == "http"
+        legacyTransport = webScheme && transport?.host != nil && Addon.isLegacyTransport(transportUrl) ? transport : nil
+        subtitleManifest = webScheme && transport?.host != nil && transport?.lastPathComponent == "manifest.json" ? transport : nil
         let hints = data["behaviorHints"] as? API.Object ?? [:]
         configurable = hints["configurable"] as? Bool ?? false
         let flags = record["flags"] as? API.Object ?? [:]
@@ -77,6 +86,76 @@ struct Addon: Identifiable {
         var names = Set(rules.map(\.name))
         if !catalogs.isEmpty { names.insert("catalog") }
         resources = names.sorted()
+    }
+
+    /// True for legacy v1 transports (`…/stremio/v1`).
+    static func isLegacyTransport(_ raw: String) -> Bool {
+        var text = raw
+        while text.hasSuffix("/") { text.removeLast() }
+        return text.hasSuffix("/stremio/v1")
+    }
+
+    /// Legacy JSON-RPC request: `{base}/q.json?b=<base64 JSON>`.
+    static func legacyRequestURL(_ transport: URL, method: String, params: [Any]) throws -> URL {
+        let body: [String:Any] = ["params":params,"method":method,"id":1,"jsonrpc":"2.0"]
+        let json = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+        let allowed = CharacterSet(charactersIn:"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~")
+        let b = json.base64EncodedString().addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+        var base = transport.absoluteString
+        while base.hasSuffix("/") { base.removeLast() }
+        guard let url = URL(string: base + "/q.json?b=" + b) else { throw URLError(.badURL) }
+        return url
+    }
+
+    /// Legacy `subtitles.find` request (itemHash uses spaces: "tt1 1 2").
+    static func legacySubtitlesURL(_ transport: URL, id: String, videoHash: String? = nil,
+                                   videoSize: Int64? = nil, filename: String? = nil) throws -> URL {
+        var query: [String:Any] = ["itemHash": id.replacingOccurrences(of: ":", with: " ")]
+        if let videoHash, !videoHash.isEmpty { query["videoHash"] = videoHash }
+        if let videoSize { query["videoSize"] = NSNumber(value: videoSize) }
+        if let filename, !filename.isEmpty { query["filename"] = filename }
+        return try legacyRequestURL(transport, method: "subtitles.find", params: [NSNull(), ["query": query]])
+    }
+
+    /// v3 subtitles endpoint with optional extras (`…/subtitles/{type}/{id}/videoHash=…&videoSize=….json`).
+    static func subtitlesEndpoint(_ manifest: URL, type: String, id: String, videoHash: String? = nil,
+                                  videoSize: Int64? = nil, filename: String? = nil) throws -> URL {
+        guard var parts = URLComponents(url:manifest,resolvingAgainstBaseURL:false),
+              parts.percentEncodedPath.hasSuffix("manifest.json") else { throw URLError(.badURL) }
+        let allowed = CharacterSet(charactersIn:"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~")
+        func encode(_ text:String) -> String { text.addingPercentEncoding(withAllowedCharacters:allowed) ?? "" }
+        var extras = [String]()
+        if let videoHash, !videoHash.isEmpty { extras.append("videoHash=" + encode(videoHash)) }
+        if let videoSize { extras.append("videoSize=\(videoSize)") }
+        if let filename, !filename.isEmpty { extras.append("filename=" + encode(filename)) }
+        var path = String(parts.percentEncodedPath.dropLast("manifest.json".count))
+        path += "subtitles/\(encode(type))/\(encode(id))"
+        if !extras.isEmpty { path += "/" + extras.joined(separator: "&") }
+        parts.percentEncodedPath = path + ".json"
+        guard let url = parts.url else { throw URLError(.badURL) }
+        return url
+    }
+
+    /// Maps a legacy `meta` JSON-RPC response (`{result:{manifest:{…}}}`) to a v3 manifest object.
+    static func manifestFromLegacy(_ response: [String:Any]) -> [String:Any]? {
+        let result = response["result"] as? [String:Any]
+        guard let legacy = result?["manifest"] as? [String:Any],
+              let id = legacy["id"] as? String, let name = legacy["name"] as? String else { return nil }
+        let methods = legacy["methods"] as? [String] ?? result?["methods"] as? [String] ?? []
+        let types = legacy["types"] as? [String] ?? []
+        let mapping: [(String, String)] = [("meta.get","meta"),("stream.find","stream"),("subtitles.find","subtitles")]
+        let resources: [String] = mapping.filter { methods.contains($0.0) }.map { $0.1 }
+        var manifest: [String:Any] = ["id":id,"name":name,"version":legacy["version"] as? String ?? "0.0.0",
+                                      "types":types,"catalogs":[[String:Any]](),"resources":resources]
+        if let text = legacy["description"] as? String { manifest["description"] = text }
+        if let text = legacy["logo"] as? String { manifest["logo"] = text }
+        if let text = legacy["background"] as? String { manifest["background"] = text }
+        var property: [String]? = legacy["idProperty"] as? [String]
+        if let single = legacy["idProperty"] as? String { property = [single] }
+        if let property {
+            manifest["idPrefixes"] = property.map { $0 == "imdb_id" ? "tt" : $0 == "yt_id" ? "UC" : $0 + ":" }
+        }
+        return manifest
     }
 
     struct Catalog: Identifiable {
