@@ -146,9 +146,9 @@ enum SubtitleParse {
         let head = String(text.prefix(4000))
         if head.range(of: "[Script Info]", options: .caseInsensitive) != nil
             || head.range(of: "[Events]", options: .caseInsensitive) != nil
-            || head.range(of: "^Dialogue:", options: [.regularExpression, .anchorsMatchLines]) != nil { return .ass }
+            || head.range(of: "(?m)^Dialogue:", options: .regularExpression) != nil { return .ass }
         if head.contains("-->") { return .srtOrVTT }
-        if head.range(of: "^\\s*\\{\\d+\\}\\{\\d*\\}", options: [.regularExpression, .anchorsMatchLines]) != nil { return .microDVD }
+        if head.range(of: "(?m)^\\s*\\{\\d+\\}\\{\\d*\\}", options: .regularExpression) != nil { return .microDVD }
         return nil
     }
 
