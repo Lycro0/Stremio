@@ -47,7 +47,7 @@ final class DownloadManager: ObservableObject {
     }()
     private var resumeData: [String: Data] = [:]
 
-    static let folder: URL = {
+    nonisolated static let folder: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         var dir = base.appendingPathComponent("Downloads", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

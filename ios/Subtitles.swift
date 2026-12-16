@@ -376,7 +376,7 @@ struct ExternalCaptions: View {
     @State private var toast = ""
 
     private var providers: [Addon] {
-        profile.installed.filter { $0.supports("subtitles",mediaType,videoID) && $0.manifest != nil }
+        profile.installed.filter { $0.supports("subtitles",mediaType,videoID) && ($0.legacyTransport != nil || $0.subtitleManifest != nil) }
     }
 
     private func caption(at time: Double) -> String? {
