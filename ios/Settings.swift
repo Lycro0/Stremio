@@ -20,6 +20,16 @@ struct SettingsView: View {
                     NavigationLink { Addons() } label: {
                         Label("Add-ons", systemImage: "puzzlepiece.extension")
                     }
+                    NavigationLink { PlayerSettingsView() } label: {
+                        Label("Player", systemImage: "play.rectangle")
+                    }
+                    NavigationLink { DownloadsView() } label: {
+                        LabeledContent {
+                            Text(storageUsed)
+                        } label: {
+                            Label("Downloads", systemImage: "arrow.down.circle")
+                        }
+                    }
                 }
                 integrations
                 Section("Open a video") {
@@ -41,7 +51,23 @@ struct SettingsView: View {
             .background(Color.black.ignoresSafeArea())
             .navigationTitle("Settings")
             .fullScreenCover(item: $source) { item in Cinema(source: item, videoID: nil) {} }
+            .onAppear { storageUsed = Self.downloadsSize() }
         }
+    }
+
+    @State private var storageUsed = ""
+
+    /// Bytes used by downloaded files in Documents (where DownloadManager stores them).
+    static func downloadsSize() -> String {
+        let fm = FileManager.default
+        guard let root = fm.urls(for: .documentDirectory, in: .userDomainMask).first,
+              let walker = fm.enumerator(at: root, includingPropertiesForKeys: [.totalFileAllocatedSizeKey])
+        else { return "" }
+        var total: Int64 = 0
+        for case let url as URL in walker {
+            total += Int64((try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0)
+        }
+        return ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
     }
 
     @ViewBuilder private var account: some View {
@@ -113,5 +139,62 @@ struct SettingsView: View {
         let short = info?["CFBundleShortVersionString"] as? String ?? "?"
         let build = info?["CFBundleVersion"] as? String ?? "?"
         return "\(short) (\(build))"
+    }
+}
+
+/// Infuse-style player preferences. Keys are shared with Player/Subtitles/Downloads.
+struct PlayerSettingsView: View {
+    @AppStorage("player.autoNext") private var autoNext = true
+    @AppStorage("player.skipIntroAuto") private var skipIntroAuto = false
+    @AppStorage("player.gestures") private var gestures = true
+    @AppStorage("player.defaultSpeed") private var defaultSpeed = 1.0
+    @AppStorage("player.preferredAudioLang") private var audioLang = ""
+    @AppStorage("player.preferredSubLang") private var subLang = "en"
+
+    private static let speeds: [Double] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
+    static let languages: [(code: String, name: String)] = [
+        ("en", "English"), ("es", "Spanish"), ("fr", "French"), ("de", "German"),
+        ("it", "Italian"), ("pt", "Portuguese"), ("nl", "Dutch"), ("sv", "Swedish"),
+        ("no", "Norwegian"), ("da", "Danish"), ("fi", "Finnish"), ("pl", "Polish"),
+        ("cs", "Czech"), ("hu", "Hungarian"), ("ro", "Romanian"), ("el", "Greek"),
+        ("tr", "Turkish"), ("ru", "Russian"), ("uk", "Ukrainian"), ("ar", "Arabic"),
+        ("he", "Hebrew"), ("hi", "Hindi"), ("th", "Thai"), ("vi", "Vietnamese"),
+        ("id", "Indonesian"), ("ja", "Japanese"), ("ko", "Korean"), ("zh", "Chinese"),
+    ]
+
+    var body: some View {
+        Form {
+            Section("Playback") {
+                Toggle("Auto-play next episode", isOn: $autoNext)
+                Toggle("Auto-skip intros", isOn: $skipIntroAuto)
+                Toggle("Gestures (seek, brightness, volume)", isOn: $gestures)
+                Picker("Default speed", selection: $defaultSpeed) {
+                    ForEach(Self.speeds, id: \.self) { Text(String(format: "%gx", $0)).tag($0) }
+                }
+            }
+            Section("Languages") {
+                Picker("Audio", selection: $audioLang) {
+                    Text("Default").tag("")
+                    ForEach(Self.languages, id: \.code) { Text($0.name).tag($0.code) }
+                }
+                Picker("Subtitles", selection: $subLang) {
+                    Text("Off").tag("")
+                    ForEach(Self.languages, id: \.code) { Text($0.name).tag($0.code) }
+                }
+            }
+            Section {
+                NavigationLink("Subtitle appearance") { SubtitleSettingsPanel() }
+            }
+            Section {
+                NavigationLink { DownloadsView() } label: {
+                    LabeledContent("Downloads", value: SettingsView.downloadsSize())
+                }
+            } footer: {
+                Text("Accounts stay signed in across updates.")
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color.black.ignoresSafeArea())
+        .navigationTitle("Player")
     }
 }

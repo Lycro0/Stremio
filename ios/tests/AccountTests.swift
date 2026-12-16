@@ -44,6 +44,41 @@ import Foundation
         precondition(API.normalizeManifestURL(" https://example.com/a ")?.absoluteString == "https://example.com/a/manifest.json")
         precondition(API.normalizeManifestURL("http://example.com/manifest.json") == nil)
         precondition(API.parseRecordList([["transportUrl":"https://a/manifest.json","manifest":["name":"A"]],["name":"bad"]]).count == 1)
+        try sessionChecks()
         print("Account add-on and routing checks passed")
+    }
+
+    static func sessionChecks() throws {
+        let secure = MemoryStorage(), mirror = MemoryStorage()
+        let store = SessionStore(secure: secure, mirror: mirror)
+        precondition(store.load() == nil)
+        let user = try JSONSerialization.data(withJSONObject: ["email":"a@b.c"])
+        store.save(StoredSession(authKey: "k1", user: user))
+        precondition(store.load() == StoredSession(authKey: "k1", user: user))
+        // Keychain lost (e.g. fresh device restore): restored from mirror and healed.
+        secure.values = [:]
+        precondition(store.load()?.authKey == "k1" && secure.data("authKey") == Data("k1".utf8))
+        // Defaults wiped by reinstall: Keychain copy survives and re-mirrors.
+        mirror.values = [:]
+        precondition(SessionStore(secure: secure, mirror: mirror).load()?.user == user && mirror.data("authKey") != nil)
+        // Offline caches.
+        store.cache("library", [["_id":"tt1","type":"movie","name":"A"]])
+        store.cache("addons", [["transportUrl":"https://a/manifest.json"]])
+        precondition(store.cached("library")?.first?["_id"] as? String == "tt1")
+        precondition(store.cached("addons")?.count == 1 && store.cached("missing") == nil)
+        store.clear()
+        precondition(store.load() == nil && store.cached("library") == nil && secure.values.isEmpty)
+        // Legacy UserDefaults migration.
+        let suite = "oled.tests.\(UUID().uuidString)"
+        let legacy = UserDefaults(suiteName: suite)!
+        legacy.set("old", forKey: "authKey")
+        let migrated = SessionStore(secure: MemoryStorage(), mirror: MemoryStorage(), legacy: legacy)
+        precondition(migrated.load()?.authKey == "old" && legacy.string(forKey: "authKey") == nil)
+        precondition(migrated.load()?.authKey == "old")
+        legacy.removePersistentDomain(forName: suite)
+        // Only an explicit invalid-session error should sign out.
+        precondition(API.ServerError(["code":1,"message":"Session does not exist"]).isInvalidSession)
+        precondition(!API.ServerError(["code":2,"message":"Wrong passphrase"]).isInvalidSession)
+        print("Session storage checks passed")
     }
 }

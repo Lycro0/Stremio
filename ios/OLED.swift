@@ -1,7 +1,31 @@
 import SwiftUI
 import UIKit
 
+/// Holds the system's completion handler for background URLSession events.
+/// DownloadManager calls `BackgroundSessionRelay.completion?()` when its session finishes events.
+enum BackgroundSessionRelay {
+    static var completion: (() -> Void)?
+}
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        guard identifier == DownloadManager.sessionID else { return completionHandler() }
+        BackgroundSessionRelay.completion = completionHandler
+        Task { @MainActor in DownloadManager.shared.backgroundCompletion = completionHandler }
+    }
+
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // Reattach to background download tasks right away.
+        Task { @MainActor in _ = DownloadManager.shared }
+        return true
+    }
+}
+
 @main struct OLED: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @StateObject var discord = DiscordPresence()
     @StateObject var profile = Profile()
 

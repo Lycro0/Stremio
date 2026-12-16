@@ -6,6 +6,7 @@ private let detailAccent = Color(red: 0.98, green: 0.16, blue: 0.24)
 /// Extra metadata for the detail screen (hero, facts, cast, trailer, episode art).
 private struct DetailMeta {
     var background: URL?
+    var poster: URL?
     var logo: URL?
     var description = ""
     var releaseInfo = ""
@@ -29,6 +30,7 @@ private struct DetailMeta {
             return ""
         }
         background = url("background")
+        poster = url("poster")
         logo = url("logo")
         description = text("description")
         releaseInfo = text("releaseInfo")
@@ -52,7 +54,9 @@ private struct DetailMeta {
             var thumb: URL?
             if let raw = item["thumbnail"] as? String, let value = URL(string: raw), value.scheme == "https" { thumb = value }
             let released = (item["released"] as? String).map { String($0.prefix(10)) } ?? ""
-            videos[id] = DetailVideo(thumbnail: thumb, overview: item["overview"] as? String ?? item["description"] as? String ?? "",
+            let name = (item["name"] as? String ?? item["title"] as? String ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            videos[id] = DetailVideo(thumbnail: thumb, title: name, overview: item["overview"] as? String ?? item["description"] as? String ?? "",
                                      released: released)
         }
     }
@@ -60,8 +64,37 @@ private struct DetailMeta {
 
 private struct DetailVideo {
     let thumbnail: URL?
+    let title: String
     let overview: String
     let released: String
+}
+
+/// AsyncImage that walks a list of URLs, moving to the next one when a load fails.
+private struct FallbackImage: View {
+    let urls: [URL]
+    @State private var index = 0
+
+    var body: some View {
+        if index < urls.count {
+            AsyncImage(url: urls[index]) { phase in
+                switch phase {
+                case .success(let image): image.resizable().scaledToFill()
+                case .failure: placeholder.onAppear { index += 1 }
+                default: placeholder
+                }
+            }
+            .id(urls[index])
+        } else {
+            placeholder
+        }
+    }
+
+    private var placeholder: some View {
+        ZStack {
+            Color(white: 0.08)
+            Image(systemName: "film").foregroundColor(.white.opacity(0.25))
+        }
+    }
 }
 
 private struct DetailStreamGroup: Identifiable {
@@ -106,6 +139,7 @@ struct Detail: View {
     @State private var progressTick = 0
     @State private var expandedDescription = false
     @AppStorage("autoNext") private var autoNext = true
+    @ObservedObject private var downloads = DownloadManager.shared
 
     private var seasons: [Int] { Set(episodes.map(\.season)).sorted() }
     private var isSeries: Bool { title.type == "series" }
@@ -114,9 +148,50 @@ struct Detail: View {
         URL(string: "https://web.stremio.com/#/detail/\(title.type)/\(title.id)") ?? URL(string: "https://www.stremio.com")!
     }
 
+    /// True for placeholder names like "Episode 3", "Ep. 3", "E3" or an empty string.
+    private static func isGenericName(_ name: String, number: Int) -> Bool {
+        let lower = name.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if lower.isEmpty || lower == "\(number)" { return true }
+        for prefix in ["episode", "ep.", "ep", "e"] where lower.hasPrefix(prefix) {
+            let rest = lower.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
+            if !rest.isEmpty, rest.allSatisfy(\.isNumber) { return true }
+        }
+        return false
+    }
+
+    /// The real title of an episode (from meta.videos, then the episode list), or nil if only generic.
+    private func episodeTitle(_ episode: Episode) -> String? {
+        let candidates = [meta.videos[episode.id]?.title ?? "", episode.name]
+        return candidates.first { !$0.isEmpty && !Self.isGenericName($0, number: episode.number) && $0 != title.name }
+    }
+
+    /// Mirrors desktop `format_player_title`: "Show - Title (SxE)", specials show just their real title.
     private var presenceTitle: String {
         guard isSeries, let episode = selected else { return title.name }
-        return "\(title.name) · S\(episode.season) E\(episode.number) · \(episode.name)"
+        let real = episodeTitle(episode)
+        if episode.season == 0 {
+            return real.map { "\(title.name) - \($0)" } ?? "\(title.name) - Special \(episode.number)"
+        }
+        if let real { return "\(title.name) - \(real) (\(episode.season)x\(episode.number))" }
+        return "\(title.name) (\(episode.season)x\(episode.number))"
+    }
+
+    private var selectedEpisodeTitle: String? {
+        guard isSeries, let episode = selected else { return nil }
+        return episodeTitle(episode) ?? (episode.season == 0 ? "Special \(episode.number)" : "Episode \(episode.number)")
+    }
+
+    private func thumbnailURLs(_ episode: Episode) -> [URL] {
+        var urls = [URL]()
+        if let thumb = meta.videos[episode.id]?.thumbnail { urls.append(thumb) }
+        if title.id.hasPrefix("tt"), episode.season > 0,
+           let hub = URL(string: "https://episodes.metahub.space/\(title.id)/\(episode.season)/\(episode.number)/w780.jpg") {
+            urls.append(hub)
+        }
+        for fallback in [meta.background, meta.poster, title.poster] {
+            if let fallback, !urls.contains(fallback) { urls.append(fallback) }
+        }
+        return urls
     }
 
     var body: some View {
@@ -163,7 +238,8 @@ struct Detail: View {
             }
             guard !Task.isCancelled, selected?.id == current.id else { return }
             collected.sort { $0.order < $1.order }
-            let results = collected.flatMap(\.sources)
+            collected = collected.map { DetailStreamGroup(order: $0.order, addon: $0.addon, sources: StreamRank.sorted($0.sources)) }
+            let results = StreamRank.sorted(collected.flatMap(\.sources))
             groups = collected
             if let filter = addonFilter, !collected.contains(where: { $0.order == filter }) { addonFilter = nil }
             streams = results
@@ -183,7 +259,8 @@ struct Detail: View {
             if snapshot.phase == .stopped || snapshot.phase == .paused { progressTick += 1 }
         }
         .fullScreenCover(item: $playing, onDismiss: advance) { source in
-            Cinema(source: source, videoID: selected?.id, mediaTitle: presenceTitle, mediaType: title.type) {
+            Cinema(source: source, videoID: selected?.id, mediaTitle: presenceTitle, mediaType: title.type,
+                   showName: title.name, episodeTitle: selectedEpisodeTitle, poster: meta.poster ?? title.poster) {
                 if let id = selected?.id { DetailProgress.setWatched(id, true) }
                 finished = source
                 playing = nil
@@ -364,10 +441,9 @@ struct Detail: View {
         return Button { select(episode) } label: {
             HStack(alignment: .top, spacing: 12) {
                 ZStack(alignment: .bottomLeading) {
-                    AsyncImage(url: info?.thumbnail ?? meta.background ?? title.poster) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: { Color(white: 0.08) }
-                    .frame(width: 128, height: 72).clipped()
+                    let urls = thumbnailURLs(episode)
+                    FallbackImage(urls: urls).id(urls)
+                        .frame(width: 128, height: 72).clipped()
                     if watched {
                         Image(systemName: "checkmark.circle.fill").font(.callout)
                             .foregroundStyle(.white, detailAccent)
@@ -387,7 +463,7 @@ struct Detail: View {
                 .frame(width: 128, height: 72)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(episode.number). \(episode.name)")
+                    Text("\(episode.number). \(episodeTitle(episode) ?? "Episode \(episode.number)")")
                         .font(.subheadline.weight(.semibold)).foregroundColor(.white).lineLimit(2)
                     if let released = info?.released, !released.isEmpty {
                         Text(released).font(.caption).foregroundColor(.white.opacity(0.5))
@@ -427,6 +503,16 @@ struct Detail: View {
                 .font(.callout).foregroundStyle(.secondary).padding(.vertical, 8)
         } else {
             VStack(alignment: .leading, spacing: 10) {
+                if let local = selected.flatMap({ downloads.localURL(for: $0.id) }) {
+                    Button { playing = Source(name: "Downloaded", url: local) } label: {
+                        Label("Play downloaded", systemImage: "arrow.down.circle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity).padding(.vertical, 12)
+                            .foregroundColor(.white)
+                            .background(detailAccent, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                }
                 if groups.count > 1 { addonChips }
                 ForEach(groups.filter { addonFilter == nil || $0.order == addonFilter }) { group in
                     Text(group.addon.uppercased())
@@ -464,7 +550,9 @@ struct Detail: View {
         let name = parts.first ?? source.name
         let detail = parts.dropFirst().joined(separator: " · ")
         let badges = Self.badges(source.name)
-        return Button { playing = source } label: {
+        let stats = Self.stats(source.name)
+        return HStack(alignment: .top, spacing: 8) {
+        Button { playing = source } label: {
             HStack(alignment: .top, spacing: 12) {
                 Text(name)
                     .font(.footnote.weight(.bold)).foregroundColor(.white)
@@ -474,6 +562,10 @@ struct Detail: View {
                     if !detail.isEmpty {
                         Text(detail).font(.caption).foregroundColor(.white.opacity(0.7))
                             .multilineTextAlignment(.leading).lineLimit(4)
+                    }
+                    if !stats.isEmpty {
+                        Text(stats.joined(separator: "  ")).font(.caption2.weight(.semibold))
+                            .foregroundColor(.white.opacity(0.55))
                     }
                     if !badges.isEmpty {
                         HStack(spacing: 4) {
@@ -496,6 +588,51 @@ struct Detail: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(name), \(detail), from \(addon)")
+            if ["http", "https"].contains(source.url.scheme?.lowercased() ?? "") { downloadButton(source) }
+        }
+    }
+
+    @ViewBuilder private func downloadButton(_ source: Source) -> some View {
+        if let episode = selected {
+            let state = downloads.state(for: episode.id)
+            Button {
+                downloads.download(url: source.url, id: episode.id, title: presenceTitle, poster: meta.poster ?? title.poster)
+            } label: {
+                Group {
+                    switch state {
+                    case .downloading(let progress):
+                        ProgressView(value: progress).progressViewStyle(.circular).tint(detailAccent)
+                    case .done:
+                        Image(systemName: "checkmark.circle.fill").foregroundColor(detailAccent)
+                    case .failed:
+                        Image(systemName: "exclamationmark.arrow.circlepath").foregroundColor(.orange)
+                    case .none:
+                        Image(systemName: "arrow.down.circle").foregroundColor(.white.opacity(0.8))
+                    }
+                }
+                .font(.title3)
+                .frame(width: 44, height: 44)
+                .background(Color(white: 0.08), in: RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .disabled({ () -> Bool in if case .downloading = state { return true }; if case .done = state { return true }; return false }())
+            .accessibilityLabel("Download")
+        }
+    }
+
+    /// Size ("1.4 GB") and seeders ("👤 120" / "Seeders: 120") parsed from the stream description.
+    private static func stats(_ text: String) -> [String] {
+        var result = [String]()
+        let ns = text as NSString
+        if let regex = try? NSRegularExpression(pattern: #"(\d+(?:[.,]\d+)?)\s?(GB|MB|GiB|MiB)\b"#, options: .caseInsensitive),
+           let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) {
+            result.append(ns.substring(with: match.range).uppercased())
+        }
+        if let regex = try? NSRegularExpression(pattern: #"(?:👤|seeders?:?|seeds?:?)\s?(\d+)"#, options: .caseInsensitive),
+           let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) {
+            result.append("👤 " + ns.substring(with: match.range(at: 1)))
+        }
+        return result
     }
 
     private static func badges(_ text: String) -> [String] {

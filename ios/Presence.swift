@@ -1,13 +1,86 @@
 import Foundation
 import Combine
+import Security
 import UIKit
+
+/// Posted by the Player (object: PresenceMeta) when playback of an item starts or the episode changes.
+struct PresenceMeta {
+    var showName: String
+    var episodeLine: String?
+    var poster: URL?
+}
+
+extension Notification.Name {
+    static let oledPresenceMeta = Notification.Name("oledPresenceMeta")
+}
+
+/// Discord token persistence: Keychain first (survives app updates), UserDefaults as a fallback.
+fileprivate enum PresenceTokenStore {
+    struct Credentials: Codable {
+        var access: String
+        var refresh: String
+        var kind: Int32
+        var expiresAt: Int64
+    }
+    private static let service = "net.lycro.stremiooled.discord"
+    private static let account = "oauth"
+    private static let fallbackKey = "discord.credentials"
+
+    private static var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: account]
+    }
+
+    static func load() -> Credentials? {
+        var request = query
+        request[kSecReturnData as String] = true
+        request[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        if SecItemCopyMatching(request as CFDictionary, &item) == errSecSuccess,
+           let data = item as? Data,
+           let value = try? JSONDecoder().decode(Credentials.self, from: data) {
+            return value
+        }
+        if let data = UserDefaults.standard.data(forKey: fallbackKey),
+           let value = try? JSONDecoder().decode(Credentials.self, from: data) {
+            return value
+        }
+        return nil
+    }
+
+    static func save(_ value: Credentials) {
+        guard let data = try? JSONEncoder().encode(value) else { return }
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
+        ]
+        if SecItemUpdate(query as CFDictionary, attributes as CFDictionary) == errSecItemNotFound {
+            var add = query
+            add.merge(attributes) { _, new in new }
+            _ = SecItemAdd(add as CFDictionary, nil)
+        }
+        // Fallback copy so a re-signed build that can't read the old Keychain item still relinks.
+        UserDefaults.standard.set(data, forKey: fallbackKey)
+    }
+
+    static func clear() {
+        SecItemDelete(query as CFDictionary)
+        UserDefaults.standard.removeObject(forKey: fallbackKey)
+    }
+}
 
 @MainActor final class DiscordPresence: ObservableObject {
     @Published private(set) var status = Int(OLEDStatus())
     private var pump: AnyCancellable?
     private var events: AnyCancellable?
+    private var metaEvents: AnyCancellable?
+    private var foreground: AnyCancellable?
     private var latest: (PlaybackSnapshot, Date)?
+    private var meta: (PresenceMeta, Date)?
     private var sent: Activity?
+    private var sentAt = Date.distantPast
+    private var pendingFlush = false
 
     init() {
         events = NotificationCenter.default.publisher(for: .oledPlayback)
@@ -16,24 +89,63 @@ import UIKit
                 guard let self, let snapshot = note.object as? PlaybackSnapshot else { return }
                 if snapshot.phase == .stopped {
                     self.latest = nil
+                    // A stop racing the next item's meta must not wipe the new meta.
+                    if let meta = self.meta, Date().timeIntervalSince(meta.1) > 2 { self.meta = nil }
                     if self.sent != nil { OLEDClear() }
                     self.sent = nil
+                    self.pendingFlush = false
                     return
                 }
                 self.latest = (snapshot, Date())
+                self.publish()
+            }
+        metaEvents = NotificationCenter.default.publisher(for: .oledPresenceMeta)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] note in
+                guard let self, let value = note.object as? PresenceMeta else { return }
+                self.meta = (value, Date())
+                self.publish()
+            }
+        foreground = NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.resumeIfNeeded()
+                self.sent = nil
                 self.publish()
             }
         pump = Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()
             .sink { [weak self] _ in
                 guard let self else { return }
                 OLEDRun()
+                self.collectTokens()
                 let current = Int(OLEDStatus())
                 if current != self.status {
                     self.status = current
-                    if current == 2 { self.publish() }
+                    if current == 2 { self.sent = nil; self.publish() }
                     else if current != 4 { self.sent = nil }
                 }
+                if self.pendingFlush, Date().timeIntervalSince(self.sentAt) >= 1 { self.publish() }
             }
+        resumeIfNeeded()
+    }
+
+    /// Relinks silently from the stored tokens (launch, foreground, after a dropped connection).
+    private func resumeIfNeeded() {
+        let current = Int(OLEDStatus())
+        guard current == 0 || current == 3, state == nil, let saved = PresenceTokenStore.load() else { return }
+        _ = OLEDResume(saved.access, saved.refresh, Int32(saved.kind), saved.expiresAt)
+        status = Int(OLEDStatus())
+    }
+
+    private func collectTokens() {
+        var access = [CChar](repeating: 0, count: 4096)
+        var refresh = [CChar](repeating: 0, count: 4096)
+        var kind: Int32 = 0
+        var expiresAt: Int64 = 0
+        guard OLEDTakeTokens(&access, &refresh, access.count, &kind, &expiresAt) == 1 else { return }
+        PresenceTokenStore.save(.init(access: String(cString: access), refresh: String(cString: refresh),
+                                      kind: kind, expiresAt: expiresAt))
     }
 
     /// Redirect registered under CFBundleURLTypes (Info.plist) and in the Discord app's OAuth2 redirects.
@@ -95,6 +207,7 @@ import UIKit
 
     func disconnect() {
         state = nil
+        PresenceTokenStore.clear()
         if sent != nil { OLEDClear() }
         sent = nil
         OLEDDisconnect()
@@ -103,15 +216,16 @@ import UIKit
 
     private struct Activity {
         let id: String?
-        let title: String
+        let details: String
         let state: String
+        let image: String
         let start: Int64
         let end: Int64
         let date: Date
 
         func matches(_ other: Activity) -> Bool {
-            id == other.id && title == other.title && state == other.state
-                && abs(start - other.start) < 750 && abs(end - other.end) < 750
+            id == other.id && details == other.details && state == other.state && image == other.image
+                && abs(start - other.start) < 1500 && abs(end - other.end) < 1500
                 && date.timeIntervalSince(other.date) < 30
         }
     }
@@ -122,39 +236,82 @@ import UIKit
 
     func sharingChanged() {
         if sharing { sent = nil; publish() }
-        else { if sent != nil { OLEDClear() }; sent = nil }
+        else { if sent != nil { OLEDClear() }; sent = nil; pendingFlush = false }
     }
 
+    private static let largeText = "Stremio Native OLED by Lycro0"
+    private static let fallbackImage = "stremio_logo"
+
+    private static func clip(_ value: String, _ limit: Int = 128) -> String {
+        var text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        while text.utf8.count > limit { text.removeLast() }
+        return text
+    }
+
+    /// Matches desktop format_discord_time: MM:SS, or HH:MM:SS past an hour.
+    private static func clock(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds))
+        let h = total / 3600, m = (total / 60) % 60, s = total % 60
+        return h > 0 ? String(format: "%02d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
+    }
+
+    private static func speedLabel(_ rate: Double) -> String {
+        rate == rate.rounded() ? String(Int(rate)) : String(format: "%g", rate)
+    }
+
+    /// Mirrors desktop mpv_integration.rs: details = media title, state = discord_clock().
     private func publish() {
-        guard sharing, status == 2 || status == 4, let (snapshot, date) = latest else { return }
-        var title = snapshot.mediaTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        while title.utf8.count > 128 { title.removeLast() }
-        if title.count < 2 { title = title.isEmpty ? "Video" : "Watching " + title }
-        let rate = Double(snapshot.rate)
+        guard sharing, status == 2 || status == 4, let (snapshot, _) = latest else { return }
+        let now = Date()
+        var details: String
+        var image = Self.fallbackImage
+        if let (info, _) = meta, !info.showName.trimmingCharacters(in: .whitespaces).isEmpty {
+            details = info.showName
+            if let line = info.episodeLine?.trimmingCharacters(in: .whitespaces), !line.isEmpty {
+                details += " - " + line
+            }
+            if let poster = info.poster, poster.scheme?.lowercased() == "https",
+               poster.absoluteString.utf8.count <= 256 {
+                image = poster.absoluteString
+            }
+        } else {
+            details = snapshot.mediaTitle
+        }
+        details = Self.clip(details)
+        if details.count < 2 { details = details.isEmpty ? "Video" : "Watching " + details }
+
+        let rate = snapshot.rate > 0 ? Double(snapshot.rate) : 1
         let position = max(0, snapshot.position)
-        let seconds = Int(position)
-        let time = String(format: "%d:%02d", seconds / 60, seconds % 60)
+        // Extrapolate the snapshot to now so a late flush stays accurate.
+        let age = latest.map { now.timeIntervalSince($0.1) } ?? 0
+        let livePosition = snapshot.phase == .playing ? position + age * rate : position
         var start: Int64 = 0
         var end: Int64 = 0
         let state: String
         switch snapshot.phase {
-        case .playing where rate > 0:
-            state = rate == 1 ? "Watching" : "Watching at \(snapshot.rate)×"
-            start = Int64((date.timeIntervalSince1970 - position / rate) * 1000)
-            if let duration = snapshot.duration, duration > position {
-                end = start + Int64(duration / rate * 1000)
+        case .playing:
+            state = rate == 1 ? "Watching" : "Watching at \(Self.speedLabel(rate))x"
+            let nowMS = Int64(now.timeIntervalSince1970 * 1000)
+            start = nowMS - Int64((livePosition * 1000 / rate).rounded())
+            if let duration = snapshot.duration, duration > 0 {
+                end = nowMS + Int64((max(0, duration - livePosition) * 1000 / rate).rounded())
             }
-        case .buffering:
-            state = "Buffering at \(time)"
-        case .paused, .playing:
-            state = "Paused at \(time)"
+        case .paused, .buffering:
+            var text = "\(snapshot.phase == .paused ? "Paused" : "Buffering") at \(Self.clock(position))"
+            if let duration = snapshot.duration, duration > 0 { text += " / \(Self.clock(duration))" }
+            state = text
         case .stopped:
             return
         }
-        let activity = Activity(id: snapshot.videoID, title: title, state: state,
-                                start: start, end: end, date: date)
-        if let sent, activity.matches(sent) { return }
+        let activity = Activity(id: snapshot.videoID, details: details, state: Self.clip(state),
+                                image: image, start: start, end: end, date: now)
+        if let sent, activity.matches(sent) { pendingFlush = false; return }
+        // Coalesce to at most one update per second; the pump flushes the newest state.
+        guard now.timeIntervalSince(sentAt) >= 1 else { pendingFlush = true; return }
+        pendingFlush = false
         sent = activity
-        OLEDUpdate(title, state, start, end)
+        sentAt = now
+        OLEDUpdateRich("Stremio", activity.details, activity.state, activity.image, Self.largeText,
+                       "", "", activity.start, activity.end)
     }
 }

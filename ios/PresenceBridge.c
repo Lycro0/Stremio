@@ -53,8 +53,19 @@ typedef void (*Token)(Handle *, Text, Text, int, int32_t, Text, void *);
  X(void, ActivityTimestamps_Drop, (Handle *)) \
  X(void, Client_UpdateRichPresence, (Handle *, Handle *, Result, Release, void *)) \
  X(void, Client_ClearRichPresence, (Handle *))
+// Optional: missing symbols disable the feature instead of the whole SDK.
+#define OPTIONAL_API(X) \
+ X(void, Client_RefreshToken, (Handle *, uint64_t, Text, Token, Release, void *)) \
+ X(void, ActivityAssets_Init, (Handle *)) \
+ X(void, ActivityAssets_Drop, (Handle *)) \
+ X(void, ActivityAssets_SetLargeImage, (Handle *, Text *)) \
+ X(void, ActivityAssets_SetLargeText, (Handle *, Text *)) \
+ X(void, ActivityAssets_SetSmallImage, (Handle *, Text *)) \
+ X(void, ActivityAssets_SetSmallText, (Handle *, Text *)) \
+ X(void, Activity_SetAssets, (Handle *, Handle *))
 #define DECLARE(ret, name, args) static ret (*name) args;
 API(DECLARE)
+OPTIONAL_API(DECLARE)
 
 static Handle client;
 static int phase;
@@ -68,6 +79,8 @@ static bool loadSDK(void) {
     if (!lib) return false;
 #define BIND(ret, name, args) name = dlsym(lib, "Discord_" #name); if (!name) return false;
     API(BIND)
+#define BIND_OPTIONAL(ret, name, args) name = dlsym(lib, "Discord_" #name);
+    OPTIONAL_API(BIND_OPTIONAL)
     Client_Init(&client);
     if (!client.opaque) return false;
     Client_SetApplicationId(&client, appID);
@@ -88,13 +101,32 @@ static void activated(Handle *result, void *user) {
     connecting = true;
     Client_Connect(&client);
 }
+// Latest credentials for Swift to persist (Keychain); handed over by OLEDTakeTokens.
+static char tokenAccess[4096], tokenRefresh[4096];
+static int tokenKind;
+static int64_t tokenExpiresAt;
+static bool tokenFresh;
+static char resumeRefresh[4096];
+static bool resumingWithAccess;
+static void stash(Text access, Text refresh, int kind, int32_t expires) {
+    if (!access.ptr || !refresh.ptr || access.length >= sizeof tokenAccess
+        || refresh.length >= sizeof tokenRefresh) return;
+    memcpy(tokenAccess, access.ptr, access.length); tokenAccess[access.length] = 0;
+    memcpy(tokenRefresh, refresh.ptr, refresh.length); tokenRefresh[refresh.length] = 0;
+    tokenKind = kind;
+    tokenExpiresAt = (int64_t)time(NULL) + (expires > 0 ? expires : 0);
+    tokenFresh = true;
+}
 static void exchanged(Handle *result, Text access, Text refresh, int kind,
                       int32_t expires, Text scopes, void *user) {
     bool ok = success(result);
     if ((uintptr_t)user == generation) {
         dropVerifier();
-        if (ok) Client_UpdateToken(&client, kind, access, activated, NULL, user);
-        else phase = 3;
+        resumingWithAccess = false;
+        if (ok) {
+            stash(access, refresh, kind, expires);
+            Client_UpdateToken(&client, kind, access, activated, NULL, user);
+        } else phase = 3;
     }
     Free(access.ptr); Free(refresh.ptr); Free(scopes.ptr);
 }
@@ -150,6 +182,51 @@ void OLEDFailLink(void) {
     dropVerifier();
     if (phase == 1) phase = 3;
 }
+static bool startRefresh(void) {
+    resumingWithAccess = false;
+    if (!Client_RefreshToken || !resumeRefresh[0]) return false;
+    deadline = time(NULL) + 60;
+    Client_RefreshToken(&client, appID, textValue(resumeRefresh), exchanged, NULL, (void *)generation);
+    return true;
+}
+static void resumed(Handle *result, void *user) {
+    bool ok = success(result);
+    if ((uintptr_t)user != generation) return;
+    if (ok) { connecting = true; Client_Connect(&client); }
+    else if (!startRefresh()) phase = 3;
+}
+int OLEDResume(const char *access, const char *refresh, int kind, int64_t expiresAt) {
+    if (phase == 1 || phase == 2 || phase == 4) return 0;
+    if (!loadSDK()) { phase = 5; return 0; }
+    size_t refreshLength = refresh ? strlen(refresh) : 0;
+    if (refreshLength >= sizeof resumeRefresh) refreshLength = 0;
+    memcpy(resumeRefresh, refresh ? refresh : "", refreshLength);
+    resumeRefresh[refreshLength] = 0;
+    ++generation;
+    dropVerifier();
+    connecting = false;
+    phase = 1;
+    deadline = time(NULL) + 30;
+    if (access && access[0] && expiresAt > (int64_t)time(NULL) + 300) {
+        resumingWithAccess = true;
+        Client_UpdateToken(&client, kind, textValue(access), resumed, NULL, (void *)generation);
+        return 1;
+    }
+    if (startRefresh()) return 1;
+    phase = 3;
+    return 0;
+}
+int OLEDTakeTokens(char *accessOut, char *refreshOut, size_t capacity, int *kindOut, int64_t *expiresAtOut) {
+    if (!tokenFresh) return 0;
+    size_t a = strlen(tokenAccess), r = strlen(tokenRefresh);
+    if (a + 1 > capacity || r + 1 > capacity) return 0;
+    memcpy(accessOut, tokenAccess, a + 1);
+    memcpy(refreshOut, tokenRefresh, r + 1);
+    *kindOut = tokenKind;
+    *expiresAtOut = tokenExpiresAt;
+    tokenFresh = false;
+    return 1;
+}
 int OLEDStatus(void) { return phase; }
 void OLEDRun(void) {
     if (!client.opaque) return;
@@ -160,6 +237,13 @@ void OLEDRun(void) {
         phase = 1;
         deadline = time(NULL) + 60;
     } else if (phase == 1 && time(NULL) > deadline) {
+        // Stored access token didn't connect: try the refresh token once.
+        if (resumingWithAccess) {
+            connecting = false;
+            Client_Disconnect(&client);
+            ++generation;
+            if (startRefresh()) return;
+        }
         OLEDDisconnect();
         phase = 3;
     }
@@ -175,29 +259,50 @@ void OLEDDisconnect(void) {
     if (client.opaque) Client_Disconnect(&client);
     phase = 0;
     connecting = false;
+    resumingWithAccess = false;
 }
 static void published(Handle *result, void *user) {
     bool ok = success(result);
     if ((uintptr_t)user == publication && (phase == 2 || phase == 4))
         phase = ok ? 2 : 4;
 }
-void OLEDUpdate(const char *details, const char *state, int64_t startMS, int64_t endMS) {
+static void setOptionalText(void (*setter)(Handle *, Text *), Handle *target, const char *value) {
+    if (!setter || !value || !value[0]) return;
+    Text text = textValue(value);
+    setter(target, &text);
+}
+void OLEDUpdateRich(const char *name, const char *details, const char *state,
+                    const char *largeImage, const char *largeText, const char *smallImage,
+                    const char *smallText, int64_t startMS, int64_t endMS) {
     if (phase != 2 && phase != 4) return;
     Handle activity = {0};
     Activity_Init(&activity);
-    Activity_SetName(&activity, textValue("Stremio OLED"));
+    Activity_SetName(&activity, textValue(name && name[0] ? name : "Stremio"));
     Activity_SetType(&activity, 3); // Watching
-    Text title = textValue(details), status = textValue(state);
+    Text title = textValue(details ? details : ""), status = textValue(state ? state : "");
     Activity_SetDetails(&activity, &title);
     Activity_SetState(&activity, &status);
-    if (startMS > 0) {
+    if (ActivityAssets_Init && ActivityAssets_Drop && Activity_SetAssets) {
+        Handle assets = {0};
+        ActivityAssets_Init(&assets);
+        setOptionalText(ActivityAssets_SetLargeImage, &assets, largeImage);
+        setOptionalText(ActivityAssets_SetLargeText, &assets, largeText);
+        setOptionalText(ActivityAssets_SetSmallImage, &assets, smallImage);
+        setOptionalText(ActivityAssets_SetSmallText, &assets, smallText);
+        Activity_SetAssets(&activity, &assets);
+        ActivityAssets_Drop(&assets);
+    }
+    if (startMS > 0 || endMS > 0) {
         Handle times = {0};
         ActivityTimestamps_Init(&times);
-        ActivityTimestamps_SetStart(&times, startMS);
-        if (endMS > startMS) ActivityTimestamps_SetEnd(&times, endMS);
+        if (startMS > 0) ActivityTimestamps_SetStart(&times, (uint64_t)startMS);
+        if (endMS > startMS) ActivityTimestamps_SetEnd(&times, (uint64_t)endMS);
         Activity_SetTimestamps(&activity, &times);
         ActivityTimestamps_Drop(&times);
     }
     Client_UpdateRichPresence(&client, &activity, published, NULL, (void *)++publication);
     Activity_Drop(&activity);
+}
+void OLEDUpdate(const char *details, const char *state, int64_t startMS, int64_t endMS) {
+    OLEDUpdateRich("Stremio", details, state, "", "", "", "", startMS, endMS);
 }

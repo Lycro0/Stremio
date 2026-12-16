@@ -1,5 +1,8 @@
 import Foundation
 import SwiftUI
+#if canImport(Security)
+import Security
+#endif
 
 struct Title: Identifiable, Hashable {
     let id: String, type: String, name: String
@@ -81,9 +84,26 @@ enum API {
         }
         let (data,response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
-              let json = try JSONSerialization.jsonObject(with: data) as? Object,
-              json["error"] == nil else { throw URLError(.badServerResponse) }
+              let json = try JSONSerialization.jsonObject(with: data) as? Object else { throw URLError(.badServerResponse) }
+        if let failure = json["error"] { throw ServerError(failure) }
         return json
+    }
+
+    /// Error body returned by the Stremio API (`{"error":{"code":1,"message":"Session does not exist"}}`).
+    struct ServerError: Error {
+        let code: Int
+        let message: String
+        init(code: Int, message: String) { self.code = code; self.message = message }
+        init(_ raw: Any) {
+            let obj = raw as? Object
+            code = (obj?["code"] as? NSNumber)?.intValue ?? -1
+            message = obj?["message"] as? String ?? (raw as? String ?? "")
+        }
+        /// True only when the server says the auth key is no longer valid.
+        var isInvalidSession: Bool {
+            let text = message.lowercased()
+            return code == 1 || text.contains("session does not exist") || text.contains("invalid session")
+        }
     }
 
     static func account(_ command: String, _ data: Object) async throws -> Any {
@@ -213,6 +233,118 @@ extension API {
     }
 }
 
+// MARK: - Session persistence
+
+/// Minimal byte store so the session logic can be tested with an in-memory implementation.
+protocol SessionStorage: AnyObject {
+    func data(_ key: String) -> Data?
+    func set(_ data: Data?, _ key: String)
+}
+
+final class MemoryStorage: SessionStorage {
+    var values = [String:Data]()
+    init() {}
+    func data(_ key: String) -> Data? { values[key] }
+    func set(_ data: Data?, _ key: String) { values[key] = data }
+}
+
+final class DefaultsStorage: SessionStorage {
+    let defaults: UserDefaults
+    let prefix: String
+    init(_ defaults: UserDefaults = .standard, prefix: String = "session.") { self.defaults = defaults; self.prefix = prefix }
+    func data(_ key: String) -> Data? { defaults.data(forKey: prefix + key) }
+    func set(_ data: Data?, _ key: String) {
+        if let data { defaults.set(data, forKey: prefix + key) } else { defaults.removeObject(forKey: prefix + key) }
+    }
+}
+
+#if canImport(Security)
+/// Generic-password Keychain items. These survive app deletion/reinstall as long as the
+/// bundle id and signing team stay the same.
+final class KeychainStorage: SessionStorage {
+    let service: String
+    init(service: String = "net.lycro.stremiooled.session") { self.service = service }
+    private func query(_ key: String) -> [String:Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: key]
+    }
+    func data(_ key: String) -> Data? {
+        var q = query(key)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: AnyObject?
+        return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess ? out as? Data : nil
+    }
+    func set(_ data: Data?, _ key: String) {
+        let q = query(key)
+        guard let data else { _ = SecItemDelete(q as CFDictionary); return }
+        let attrs: [String:Any] = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock]
+        if SecItemUpdate(q as CFDictionary, attrs as CFDictionary) == errSecItemNotFound {
+            _ = SecItemAdd(q.merging(attrs) { $1 } as CFDictionary, nil)
+        }
+    }
+}
+#endif
+
+struct StoredSession: Equatable {
+    var authKey: String
+    var user: Data?
+}
+
+/// Keeps the auth key + user JSON in a secure store (Keychain) mirrored in a plain store
+/// (UserDefaults), plus last-known library/add-on JSON for offline launch.
+final class SessionStore {
+    let secure: SessionStorage
+    let mirror: SessionStorage
+    let legacy: UserDefaults?
+    static let legacyKeys = ["authKey", "stremio.authKey"]
+
+    init(secure: SessionStorage, mirror: SessionStorage, legacy: UserDefaults? = nil) {
+        self.secure = secure; self.mirror = mirror; self.legacy = legacy
+    }
+
+    static func standard() -> SessionStore {
+        #if canImport(Security)
+        return SessionStore(secure: KeychainStorage(), mirror: DefaultsStorage(), legacy: .standard)
+        #else
+        return SessionStore(secure: MemoryStorage(), mirror: DefaultsStorage(), legacy: .standard)
+        #endif
+    }
+
+    private func read(_ key: String) -> Data? { secure.data(key) ?? mirror.data(key) }
+
+    /// Loads from either store (or legacy defaults) and heals whichever copy is missing.
+    func load() -> StoredSession? {
+        var key = read("authKey").flatMap { String(data: $0, encoding: .utf8) }
+        if key == nil, let legacy {
+            for name in Self.legacyKeys { if let old = legacy.string(forKey: name), !old.isEmpty { key = old; legacy.removeObject(forKey: name); break } }
+        }
+        guard let key, !key.isEmpty else { return nil }
+        let session = StoredSession(authKey: key, user: read("user"))
+        if secure.data("authKey") == nil || mirror.data("authKey") == nil { save(session) }
+        return session
+    }
+
+    func save(_ session: StoredSession) {
+        let key = Data(session.authKey.utf8)
+        for store in [secure, mirror] { store.set(key, "authKey"); store.set(session.user, "user") }
+    }
+
+    func clear() {
+        for store in [secure, mirror] { store.set(nil, "authKey"); store.set(nil, "user") }
+        mirror.set(nil, "cache.library"); mirror.set(nil, "cache.addons")
+        if let legacy { Self.legacyKeys.forEach { legacy.removeObject(forKey: $0) } }
+    }
+
+    func cache(_ name: String, _ json: Any) {
+        guard JSONSerialization.isValidJSONObject(json), let data = try? JSONSerialization.data(withJSONObject: json) else { return }
+        mirror.set(data, "cache." + name)
+    }
+
+    func cached(_ name: String) -> [API.Object]? {
+        mirror.data("cache." + name).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [API.Object] }
+    }
+}
+
 @MainActor final class Profile: ObservableObject {
     @Published var library = [Title]()
     @Published private(set) var installed = [Addon]()
@@ -224,6 +356,35 @@ extension API {
     /// Raw collection records, parallel to `installed`.
     private var records = [API.Object]()
     var authKey: String? { key }
+    private let store: SessionStore
+
+    init(store: SessionStore = .standard()) {
+        self.store = store
+        guard let session = store.load() else { return }
+        key = session.authKey
+        signedIn = true
+        if let records = store.cached("addons") { self.records = records; installed = records.map(Addon.init) }
+        if let items = store.cached("library") { library = items.compactMap(Title.init).sorted { $0.name < $1.name } }
+        let token = session.authKey
+        Task { await self.validate(token) }
+    }
+
+    /// Re-checks a restored session. Signs out only when the server rejects the key;
+    /// network or parse failures keep the cached session.
+    private func validate(_ token: String) async {
+        do {
+            let user = try await API.account("getUser", ["type":"GetUser","authKey":token])
+            guard token == key else { return }
+            if JSONSerialization.isValidJSONObject(user), let data = try? JSONSerialization.data(withJSONObject: user) {
+                store.save(StoredSession(authKey: token, user: data))
+            }
+            await refresh()
+        } catch let failure as API.ServerError where failure.isInvalidSession {
+            if token == key { logout() }
+        } catch {
+            if token == key { await refresh() }
+        }
+    }
 
     func isInstalled(transportUrl: String) -> Bool { installed.contains { $0.transportUrl == transportUrl } }
 
@@ -236,6 +397,7 @@ extension API {
         guard token == key else { return }
         records = updated
         installed = updated.map(Addon.init)
+        store.cache("addons", updated)
     }
 
     func install(manifestURL: URL) async throws {
@@ -252,6 +414,7 @@ extension API {
         guard token == key else { return }
         records = updated
         installed = updated.map(Addon.init)
+        store.cache("addons", updated)
     }
     func login(_ email:String, _ password:String) async {
         guard !busy else { return }
@@ -262,6 +425,9 @@ extension API {
             let result = try await API.account("login", ["type":"Login","email":email,"password":password,"facebook":false]) as? API.Object
             guard let token = result?["authKey"] as? String else { throw URLError(.userAuthenticationRequired) }
             key = token
+            var user: Data?
+            if let raw = result?["user"], JSONSerialization.isValidJSONObject(raw) { user = try? JSONSerialization.data(withJSONObject: raw) }
+            store.save(StoredSession(authKey: token, user: user))
             signedIn = true
             await refresh()
         } catch { self.error = "Couldn’t sign in. Check your email, password and connection." }
@@ -274,15 +440,20 @@ extension API {
             guard let records = collection?["addons"] as? [API.Object] else { throw URLError(.cannotParseResponse) }
             self.records = records
             installed = records.map(Addon.init)
+            store.cache("addons", records)
             let items = try await API.account("datastoreGet",["authKey":token,"collection":"libraryItem","ids":[],"all":true]) as? [API.Object] ?? []
             guard token == key else { return }
             library = items.compactMap(Title.init).sorted { $0.name < $1.name }
+            store.cache("library", items)
             error = ""
+        } catch let failure as API.ServerError where failure.isInvalidSession {
+            if token == key { logout() }
         } catch { if token == key { self.error = "Couldn’t refresh your account. Try again." } }
     }
     func logout() {
         let old = key
         key = nil
+        store.clear()
         signedIn = false
         library = []
         installed = []
