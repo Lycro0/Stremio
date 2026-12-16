@@ -9,8 +9,6 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-#[cfg(target_os = "windows")]
-use self_update::backends::github::Update;
 use self_update::{backends::github::ReleaseList, update::Release};
 use slint::{ComponentHandle, Weak};
 use tokio::task::JoinHandle;
@@ -21,8 +19,6 @@ const REPOSITORY_OWNER: &str = "Lycro0";
 const REPOSITORY_NAME: &str = "stremio-native-oled";
 #[cfg(target_os = "windows")]
 const WINDOWS_ASSET_IDENTIFIER: &str = "stremio-native";
-#[cfg(target_os = "windows")]
-const WINDOWS_INSTALLER_NAME: &str = "stremio-installer";
 
 #[derive(Clone)]
 struct AvailableUpdate {
@@ -317,8 +313,8 @@ impl Updater {
         }
 
         project_installing(views.clone(), &update.release.version);
-        let version = update.release.version.clone();
-        let result = tokio::task::spawn_blocking(move || stage_installer(&version))
+        let release = update.release.clone();
+        let result = tokio::task::spawn_blocking(move || stage_installer(&release))
             .await
             .context("updater task failed")
             .and_then(|result| result)
@@ -398,8 +394,11 @@ fn has_native_installer(_release: &Release) -> bool {
 }
 
 #[cfg(target_os = "windows")]
-fn stage_installer(version: &str) -> Result<PathBuf> {
-    let update_dir = crate::paths::get().updates().join(display_version(version));
+fn stage_installer(release: &Release) -> Result<PathBuf> {
+    // Download and extract inside the updates folder itself. self_update's
+    // Update::update() stages through the system temp dir and then renames
+    // into place, which fails when %TEMP% is on another drive than AppData.
+    let update_dir = crate::paths::get().updates().join(display_version(&release.version));
     std::fs::create_dir_all(&update_dir)
         .with_context(|| format!("failed to create {}", update_dir.display()))?;
     let installer = update_dir.join("stremio-installer.exe");
@@ -407,30 +406,33 @@ fn stage_installer(version: &str) -> Result<PathBuf> {
         std::fs::remove_file(&installer)
             .with_context(|| format!("failed to remove stale {}", installer.display()))?;
     }
-    let release_tag = canonical_release_tag(version);
 
-    let status = Update::configure()
-        .repo_owner(REPOSITORY_OWNER)
-        .repo_name(REPOSITORY_NAME)
-        .target(self_update::get_target())
-        .identifier(WINDOWS_ASSET_IDENTIFIER)
-        .target_version_tag(&release_tag)
-        .current_version(env!("CARGO_PKG_VERSION"))
-        .bin_name(WINDOWS_INSTALLER_NAME)
-        .bin_path_in_archive("stremio-installer.exe")
-        .bin_install_path(&installer)
-        .show_download_progress(false)
-        .show_output(false)
-        .no_confirm(true)
-        .build()
-        .context("invalid GitHub updater configuration")?
-        .update()
-        .context("self_update failed to stage the installer")?;
-
-    if !status.updated() && !installer.is_file() {
-        bail!("self_update did not stage the installer");
+    let asset = release
+        .asset_for(self_update::get_target(), Some(WINDOWS_ASSET_IDENTIFIER))
+        .context("release has no Windows updater archive")?;
+    let url = format!(
+        "https://github.com/{REPOSITORY_OWNER}/{REPOSITORY_NAME}/releases/download/{}/{}",
+        canonical_release_tag(&release.version),
+        asset.name
+    );
+    let archive = update_dir.join(&asset.name);
+    {
+        let file = std::fs::File::create(&archive)
+            .with_context(|| format!("failed to create {}", archive.display()))?;
+        self_update::Download::from_url(&url)
+            .show_progress(false)
+            .download_to(std::io::BufWriter::new(file))
+            .with_context(|| format!("failed to download {url}"))?;
     }
+    self_update::Extract::from_source(&archive)
+        .archive(self_update::ArchiveKind::Zip)
+        .extract_file(&update_dir, "stremio-installer.exe")
+        .context("failed to extract the installer from the update archive")?;
+    let _ = std::fs::remove_file(&archive);
 
+    if !installer.is_file() {
+        bail!("update archive did not contain stremio-installer.exe");
+    }
     Ok(installer)
 }
 
@@ -451,7 +453,7 @@ fn launch_installer(installer: &std::path::Path) -> Result<()> {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn stage_installer(_version: &str) -> Result<PathBuf> {
+fn stage_installer(_release: &Release) -> Result<PathBuf> {
     bail!("automatic installation is not available on this platform")
 }
 

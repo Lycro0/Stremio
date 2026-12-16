@@ -7,6 +7,10 @@ use std::{
 const DISCORD_APP_ID: &str = "1452620752263319665";
 const INITIAL_RETRY_DELAY: Duration = Duration::from_secs(2);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
+// Re-send the current activity periodically. A dead pipe (Discord restarted)
+// is only detected on write, so without this a long uninterrupted episode
+// never reconnects and the status stays blank.
+const HEARTBEAT: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
 struct ActivityState {
@@ -103,8 +107,21 @@ impl DiscordWorker {
     }
 
     fn retry_wait(&self) -> Option<Duration> {
-        (self.enabled && self.client.is_none())
-            .then(|| self.next_retry_at.saturating_duration_since(Instant::now()))
+        if !self.enabled {
+            return None;
+        }
+        if self.client.is_none() {
+            return Some(self.next_retry_at.saturating_duration_since(Instant::now()));
+        }
+        self.desired_activity.is_some().then_some(HEARTBEAT)
+    }
+
+    fn heartbeat(&mut self) {
+        if self.client.is_some()
+            && let Some(activity) = self.desired_activity.clone()
+        {
+            self.publish_activity(&activity);
+        }
     }
 
     fn connect_if_due(&mut self, force: bool) {
@@ -223,7 +240,10 @@ impl DiscordRpc {
                 let command = match worker.retry_wait() {
                     Some(wait) => match receiver.recv_timeout(wait) {
                         Ok(command) => Some(command),
-                        Err(RecvTimeoutError::Timeout) => None,
+                        Err(RecvTimeoutError::Timeout) => {
+                            worker.heartbeat();
+                            None
+                        }
                         Err(RecvTimeoutError::Disconnected) => break,
                     },
                     None => match receiver.recv() {
