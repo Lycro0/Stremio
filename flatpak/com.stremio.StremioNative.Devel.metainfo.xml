@@ -15,12 +15,12 @@
     </p>
   </description>
   <launchable type="desktop-id">com.stremio.StremioNative.Devel.desktop</launchable>
-  <url type="homepage">https://github.com/Lycro0/stremio-native-oled</url>
-  <url type="bugtracker">https://github.com/Lycro0/stremio-native-oled/issues</url>
+  <url type="homepage">https://github.com/Lycro0/Stremio</url>
+  <url type="bugtracker">https://github.com/Lycro0/Stremio/issues</url>
   <screenshots>
     <screenshot type="default">
       <caption>Main Interface</caption>
-      <image>https://raw.githubusercontent.com/Lycro0/stremio-native-oled/main/docs/screenshot.png</image>
+      <image>https://raw.githubusercontent.com/Lycro0/Stremio/main/docs/screenshot.png</image>
     </screenshot>
   </screenshots>
 </component>

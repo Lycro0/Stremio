@@ -518,7 +518,7 @@ fn show_crash_dialog(
 
         dialog.on_report_github({
             move || {
-                let github_url = "https://github.com/Lycro0/stremio-native-oled/issues/new?title=%5BCrash%5D+Application+Crash+Report";
+                let github_url = "https://github.com/Lycro0/Stremio/issues/new?title=%5BCrash%5D+Application+Crash+Report";
                 let _ = open::that(github_url);
             }
         });

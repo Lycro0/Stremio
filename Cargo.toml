@@ -14,7 +14,7 @@ exclude = ["vendor/i-slint-renderer-skia", "vendor/i-slint-core"]
 
 [workspace.package]
 authors = ["Lycro0", "Stremio Native contributors"]
-repository = "https://github.com/Lycro0/stremio-native-oled"
+repository = "https://github.com/Lycro0/Stremio"
 license = "GPL-3.0-only"
 
 [workspace.dependencies]

@@ -2,7 +2,7 @@
 
 Unofficial Windows x64 build by Lycro0. Distributed under GPL-3.0.
 
-[Download the latest Windows installer](https://github.com/Lycro0/stremio-native-oled/releases/latest) | [Build status](https://github.com/Lycro0/stremio-native-oled/actions/workflows/release.yml)
+[Download the latest Windows installer](https://github.com/Lycro0/Stremio/releases/latest) | [Build status](https://github.com/Lycro0/Stremio/actions/workflows/release.yml)
 
 Run the unsigned StremioSetup EXE to update the existing Stremio Native installation. It shares the same Windows profile and app directory. Requires x64 with AVX2. Choose **OLED Red** in the theme editor if you previously customized your theme.
 

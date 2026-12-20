@@ -26,7 +26,7 @@ mkdir -p "$framework"
 if [[ -n "${DISCORD_IOS_FRAMEWORK:-}" ]]; then
   cp "$DISCORD_IOS_FRAMEWORK"/{Info.plist,discord_partner_sdk} "$framework/"
 else
-  curl -fLsS --retry 3 https://github.com/Lycro0/stremio-native-oled/releases/download/ios-preview-2-1/StremioOLED.ipa -o runtime.ipa
+  curl -fLsS --retry 3 https://github.com/Lycro0/Stremio/releases/download/ios-preview-2-1/StremioOLED.ipa -o runtime.ipa
   echo "6d2d432d5cb760ad12ae26beacf78cdc2f11b99668b8db54e83c9713bfd4d935  runtime.ipa" | shasum -a 256 -c -
   unzip -oq runtime.ipa "$framework/*"
 fi

@@ -72,7 +72,7 @@ struct SettingsView: View {
                 }
                 Section("About") {
                     LabeledContent("Version", value: version)
-                    Link("Source code (GPL-3.0)", destination: URL(string: "https://github.com/Lycro0/stremio-native-oled")!)
+                    Link("Source code (GPL-3.0)", destination: URL(string: "https://github.com/Lycro0/Stremio")!)
                     Link("Terms of Service", destination: URL(string: "https://www.stremio.com/tos")!)
                     Link("Privacy Policy", destination: URL(string: "https://www.stremio.com/privacy")!)
                 }
