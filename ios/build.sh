@@ -15,7 +15,7 @@ test -d "$built"
 rm -rf Payload
 mkdir -p Payload
 cp -R "$built" "$app"
-plutil -replace CFBundleVersion -string "${GITHUB_RUN_NUMBER:-1}" "$app/Info.plist"
+plutil -replace CFBundleVersion -string "${IOS_BUILD_NUMBER:-1}" "$app/Info.plist"
 plutil -lint "$app/Info.plist"
 for size in 120 180; do
   sips -z "$size" "$size" app/ui/assets/images/app_icon.png --out "$app/Icon$size.png"

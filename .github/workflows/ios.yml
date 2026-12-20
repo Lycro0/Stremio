@@ -19,6 +19,7 @@ jobs:
           path: build/SourcePackages
           key: spm-${{ runner.os }}-${{ hashFiles('ios/project.yml') }}
       - run: xcodebuild -version
+      - run: echo "IOS_BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 18))" >> "$GITHUB_ENV"
       - run: bash ios/build.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -38,13 +39,14 @@ jobs:
         with:
           path: src
           persist-credentials: false
+      - run: echo "IOS_BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 18))" >> "$GITHUB_ENV"
       - name: Publish unsigned phone build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum StremioOLED.ipa > SHA256SUMS.txt
-          tag="ios-preview-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
-          gh release create "$tag" --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --prerelease --title "Stremio OLED for iPhone · Preview $GITHUB_RUN_NUMBER" --notes "Unsigned for sideloading on iOS 16+. Install with AltStore/SideStore using the source below, or sign it yourself (sign embedded frameworks too). Includes Discord Social SDK 1.11.25595. AltStore source: https://github.com/$GITHUB_REPOSITORY/releases/download/altstore/altstore.json" StremioOLED.ipa SHA256SUMS.txt
+          tag="ios-preview-$IOS_BUILD_NUMBER-$GITHUB_RUN_ATTEMPT"
+          gh release create "$tag" --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --prerelease --title "Stremio OLED for iPhone ï¿½ Preview $IOS_BUILD_NUMBER" --notes "Unsigned for sideloading on iOS 16+. Install with AltStore/SideStore using the source below, or sign it yourself (sign embedded frameworks too). Includes Discord Social SDK 1.11.25595. AltStore source: https://github.com/$GITHUB_REPOSITORY/releases/download/altstore/altstore.json" StremioOLED.ipa SHA256SUMS.txt
           echo "TAG=$tag" >> "$GITHUB_ENV"
       - name: Update AltStore / SideStore source
         env:
@@ -58,8 +60,8 @@ jobs:
           python3 - <<'PY'
           import json, os
           e = os.environ
-          v = {"version": e["VERSION"], "buildVersion": e["GITHUB_RUN_NUMBER"], "date": e["DATE"],
-               "localizedDescription": "Preview build " + e["GITHUB_RUN_NUMBER"], "downloadURL": e["URL"],
+          v = {"version": e["VERSION"], "buildVersion": e["IOS_BUILD_NUMBER"], "date": e["DATE"],
+               "localizedDescription": "Preview build " + e["IOS_BUILD_NUMBER"], "downloadURL": e["URL"],
                "size": int(e["SIZE"]), "sha256": e["SHA"], "minOSVersion": "16.0"}
           app = {"name": "Stremio OLED", "bundleIdentifier": "net.lycro.stremiooled", "developerName": "Lycro0",
                  "subtitle": "Stremio with an OLED theme and Discord presence",
