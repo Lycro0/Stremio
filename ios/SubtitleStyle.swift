@@ -44,7 +44,7 @@ struct SubtitleText: View {
     @AppStorage("sub.bold") private var bold = true
 
     init(_ text: String, lifted: Bool = false) {
-        self.text = text
+        self.text = CaptionText.repair(text)
         self.lifted = lifted
     }
 

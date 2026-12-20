@@ -3,6 +3,8 @@ set -euo pipefail
 app=Payload/StremioOLED.app
 swiftc -swift-version 5 -parse-as-library ios/API.swift ios/Addon.swift ios/tests/AccountTests.swift -o account-tests
 ./account-tests
+swiftc -swift-version 5 -parse-as-library ios/CaptionText.swift ios/tests/CaptionTests.swift -o caption-tests
+./caption-tests
 # App build: XcodeGen project + SwiftPM KSPlayer (pinned in ios/project.yml), unsigned.
 command -v xcodegen >/dev/null || brew install xcodegen
 xcodegen generate --spec ios/project.yml
