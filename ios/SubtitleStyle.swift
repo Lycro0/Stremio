@@ -1,151 +1,231 @@
 import SwiftUI
+import UIKit
 
-/// Subtitle appearance shared by add-on and embedded captions. Values live in AppStorage.
-struct SubtitleStyle {
-    static let colors: [(key: String, label: String, color: Color)] = [
-        ("white", "White", .white), ("yellow", "Yellow", .yellow),
-        ("cyan", "Cyan", .cyan), ("green", "Green", .green)
-    ]
+private enum CaptionPalette {
+    static func color(_ value: String) -> Color {
+        switch value {
+        case "yellow": return .yellow
+        case "cyan": return .cyan
+        case "green": return .green
+        default:
+            guard let rgb = Int(value, radix: 16) else { return .white }
+            return Color(red: Double(rgb >> 16 & 255) / 255,
+                         green: Double(rgb >> 8 & 255) / 255,
+                         blue: Double(rgb & 255) / 255)
+        }
+    }
 
-    var size: Double = 1.0
-    var colorKey: String = "white"
-    var background: Double = 0.35
-    var bottomOffset: Double = 0
-    var delay: Double = 0
-    var bold: Bool = true
-
-    var color: Color { Self.colors.first { $0.key == colorKey }?.color ?? .white }
-    var scale: Double { min(max(size, 0.6), 2.0) }
-    var boxOpacity: Double { min(max(background, 0), 1) }
-
-    /// Reads the current values straight from UserDefaults (for non-View code).
-    static var current: SubtitleStyle {
-        let d = UserDefaults.standard
-        var s = SubtitleStyle()
-        if d.object(forKey: "sub.size") != nil { s.size = d.double(forKey: "sub.size") }
-        s.colorKey = d.string(forKey: "sub.color") ?? "white"
-        if d.object(forKey: "sub.background") != nil { s.background = d.double(forKey: "sub.background") }
-        s.bottomOffset = d.double(forKey: "sub.bottomOffset")
-        s.delay = d.double(forKey: "sub.delay")
-        if d.object(forKey: "sub.bold") != nil { s.bold = d.bool(forKey: "sub.bold") }
-        return s
+    static func binding(_ key: Binding<String>) -> Binding<Color> {
+        Binding(get: { color(key.wrappedValue) }, set: { chosen in
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            guard UIColor(chosen).getRed(&r, green: &g, blue: &b, alpha: &a) else { return }
+            let bytes = [r,g,b].map { Int((min(1, max(0, $0)) * 255).rounded()) }
+            key.wrappedValue = String(format: "%02X%02X%02X", bytes[0], bytes[1], bytes[2])
+        })
     }
 }
 
-/// Renders one caption with the user's style, bottom-aligned in the available space.
-/// `lifted` raises it above the player controls.
+private struct CaptionOptions: DynamicProperty {
+    @AppStorage("sub.size") var size = 1.0
+    @AppStorage("sub.color") var ink = "white"
+    @AppStorage("sub.background") var opacity = 0.35
+    @AppStorage("sub.bottomOffset") var offset = 0.0
+    @AppStorage("sub.bold") var bold = true
+    @AppStorage("sub.italic") var italic = false
+    @AppStorage("sub.face") var face = "System"
+    @AppStorage("sub.box") var box = "000000"
+    @AppStorage("sub.edge") var edge = "000000"
+    @AppStorage("sub.outline") var outline = 1.0
+    @AppStorage("sub.shadow") var shadow = 0.8
+    @AppStorage("sub.spacing") var spacing = 0.0
+    @AppStorage("sub.tracking") var tracking = 0.0
+    @AppStorage("sub.align") var align = "Centre"
+    @AppStorage("sub.top") var top = false
+
+    var design: Font.Design {
+        switch face {
+        case "Rounded": return .rounded
+        case "Serif": return .serif
+        case "Mono": return .monospaced
+        default: return .default
+        }
+    }
+
+    func preset(_ name: String) {
+        size = name == "Large print" ? 1.35 : 1
+        ink = name == "Yellow" ? "yellow" : "white"
+        opacity = name == "Large print" ? 0.85 : (name == "Default" ? 0.35 : 0)
+        offset = 0
+        bold = true
+        italic = false
+        face = name == "Cinema" ? "Rounded" : "System"
+        box = "000000"
+        edge = "000000"
+        outline = name == "Large print" ? 0 : 1
+        shadow = 0.8
+        spacing = 0
+        tracking = 0
+        align = "Centre"
+        top = false
+    }
+}
+
 struct SubtitleText: View {
     let text: String
-    var lifted: Bool
-    @AppStorage("sub.size") private var size = 1.0
-    @AppStorage("sub.color") private var colorKey = "white"
-    @AppStorage("sub.background") private var background = 0.35
-    @AppStorage("sub.bottomOffset") private var bottomOffset = 0.0
-    @AppStorage("sub.bold") private var bold = true
+    let lifted: Bool
+    private var style = CaptionOptions()
 
     init(_ text: String, lifted: Bool = false) {
         self.text = CaptionText.repair(text)
         self.lifted = lifted
     }
 
-    private var style: SubtitleStyle {
-        SubtitleStyle(size: size, colorKey: colorKey, background: background, bottomOffset: bottomOffset, bold: bold)
+    private var lettering: some View {
+        let s = style
+        let edge = CaptionPalette.color(s.edge).opacity(s.outline > 0 ? 1 : 0)
+        let w = CGFloat(s.outline)
+        let font = Font.system(size: CGFloat(20 * s.size), weight: s.bold ? .semibold : .regular, design: s.design)
+        return Text(verbatim: text)
+            .font(s.italic ? font.italic() : font)
+            .tracking(CGFloat(s.tracking))
+            .lineSpacing(CGFloat(s.spacing))
+            .multilineTextAlignment(s.align == "Left" ? .leading : (s.align == "Right" ? .trailing : .center))
+            .foregroundColor(CaptionPalette.color(s.ink))
+            .shadow(color: edge, radius: 0, x: w, y: 0)
+            .shadow(color: edge, radius: 0, x: -w, y: 0)
+            .shadow(color: edge, radius: 0, x: 0, y: w)
+            .shadow(color: edge, radius: 0, x: 0, y: -w)
+            .shadow(color: .black.opacity(s.shadow), radius: 3, y: 1)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(CaptionPalette.color(s.box).opacity(s.opacity))
+            .cornerRadius(6)
     }
 
     var body: some View {
-        let s = style
-        // Outline: tight black shadows in several directions, then a soft drop shadow.
-        Text(verbatim: text)
-            .font(.system(size: 20 * s.scale, weight: s.bold ? .semibold : .regular))
-            .multilineTextAlignment(.center)
-            .foregroundColor(s.color)
-            .shadow(color: .black, radius: 0, x: 1, y: 1)
-            .shadow(color: .black, radius: 0, x: -1, y: -1)
-            .shadow(color: .black, radius: 0, x: 1, y: -1)
-            .shadow(color: .black, radius: 0, x: -1, y: 1)
-            .shadow(color: .black.opacity(0.8), radius: 3, y: 1)
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(Color.black.opacity(s.boxOpacity))
-            .cornerRadius(6)
-            .padding(.horizontal, 24)
-            .padding(.bottom, max(0, (lifted ? 120 : 28) + s.bottomOffset))
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            .animation(.easeInOut(duration: 0.2), value: lifted)
-            .allowsHitTesting(false)
+        GeometryReader { proxy in
+            let h = proxy.size.height
+            let inset = min(h * 0.45, CGFloat(style.offset) + (lifted && !style.top ? 120 : min(28, h * 0.1)))
+            lettering
+                .padding(.horizontal, 20)
+                .padding(style.top ? .top : .bottom, inset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: style.top ? .top : .bottom)
+                .animation(.easeInOut(duration: 0.2), value: lifted)
+        }
+        .allowsHitTesting(false)
     }
 }
 
-/// Sheet content for subtitle appearance and timing.
 struct SubtitleSettingsPanel: View {
-    @AppStorage("sub.size") private var size = 1.0
-    @AppStorage("sub.color") private var colorKey = "white"
-    @AppStorage("sub.background") private var background = 0.35
-    @AppStorage("sub.bottomOffset") private var bottomOffset = 0.0
+    private var s = CaptionOptions()
     @AppStorage("sub.delay") private var delay = 0.0
-    @AppStorage("sub.bold") private var bold = true
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.verticalSizeClass) private var vertical
 
-    private func nudge(_ amount: Double) {
-        delay = ((delay + amount) * 10).rounded() / 10
+    private func slider(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>,
+                        _ step: Double, percent: Bool = false) -> some View {
+        VStack(alignment: .leading) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(percent ? String(format: "%.0f%%", value.wrappedValue * 100)
+                             : String(format: "%g pt", value.wrappedValue))
+                    .monospacedDigit().foregroundStyle(.secondary)
+            }
+            Slider(value: value, in: range, step: step).accessibilityLabel(Text(title))
+        }
+    }
+
+    private var typography: some View {
+        Section("Text") {
+            Picker("Font", selection: s.$face) {
+                ForEach(["System", "Rounded", "Serif", "Mono"], id: \.self) { Text($0) }
+            }
+            slider("Size", s.$size, 0.4...2, 0.05, percent: true)
+            ColorPicker("Text colour", selection: CaptionPalette.binding(s.$ink), supportsOpacity: false)
+            HStack(spacing: 16) {
+                ForEach(["white","yellow","cyan","green"], id: \.self) { key in
+                    Button { s.ink = key } label: {
+                        Circle().fill(CaptionPalette.color(key)).frame(width: 28, height: 28)
+                            .overlay(Circle().stroke(Color.accentColor, lineWidth: s.ink == key ? 2 : 0).padding(-3))
+                    }.buttonStyle(.plain).accessibilityLabel(Text(key))
+                }
+            }
+            Toggle("Bold", isOn: s.$bold)
+            Toggle("Italic", isOn: s.$italic)
+            slider("Letter spacing", s.$tracking, 0...3, 0.25)
+            slider("Line spacing", s.$spacing, 0...12, 1)
+            Picker("Line alignment", selection: s.$align) {
+                ForEach(["Left", "Centre", "Right"], id: \.self) { Text($0) }
+            }.pickerStyle(.segmented)
+        }
+    }
+
+    @ViewBuilder private var contrast: some View {
+        Section("Outline & shadow") {
+            slider("Outline width", s.$outline, 0...3, 0.5)
+            ColorPicker("Outline colour", selection: CaptionPalette.binding(s.$edge), supportsOpacity: false)
+            slider("Shadow", s.$shadow, 0...1, 0.05, percent: true)
+        }
+        Section("Background & position") {
+            ColorPicker("Background colour", selection: CaptionPalette.binding(s.$box), supportsOpacity: false)
+            slider("Opacity", s.$opacity, 0...1, 0.05, percent: true)
+            Picker("Position", selection: s.$top) {
+                Text("Bottom").tag(false)
+                Text("Top").tag(true)
+            }.pickerStyle(.segmented)
+            slider("Extra inset", s.$offset, 0...200, 4)
+        }
+    }
+
+    private var preview: some View {
+        ZStack {
+            LinearGradient(colors: [.gray, .black], startPoint: .topLeading, endPoint: .bottomTrailing)
+            SubtitleText("♪ One more song\nbefore sunrise ♪")
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .padding(.horizontal, 16)
+    }
+
+    private var controls: some View {
+        List {
+            Section {
+                Menu("Apply a preset") {
+                    ForEach(["Cinema", "Yellow", "Large print"], id: \.self) { name in
+                        Button(name) { s.preset(name) }
+                    }
+                }
+                Button("Reset appearance") { s.preset("Default") }
+            } footer: {
+                Text("Applies to text captions drawn by the app. Picture subtitles keep their original appearance.")
+            }
+            typography
+            contrast
+            Section {
+                Text(String(format: "%+.1f s", delay)).monospacedDigit()
+                HStack {
+                    ForEach([-1.0, -0.1, 0.1, 1.0], id: \.self) { delta in
+                        Button(String(format: "%+g", delta)) {
+                            delay = ((delay + delta) * 10).rounded() / 10
+                        }.buttonStyle(.bordered).frame(maxWidth: .infinity)
+                    }
+                }
+                Button("Reset delay") { delay = 0 }.disabled(delay == 0)
+            } header: { Text("Delay") } footer: {
+                Text("Positive values show subtitles later. Negative values show them earlier.")
+            }
+        }
     }
 
     var body: some View {
-        List {
-            Section {
-                ZStack {
-                    LinearGradient(colors: [.gray.opacity(0.5), .black], startPoint: .top, endPoint: .bottom)
-                    SubtitleText("The quick brown fox\njumps over the lazy dog")
-                        .padding(.bottom, -16)
-                }
-                .frame(height: 170)
-                .clipped()
-                .listRowInsets(EdgeInsets())
-            }
-            Section("Text") {
-                VStack(alignment: .leading) {
-                    Text("Size \(Int((size * 100).rounded()))%")
-                    Slider(value: $size, in: 0.6...2.0, step: 0.05)
-                }
-                HStack(spacing: 14) {
-                    ForEach(SubtitleStyle.colors, id: \.key) { item in
-                        Button { colorKey = item.key } label: {
-                            Circle().fill(item.color).frame(width: 32, height: 32)
-                                .overlay(Circle().stroke(Color.accentColor, lineWidth: colorKey == item.key ? 3 : 0).padding(-4))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(item.label)
-                        .accessibilityAddTraits(colorKey == item.key ? .isSelected : [])
-                    }
-                }
-                .padding(.vertical, 4)
-                Toggle("Bold", isOn: $bold)
-            }
-            Section("Background & position") {
-                VStack(alignment: .leading) {
-                    Text("Background \(Int((background * 100).rounded()))%")
-                    Slider(value: $background, in: 0...1, step: 0.05)
-                }
-                VStack(alignment: .leading) {
-                    Text("Raise by \(Int(bottomOffset)) pt")
-                    Slider(value: $bottomOffset, in: 0...200, step: 4)
-                }
-            }
-            Section {
-                HStack {
-                    Text(String(format: "%+.1f s", delay)).monospacedDigit()
-                    Spacer()
-                    Button("−1") { nudge(-1) }.buttonStyle(.bordered)
-                    Button("−0.1") { nudge(-0.1) }.buttonStyle(.bordered)
-                    Button("+0.1") { nudge(0.1) }.buttonStyle(.bordered)
-                    Button("+1") { nudge(1) }.buttonStyle(.bordered)
-                }
-                Button("Reset delay") { delay = 0 }.disabled(delay == 0)
-            } header: {
-                Text("Delay")
-            } footer: {
-                Text("Positive values show subtitles later; negative values show them earlier.")
+        Group {
+            if vertical == .compact {
+                HStack(spacing: 0) { preview.frame(maxWidth: 300); controls }
+            } else {
+                VStack(spacing: 0) { preview.frame(height: 170); controls }
             }
         }
         .navigationTitle("Subtitle style")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
     }
 }
