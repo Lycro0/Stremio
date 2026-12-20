@@ -5,6 +5,11 @@ swiftc -swift-version 5 -parse-as-library ios/API.swift ios/Addon.swift ios/test
 ./account-tests
 swiftc -swift-version 5 -parse-as-library ios/CaptionText.swift ios/tests/CaptionTests.swift -o caption-tests
 ./caption-tests
+# Some macOS runner images provide a metal stub without the compiler.
+if ! xcrun -sdk iphoneos metal --version >/dev/null 2>&1; then
+  xcodebuild -downloadComponent MetalToolchain
+  xcrun -sdk iphoneos metal --version
+fi
 # App build: XcodeGen project + SwiftPM KSPlayer (pinned in ios/project.yml), unsigned.
 command -v xcodegen >/dev/null || brew install xcodegen
 xcodegen generate --spec ios/project.yml
