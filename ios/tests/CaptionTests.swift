@@ -8,6 +8,14 @@ import Foundation
         precondition(CaptionText.repair("Iâ€™m here…") == "I’m here…")
         let valid = "♪ Château — 안녕하세요\n日本語 ♫"
         precondition(CaptionText.repair(valid) == valid)
+        // The Glory S1E2, around 20:50, before and after whitespace normalisation.
+        for gap in ["Â\u{00A0}", "Â ", "Ã‚Â\u{00A0}", "Ã\u{0082}Â\u{00A0}"] {
+            let cue = "How did you find\(gap)out what school I go to?"
+            precondition(CaptionText.repair(cue) == "How did you find out what school I go to?")
+        }
+        let mixed = "Ângela, Â and Âge\n안녕\u{00A0}there"
+        precondition(CaptionText.repair(mixed) == mixed)
+        precondition(CaptionText.repair("â™ª 2Â minutesÂ\u{00A0}left â™ª") == "♪ 2 minutes left ♪")
         print("Caption tests passed")
     }
 }

@@ -18,8 +18,20 @@ enum CaptionText {
     }()
 
     static func repair(_ line: String) -> String {
-        guard line.contains("â") else { return line }
+        guard line.contains("â") || line.contains("Â") else { return line }
         var result = line
+        if line.contains("Â") {
+            // A UTF-8 nonbreaking space (C2 A0) can survive as two characters.
+            // Undo a second encoding pass first, then restore a wrapping space.
+            result = result.replacingOccurrences(of: "Ã‚Â\u{00A0}", with: " ")
+                .replacingOccurrences(of: "Ã\u{0082}Â\u{00A0}", with: " ")
+                .replacingOccurrences(of: "Â\u{00A0}", with: " ")
+            // Some providers normalise NBSP before we see it. Only remove
+            // the marker attached to a word, never a standalone letter Â.
+            result = result.replacingOccurrences(
+                of: #"(?<=[\p{Ll}\p{Nd}])Â(?= )"#, with: "", options: .regularExpression)
+        }
+        guard result.contains("â") else { return result }
         for (bad, good) in replacements {
             result = result.replacingOccurrences(of: bad, with: good, options: .literal)
         }
