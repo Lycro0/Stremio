@@ -4,7 +4,7 @@ import Security
 
 // Infuse-style file sources: local imported files, WebDAV servers, plain HTTP directory listings.
 
-private let fsAccent = Color(red: 0.98, green: 0.16, blue: 0.24)
+private let fsAccent = Color(red: 207.0/255, green: 16.0/255, blue: 43.0/255)
 
 // MARK: - Local imported files
 
@@ -288,7 +288,7 @@ struct FileSourcesView: View {
                     reload()
                 }
             } header: { Text("Files on this iPhone") } footer: {
-                Text("You can also share videos to Stremio OLED from Files, AirDrop or other apps.")
+                Text("You can also share videos to stremio from Files, AirDrop or other apps.")
             }
 
             Section("Network Shares") {

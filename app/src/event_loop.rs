@@ -406,7 +406,7 @@ pub fn start_event_loop(
                         || fields.contains(&AppModelField::ContinueWatchingPreview)
                         || fields.contains(&AppModelField::Board)
                         || profile_catalogs_changed)
-                        && active_tab == 0;
+                        && matches!(active_tab, 0 | 1);
                     let discover_tab =
                         crate::Tab::try_from(active_tab).is_ok_and(crate::Tab::is_discovery);
                     let discover_sync_needed =
@@ -872,7 +872,7 @@ pub fn start_event_loop(
                             {
                                 models::addons::sync_details(&ui, addon_details, &ui_weak_for_sync);
                             }
-                            if board_sync_needed && active_tab != 0 {
+                            if board_sync_needed && !matches!(active_tab, 0 | 1) {
                                 tracing::warn!(
                                     "Out-of-focus tab rendering warning: Board sync requested but active tab is {}",
                                     active_tab
@@ -909,7 +909,7 @@ pub fn start_event_loop(
                                 );
                             }
 
-                            if active_tab == 0 && board_sync_needed {
+                            if matches!(active_tab, 0 | 1) && board_sync_needed {
                                 if let (Some(cw), Some(brd), Some(ads)) =
                                     (&continue_watching_cloned, &board_cloned, &addons_cloned)
                                 {
@@ -922,7 +922,8 @@ pub fn start_event_loop(
                                         &runtime_for_sync,
                                     );
                                 }
-                            } else if discover_tab && discover_sync_needed {
+                            }
+                            if discover_tab && discover_sync_needed {
                                 if let Some(disc) = &discover_cloned {
                                     models::discover::sync(
                                         &ui,

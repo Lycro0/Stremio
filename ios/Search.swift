@@ -1,12 +1,12 @@
 import SwiftUI
 
 /// One add-on catalog that accepts the "search" extra.
-fileprivate struct SearchFeed: Identifiable, Hashable {
+fileprivate struct SearchFeed: Identifiable {
     let id: String
     let label: String
     let manifest: URL?     // nil = built-in Cinemeta fallback via API.catalog
     let type: String
-    let key: String
+    var catalog: Addon.Catalog? = nil
 }
 
 fileprivate struct SearchRowResult: Identifiable {
@@ -19,11 +19,11 @@ fileprivate struct SearchRowResult: Identifiable {
 
 fileprivate enum SearchRecents {
     static let storageKey = "search.recent"
-    static func load() -> [String] { UserDefaults.standard.stringArray(forKey: storageKey) ?? [] }
-    static func save(_ list: [String]) { UserDefaults.standard.set(list, forKey: storageKey) }
+    static func load() -> [String] { ViewerPrefs.current.stringArray(forKey: storageKey) ?? [] }
+    static func save(_ list: [String]) { ViewerPrefs.current.set(list, forKey: storageKey) }
 }
 
-fileprivate let searchAccent = Color(red: 0.98, green: 0.16, blue: 0.24)
+fileprivate let searchAccent = Color(red: 207.0/255, green: 16.0/255, blue: 43.0/255)
 
 struct SearchView: View {
     @EnvironmentObject private var profile: Profile
@@ -32,6 +32,7 @@ struct SearchView: View {
     @State private var recents = SearchRecents.load()
     @State private var feeds: [SearchFeed] = []
     @State private var rows: [SearchRowResult] = []
+    @State private var suggestions = [Title]()
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
@@ -50,7 +51,8 @@ struct SearchView: View {
         .preferredColorScheme(.dark)
         .tint(searchAccent)
         .task(id: profile.installed.map { $0.id.uuidString }.joined()) {
-            feeds = await Self.discoverFeeds(profile.installed)
+            feeds = Self.discoverFeeds(profile.installed)
+            await loadSuggestions()
         }
         .task(id: query) {
             // Debounce typing.
@@ -111,33 +113,57 @@ struct SearchView: View {
     }
 
     @ViewBuilder private var recentList: some View {
-        if recents.isEmpty {
+        if recents.isEmpty && suggestions.isEmpty {
             emptyState(icon: "magnifyingglass", title: "Search Stremio",
                        message: "Find movies and series from all your installed add-ons.")
         } else {
             List {
-                Section {
-                    ForEach(recents, id: \.self) { item in
-                        Button { query = item; submitted = item; remember(item) } label: {
-                            HStack {
-                                Image(systemName: "clock.arrow.circlepath").foregroundColor(.gray)
-                                Text(item).foregroundColor(.white)
-                                Spacer()
-                                Image(systemName: "arrow.up.left").foregroundColor(.gray).font(.caption)
+                if !recents.isEmpty {
+                    Section {
+                        ForEach(recents, id: \.self) { item in
+                            Button { query = item; submitted = item; remember(item) } label: {
+                                HStack {
+                                    Image(systemName: "clock.arrow.circlepath").foregroundColor(.gray)
+                                    Text(item).foregroundColor(.white)
+                                    Spacer()
+                                    Image(systemName: "arrow.up.left").foregroundColor(.gray).font(.caption)
+                                }
                             }
+                            .listRowBackground(Color.black)
                         }
-                        .listRowBackground(Color.black)
+                        .onDelete { offsets in
+                            recents.remove(atOffsets: offsets)
+                            SearchRecents.save(recents)
+                        }
+                    } header: {
+                        HStack {
+                            Text("Recent searches")
+                            Spacer()
+                            Button("Clear") { recents = []; SearchRecents.save([]) }
+                                .font(.caption).foregroundColor(searchAccent)
+                        }
                     }
-                    .onDelete { offsets in
-                        recents.remove(atOffsets: offsets)
-                        SearchRecents.save(recents)
-                    }
-                } header: {
-                    HStack {
-                        Text("Recent searches")
-                        Spacer()
-                        Button("Clear") { recents = []; SearchRecents.save([]) }
-                            .font(.caption).foregroundColor(searchAccent)
+                }
+                if !suggestions.isEmpty {
+                    Section("Popular now") {
+                        ForEach(suggestions) { title in
+                            NavigationLink(value: title) {
+                                HStack(spacing: 14) {
+                                    AsyncImage(url: title.poster) { image in
+                                        image.resizable().scaledToFill()
+                                    } placeholder: {
+                                        Color(white: 0.09)
+                                    }
+                                    .frame(width: 52, height: 74)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(title.name).font(.headline).foregroundColor(.white).lineLimit(2)
+                                        Text(title.type == "series" ? "Series" : "Movie")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }.listRowBackground(Color.black)
+                        }
                     }
                 }
             }
@@ -164,7 +190,7 @@ struct SearchView: View {
                         ForEach(row.titles) { title in
                             NavigationLink(value: title) { posterCell(title) }
                                 .buttonStyle(.plain)
-                                .simultaneousGesture(TapGesture().onEnded { remember(submitted) })
+                                .simultaneousGesture(TapGesture().onEnded { remember(submitted); fieldFocused = false })
                         }
                     }
                 }
@@ -224,10 +250,7 @@ struct SearchView: View {
                 group.addTask {
                     do {
                         if let manifest = feed.manifest {
-                            let addon = Addon.Catalog([
-                                "type": feed.type, "id": feed.key, "name": feed.label
-                            ])
-                            guard let catalog = addon else { return (feed.id, nil) }
+                            guard let catalog = feed.catalog else { return (feed.id, nil) }
                             return (feed.id, try await catalog.load(manifest, search: text))
                         }
                         return (feed.id, try await API.catalog(feed.type, text))
@@ -246,31 +269,33 @@ struct SearchView: View {
     }
 
     private static let fallbackFeeds: [SearchFeed] = [
-        SearchFeed(id: "builtin.movie", label: "Cinemeta - Movies", manifest: nil, type: "movie", key: "top"),
-        SearchFeed(id: "builtin.series", label: "Cinemeta - Series", manifest: nil, type: "series", key: "top"),
+        SearchFeed(id: "builtin.movie", label: "Cinemeta - Movies", manifest: nil, type: "movie"),
+        SearchFeed(id: "builtin.series", label: "Cinemeta - Series", manifest: nil, type: "series"),
     ]
 
-    /// Addon.Catalog doesn't keep optional extras, so read each manifest for catalogs with a "search" extra.
-    private static func discoverFeeds(_ addons: [Addon]) async -> [SearchFeed] {
-        var result: [SearchFeed] = []
+    private func loadSuggestions() async {
+        async let movies = try? API.catalog("movie", "")
+        async let series = try? API.catalog("series", "")
+        let (films, shows) = await (movies, series)
+        let lanes = [films ?? [], shows ?? []]
+        guard !Task.isCancelled else { return }
+        var seen = Set<String>()
+        suggestions = Array(Addon.Catalog.interleave(lanes).filter { seen.insert($0.id).inserted }.prefix(12))
+    }
+
+    // Use the account manifest, so opening Search doesn't fetch every add-on
+    // (including every subtitle provider) before the first query can run.
+    private static func discoverFeeds(_ addons: [Addon]) -> [SearchFeed] {
+        var result = [SearchFeed]()
+        var seen = Set<String>()
         for addon in addons {
-            guard let manifest = addon.manifest,
-                  let data = try? await API.fetch(manifest) else { continue }
-            let catalogs = data["catalogs"] as? [API.Object] ?? []
-            for entry in catalogs {
-                guard let type = entry["type"] as? String, ["movie", "series"].contains(type),
-                      let key = entry["id"] as? String else { continue }
-                let extras = entry["extra"] as? [API.Object] ?? []
-                let supported = (entry["extraSupported"] as? [String] ?? []) + extras.compactMap { $0["name"] as? String }
-                guard supported.contains("search") else { continue }
-                // Skip catalogs that need some other required extra (e.g. genre).
-                let required = (entry["extraRequired"] as? [String] ?? [])
-                    + extras.compactMap { $0["isRequired"] as? Bool == true ? $0["name"] as? String : nil }
-                if required.contains(where: { $0 != "search" }) { continue }
-                let typeName = type == "movie" ? "Movies" : "Series"
-                result.append(SearchFeed(id: "\(manifest.absoluteString)|\(type)|\(key)",
-                                         label: "\(addon.name) - \(typeName)",
-                                         manifest: manifest, type: type, key: key))
+            guard let manifest = addon.manifest else { continue }
+            for entry in addon.catalogs where entry.canSearch {
+                let id = "\(manifest.absoluteString)|\(entry.type)|\(entry.key)"
+                guard seen.insert(id).inserted else { continue }
+                let typeName = entry.browseType == "mixed" ? entry.name : (entry.type == "movie" ? "Movies" : "Series")
+                result.append(SearchFeed(id: id, label: "\(addon.name) · \(typeName)",
+                                         manifest: manifest, type: entry.type, catalog: entry))
             }
         }
         return result

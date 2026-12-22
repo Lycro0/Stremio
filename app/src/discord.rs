@@ -296,7 +296,7 @@ impl DiscordWorker {
             "details": activity_state.details,
             "assets": {
                 "large_image": activity_state.large_image.as_deref().unwrap_or("stremio_logo"),
-                "large_text": "Stremio Native OLED by Lycro0",
+                "large_text": "stremio",
             },
         });
         let mut timestamps = serde_json::Map::new();

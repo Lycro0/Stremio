@@ -7,18 +7,60 @@ export struct ProfileItem {
     id: string,
     name: string,
     avatar: string,
+    portrait: image,
+    initial: string,
     role: string,
     has-pin: bool,
 }
 
+export component ProfileAvatar inherits Rectangle {
+    in property <string> avatar;
+    in property <string> initial;
+    in property <image> portrait;
+    private property <bool> symbol: root.avatar == "Star" || root.avatar == "Cinema" || root.avatar == "Orbit";
+    private property <color> tint: root.avatar == "Ash" || root.avatar == "Cinema"
+        ? #60616c : (root.avatar == "Noir" || root.avatar == "Orbit" ? #7d1237 : #cf102b);
+    border-radius: self.width * 0.19;
+    background: @linear-gradient(145deg, root.tint 0%, root.tint.darker(0.55) 65%, #100509 100%);
+    clip: true;
+    if (root.portrait.width > 0) : Image {
+        width: parent.width;
+        height: parent.height;
+        image-fit: cover;
+        source: root.portrait;
+    }
+    if (root.portrait.width == 0 && root.symbol) : Image {
+        x: parent.width * 0.23;
+        y: parent.height * 0.23;
+        width: parent.width * 0.54;
+        height: parent.height * 0.54;
+        image-fit: contain;
+        colorize: #ffffff;
+        source: root.avatar == "Star" ? @image-url("../assets/images/icons/star.svg")
+            : (root.avatar == "Cinema" ? @image-url("../assets/images/icons/movies.svg")
+                : @image-url("../assets/images/icons/discover.svg"));
+    }
+    if (root.portrait.width == 0 && !root.symbol) : Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.initial;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-size: parent.width * 0.47;
+        font-weight: 800;
+        color: #ffffff;
+    }
+}
+
 export component ProfilePicker inherits Rectangle {
     in property <[ProfileItem]> profiles: [];
-    in-out property <string> selected-id: "";
+    in property <string> active-id;
+    private property <string> selected-id: root.active-id;
     in-out property <string> pin: "";
     in property <string> error-message: "";
     callback selected(string, string);
 
-    background: Theme.modal-background;
+    background: Theme.background;
     accessible-role: list;
     accessible-label: @tr("Choose a profile");
 
@@ -54,15 +96,16 @@ export component ProfilePicker inherits Rectangle {
             viewport-width: self.width;
             for profile in root.profiles : ButtonSurface {
                 width: parent.width;
-                height: 76px;
+                height: 94px;
                 border-radius: Theme.border-radius;
                 border-width: root.selected-id == profile.id ? 2px : 1px;
-                border-color: root.selected-id == profile.id ? Theme.accent : Theme.divider;
+                border-color: root.selected-id == profile.id ? Theme.accent : (self.has-focus ? Theme.focus : Theme.divider);
                 background: self.has-hover ? Theme.overlay-hover : Theme.card-background;
                 accessible-name: profile.name;
                 clicked => {
                     root.selected-id = profile.id;
                     root.pin = "";
+                    if (!profile.has-pin) { root.selected(profile.id, ""); }
                 }
 
                 HorizontalLayout {
@@ -70,27 +113,19 @@ export component ProfilePicker inherits Rectangle {
                     padding-right: 18px;
                     spacing: 14px;
                     alignment: center;
-                    Rectangle {
-                        width: 48px;
-                        height: 48px;
-                        border-radius: 24px;
-                        background: Theme.accent.with-alpha(0.22);
-                        Text {
-                            width: parent.width;
-                            height: parent.height;
-                            text: profile.role == "Kids" ? "K" : (profile.role == "Owner" ? "O" : "S");
-                            color: Theme.text-primary;
-                            font-size: 20px;
-                            font-weight: 700;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
+                    ProfileAvatar {
+                        width: 64px;
+                        height: 64px;
+                        avatar: profile.avatar;
+                        portrait: profile.portrait;
+                        initial: profile.initial;
                     }
                     VerticalLayout {
                         horizontal-stretch: 1;
                         spacing: 2px;
                         Text {
                             text: profile.name;
+                            overflow: elide;
                             color: Theme.text-primary;
                             font-size: 17px;
                             font-weight: 650;
@@ -137,6 +172,7 @@ export component ProfilePicker inherits Rectangle {
             width: 220px;
             unit: 16px;
             label: @tr("Continue");
+            primary: true;
             enabled: root.selected-id != "";
             clicked => { root.selected(root.selected-id, root.pin); }
         }

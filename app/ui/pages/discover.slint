@@ -21,6 +21,8 @@ export struct DiscoverFilterOption {
 }
 
 export component DiscoverPage inherits Rectangle {
+    in property <bool> can-browse-all: false;
+    callback browse-all-requested;
     in property <[DiscoverRow]> rows: [];
     in property <int> column-count: 6;
     in property <bool> loading: false;
@@ -122,12 +124,21 @@ export component DiscoverPage inherits Rectangle {
 
                 HorizontalLayout {
                     padding: 1.5 * root.unit;
-                    spacing: 1.5 * root.unit;
+                    spacing: 0.6 * root.unit;
                     alignment: start;
+
+                    if (root.can-browse-all) : PillButton {
+                        unit: root.unit;
+                        width: 5 * root.unit;
+                        height: 3.25 * root.unit;
+                        label: @tr("All");
+                        primary: true;
+                        clicked => { root.browse-all-requested(); }
+                    }
 
                     SelectField {
                         unit: root.unit;
-                        field-width: 15 * root.unit;
+                        field-width: max(6 * root.unit, min(15 * root.unit, (catalog.width - (root.can-browse-all ? 21 : 16) * root.unit) / 3));
                         value: root.active-type;
                         placeholder: @tr("Type");
                         options: root.available-types;
@@ -145,7 +156,7 @@ export component DiscoverPage inherits Rectangle {
 
                     SelectField {
                         unit: root.unit;
-                        field-width: 15 * root.unit;
+                        field-width: max(6 * root.unit, min(15 * root.unit, (catalog.width - (root.can-browse-all ? 21 : 16) * root.unit) / 3));
                         value: root.active-catalog;
                         placeholder: @tr("Catalog");
                         options: root.available-catalogs;
@@ -163,7 +174,7 @@ export component DiscoverPage inherits Rectangle {
 
                     SelectField {
                         unit: root.unit;
-                        field-width: 15 * root.unit;
+                        field-width: max(6 * root.unit, min(15 * root.unit, (catalog.width - (root.can-browse-all ? 21 : 16) * root.unit) / 3));
                         value: root.active-genre;
                         placeholder: @tr("Genre");
                         options: root.available-genres;

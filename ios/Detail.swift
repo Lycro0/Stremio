@@ -1,7 +1,7 @@
 import SwiftUI
 import Combine
 
-private let detailAccent = Color(red: 0.98, green: 0.16, blue: 0.24)
+private let detailAccent = Color(red: 207.0/255, green: 16.0/255, blue: 43.0/255)
 
 /// Extra metadata for the detail screen (hero, facts, cast, trailer, episode art).
 private struct DetailMeta {
@@ -136,15 +136,15 @@ private struct DetailStreamGroup: Identifiable {
 }
 
 private enum DetailProgress {
-    static func watched(_ id: String) -> Bool { UserDefaults.standard.bool(forKey: "watched." + id) }
+    static func watched(_ id: String) -> Bool { ViewerPrefs.current.bool(forKey: "watched." + id) }
     static func setWatched(_ id: String, _ value: Bool) {
-        UserDefaults.standard.set(value, forKey: "watched." + id)
-        if value { UserDefaults.standard.removeObject(forKey: "resume." + id) }
+        ViewerPrefs.current.set(value, forKey: "watched." + id)
+        if value { ViewerPrefs.current.removeObject(forKey: "resume." + id) }
     }
     /// 0...1 when partially watched, nil otherwise.
     static func fraction(_ id: String) -> Double? {
-        let position = UserDefaults.standard.double(forKey: "resume." + id)
-        let duration = UserDefaults.standard.double(forKey: "duration." + id)
+        let position = ViewerPrefs.current.double(forKey: "resume." + id)
+        let duration = ViewerPrefs.current.double(forKey: "duration." + id)
         guard position > 0, duration > 0 else { return nil }
         return min(max(position / duration, 0), 1)
     }
@@ -170,7 +170,7 @@ struct Detail: View {
     @State private var progressTick = 0
     @State private var expandedDescription = false
     @State private var trailerItem: DetailTrailer?
-    @AppStorage("autoNext") private var autoNext = true
+    @AppStorage("player.autoNext") private var autoNext = true
     @ObservedObject private var downloads = DownloadManager.shared
 
     private var seasons: [Int] { Set(episodes.map(\.season)).sorted() }
@@ -254,12 +254,47 @@ struct Detail: View {
         return urls
     }
 
+    // Surface the next playable episode before the credits and cast.
+    private var suggested: Episode? {
+        if !isSeries { return episodes.first }
+        let regular = episodes.filter { $0.season > 0 }
+        let list = regular.isEmpty ? episodes : regular
+        return list.last { !DetailProgress.watched($0.id) && DetailProgress.fraction($0.id) != nil }
+            ?? list.first { !DetailProgress.watched($0.id) } ?? list.first
+    }
+
+    private func jumpButton(_ episode: Episode, _ proxy: ScrollViewProxy) -> some View {
+        let progress = DetailProgress.fraction(episode.id)
+        let prefix = progress != nil && !DetailProgress.watched(episode.id) ? "Resume" : "Choose stream"
+        let label = isSeries ? "\(prefix) · S\(episode.season) E\(episode.number)" : prefix
+        return Button {
+            if isSeries { season = episode.season }
+            select(episode)
+            DispatchQueue.main.async {
+                withAnimation { proxy.scrollTo("stream-target", anchor: .top) }
+            }
+        } label: {
+            VStack(spacing: 0) {
+                Label(label, systemImage: "play.fill")
+                    .font(.headline).foregroundColor(.black)
+                    .padding(.vertical, 13).frame(maxWidth: .infinity)
+                if let progress {
+                    GeometryReader { geo in
+                        detailAccent.frame(width: geo.size.width * CGFloat(progress))
+                    }.frame(height: 4).background(Color.gray)
+                }
+            }.background(.white, in: RoundedRectangle(cornerRadius: 10))
+        }.buttonStyle(.plain)
+    }
+
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 hero
                 VStack(alignment: .leading, spacing: 18) {
                     facts
+                    if let episode = suggested { jumpButton(episode, proxy) }
                     actions
                     if !meta.description.isEmpty { descriptionView }
                     if !meta.cast.isEmpty { castView }
@@ -269,6 +304,7 @@ struct Detail: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 40)
             }
+        }
         }
         .background(Color.black.ignoresSafeArea())
         .ignoresSafeArea(edges: .top)
@@ -314,7 +350,7 @@ struct Detail: View {
         .onReceive(NotificationCenter.default.publisher(for: .oledPlayback)) { note in
             guard let snapshot = note.object as? PlaybackSnapshot, let id = snapshot.videoID else { return }
             if let duration = snapshot.duration, duration > 0 {
-                UserDefaults.standard.set(duration, forKey: "duration." + id)
+                ViewerPrefs.current.set(duration, forKey: "duration." + id)
                 if snapshot.position / duration > 0.9 { DetailProgress.setWatched(id, true) }
             }
             if snapshot.phase == .stopped || snapshot.phase == .paused { progressTick += 1 }
@@ -412,7 +448,7 @@ struct Detail: View {
     private var actions: some View {
         HStack(spacing: 10) {
             Button(action: toggleLibrary) {
-                Label(inLibrary ? "Remove from library" : "Add to library",
+                Label(inLibrary ? "In My List" : "My List",
                       systemImage: inLibrary ? "checkmark" : "plus")
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity).padding(.vertical, 12)
@@ -510,11 +546,11 @@ struct Detail: View {
             LazyVStack(alignment: .leading, spacing: 10) {
                 ForEach(episodes.filter { $0.season == season }) { episode in
                     episodeRow(episode)
-                    if selected?.id == episode.id { streamSection }
+                    if selected?.id == episode.id { streamSection.id("stream-target") }
                 }
             }
         } else if selected != nil {
-            Text("Streams").font(.title3.bold()).foregroundColor(.white)
+            Text("Streams").font(.title3.bold()).foregroundColor(.white).id("stream-target")
             streamSection
         }
     }

@@ -113,7 +113,7 @@ impl Default for ThemeConfig {
             overlay_pressed: "#ffffff20".to_string(),
             divider: "#ffffff14".to_string(),
             scrim: "#00000066".to_string(),
-            accent: "#e51c33".to_string(),
+            accent: "#cf102b".to_string(),
             accent_hover: "#ff4054".to_string(),
             success: "#22b365".to_string(),
             warning: "#f6c700".to_string(),
@@ -369,7 +369,7 @@ mod tests {
         config.theme.saved_colors = vec!["#abcdef".into()];
         assert!(config.migrate());
         assert_eq!(config.theme.background, "#000000");
-        assert_eq!(config.theme.accent, "#e51c33");
+        assert_eq!(config.theme.accent, "#cf102b");
         assert_eq!(config.theme.saved_colors, ["#abcdef"]);
         assert!(!config.migrate());
     }

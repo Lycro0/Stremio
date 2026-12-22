@@ -4,7 +4,7 @@ import SwiftUI
 // poster grid or list with watch progress, search, local favorites, watched filters,
 // pull-to-refresh, and a context menu (favorite, mark watched, remove).
 
-fileprivate let libAccent = Color(red:0.98, green:0.16, blue:0.24)
+fileprivate let libAccent = Color(red:207.0/255, green:16.0/255, blue:43.0/255)
 
 fileprivate struct LibEntry: Identifiable {
     let title: Title
@@ -26,8 +26,8 @@ fileprivate enum LibFilter: String, CaseIterable, Identifiable {
 /// Local-only favorites (not synced to Stremio).
 fileprivate enum LibFavorites {
     static let key = "library.favorites"
-    static func load() -> Set<String> { Set(UserDefaults.standard.stringArray(forKey: key) ?? []) }
-    static func save(_ ids: Set<String>) { UserDefaults.standard.set(Array(ids).sorted(), forKey: key) }
+    static func load() -> Set<String> { Set(ViewerPrefs.current.stringArray(forKey: key) ?? []) }
+    static func save(_ ids: Set<String>) { ViewerPrefs.current.set(Array(ids).sorted(), forKey: key) }
 }
 
 fileprivate enum LibSort: String, CaseIterable, Identifiable {

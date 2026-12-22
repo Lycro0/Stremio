@@ -77,6 +77,8 @@ component StreamingServerWarning inherits Rectangle {
 }
 
 export component BoardPage inherits Rectangle {
+    in property <bool> browsing: false;
+    callback browse-filter;
     in property <[MediaCardItem]> continue-watching: [];
     in property <[BoardSection]> sections: [];
     in property <bool> loading: false;
@@ -126,6 +128,31 @@ export component BoardPage inherits Rectangle {
         message: @tr("Your recommendations and continue-watching items will appear here.");
     }
 
+    if (root.browsing) : HorizontalLayout {
+        x: 2 * root.unit;
+        width: max(0px, parent.width - 4 * root.unit);
+        height: 5 * root.unit;
+        spacing: root.unit;
+        Text {
+            text: @tr("All collections");
+            color: Theme.text-primary;
+            font-size: 1.55 * root.unit;
+            font-weight: 750;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        PillButton {
+            unit: root.unit;
+            width: 9 * root.unit;
+            height: 3 * root.unit;
+            label: @tr("Filters");
+            show-icon: true;
+            icon-source: @image-url("../assets/images/icons/filters.svg");
+            clicked => { root.browse-filter(); }
+        }
+    }
+
     // Board rows are virtualized vertically. This prevents every poster in
     // every off-screen catalogue from becoming part of the active image set.
     if (root.sections.length > 0) : ListView {
@@ -133,7 +160,13 @@ export component BoardPage inherits Rectangle {
         width: max(0px, root.width - 2 * root.unit);
         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
 
-        for section in root.sections : Rectangle {
+        y: root.browsing ? 5 * root.unit : 0px;
+        height: max(0px, root.height - self.y);
+        for section[idx] in root.sections : Rectangle {
+            // Keep the spotlight inside the first virtual row so it scrolls off screen.
+            private property <bool> spotlight: idx == 0 && !root.browsing
+                && section.items.length > 0 && root.width >= 33 * root.unit;
+            private property <length> hero-height: self.spotlight ? 15 * root.unit : 0px;
             property <string> p-shape: section.poster-shape != "" ? section.poster-shape : "poster";
             property <length> section-card-height: p-shape == "landscape"
                 ? (root.card-width - 2 * root.unit) * Theme.landscape-shape-ratio + 6 * root.unit
@@ -142,7 +175,9 @@ export component BoardPage inherits Rectangle {
                     : root.card-height);
 
             width: parent.width;
-            height: 3 * root.unit + section-card-height + 2 * root.unit;
+            height: root.browsing && section.is-continue-watching && root.sections.length > 1
+                ? 1px : self.hero-height + section-card-height + 4.25 * root.unit;
+            clip: true;
             background: transparent;
 
             init => {
@@ -151,9 +186,93 @@ export component BoardPage inherits Rectangle {
                 }
             }
 
+            if (spotlight) : Rectangle {
+                x: root.unit;
+                width: max(0px, parent.width - 2 * root.unit);
+                height: parent.hero-height - root.unit;
+                clip: true;
+                border-radius: Theme.border-radius;
+                background: @linear-gradient(112deg, #37040e 0%, #17070d 43%, #09090a 100%);
+
+                if (section.items[0].poster.width > 0) : Image {
+                    width: parent.width * 0.5;
+                    height: parent.height;
+                    x: parent.width - self.width;
+                    source: section.items[0].poster;
+                    image-fit: cover;
+                    opacity: 0.48;
+                }
+                Rectangle {
+                    width: parent.width * 0.5;
+                    height: parent.height;
+                    x: parent.width - self.width;
+                    background: @linear-gradient(90deg, #17070d 0%, #17070d30 100%);
+                }
+                if (section.items[0].poster.width > 0) : Rectangle {
+                    width: 8 * root.unit;
+                    height: 12 * root.unit;
+                    x: parent.width - self.width - 2 * root.unit;
+                    y: root.unit;
+                    clip: true;
+                    border-radius: Theme.compact-radius;
+                    Image {
+                        source: section.items[0].poster;
+                        width: parent.width;
+                        height: parent.height;
+                        image-fit: cover;
+                    }
+                }
+
+                VerticalLayout {
+                    x: 1.75 * root.unit;
+                    width: parent.width - 13 * root.unit;
+                    height: parent.height;
+                    spacing: 0.85 * root.unit;
+                    alignment: center;
+                    Text {
+                        text: section.is-continue-watching ? @tr("PICK UP WHERE YOU LEFT OFF") : @tr("SPOTLIGHT");
+                        font-size: 0.75 * root.unit;
+                        font-weight: 750;
+                        letter-spacing: 0.09 * root.unit;
+                        color: Theme.text-secondary;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: section.items[0].title;
+                        font-size: 2 * root.unit;
+                        font-weight: 800;
+                        color: Theme.text-primary;
+                        overflow: elide;
+                    }
+                    HorizontalLayout {
+                        spacing: 0.65 * root.unit;
+                        alignment: start;
+                        if (section.is-continue-watching && section.items[0].can-play) : PillButton {
+                            width: 8 * root.unit;
+                            height: 3 * root.unit;
+                            unit: root.unit;
+                            primary: true;
+                            label: @tr("Resume");
+                            clicked => { root.play-clicked(section.items[0].id); }
+                        }
+                        PillButton {
+                            width: 8 * root.unit;
+                            height: 3 * root.unit;
+                            unit: root.unit;
+                            primary: !section.is-continue-watching || !section.items[0].can-play;
+                            label: @tr("Details");
+                            clicked => {
+                                root.item-selected(section.items[0].id, section.items[0].media-type, section.items[0].video-id);
+                            }
+                        }
+                    }
+                }
+            }
+
             MediaCatalogRow {
+                y: parent.hero-height;
                 width: parent.width;
-                height: parent.height;
+                height: max(0px, parent.height - self.y);
                 unit: root.unit;
                 poster-shape: p-shape;
                 title: section.is-continue-watching

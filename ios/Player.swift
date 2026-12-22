@@ -145,13 +145,13 @@ final class PlaybackClock: ObservableObject {
 
 // Player preferences shared with Settings (keys are a cross-file contract).
 enum PlayerPrefs {
-    static var autoNext: Bool { UserDefaults.standard.object(forKey: "player.autoNext") as? Bool ?? true }
+    static var autoNext: Bool { ViewerPrefs.current.object(forKey: "player.autoNext") as? Bool ?? true }
     static var defaultSpeed: Float {
-        let value = UserDefaults.standard.object(forKey: "player.defaultSpeed") as? Double ?? 1
+        let value = ViewerPrefs.current.object(forKey: "player.defaultSpeed") as? Double ?? 1
         return value > 0 ? Float(value) : 1
     }
-    static var audioLang: String { UserDefaults.standard.string(forKey: "player.preferredAudioLang") ?? "" }
-    static var subLang: String { UserDefaults.standard.string(forKey: "player.preferredSubLang") ?? "en" }
+    static var audioLang: String { ViewerPrefs.current.string(forKey: "player.preferredAudioLang") ?? "" }
+    static var subLang: String { ViewerPrefs.current.string(forKey: "player.preferredSubLang") ?? "en" }
 
     // Matches "en" against "en", "eng", "en-US", "English".
     static func matches(_ preferred: String, code: String) -> Bool {
@@ -175,6 +175,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     private let url: URL
     private var layer: KSPlayerLayer?
     private weak var surface: UIView?
+    private let resumeStore = ViewerPrefs.current
     private var resumeKey: String? { videoID.map { "resume." + $0 } }
     private var running = false
     private var completed = false
@@ -270,10 +271,10 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         try? audio.setCategory(.playback, mode: .moviePlayback)
         try? audio.setActive(true)
         if let key = resumeKey {
-            let seconds = UserDefaults.standard.double(forKey: key)
+            let seconds = resumeStore.double(forKey: key)
             if seconds > 0 { pendingResume = seconds }
         }
-        let defaults = UserDefaults.standard
+        let defaults = ViewerPrefs.current
         if defaults.bool(forKey: "player.preferFFmpeg") {
             KSOptions.firstPlayerType = KSMEPlayer.self
             KSOptions.secondPlayerType = nil
@@ -283,7 +284,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         }
         KSOptions.isAutoPlay = true
         // Keep playing audio when backgrounded / locked (needs UIBackgroundModes audio).
-        KSOptions.canBackgroundPlay = UserDefaults.standard.object(forKey: "player.backgroundPlay") as? Bool ?? true
+        KSOptions.canBackgroundPlay = ViewerPrefs.current.object(forKey: "player.backgroundPlay") as? Bool ?? true
         let options = KSOptions()
         options.autoSelectEmbedSubtitle = false
         options.registerRemoteControll = false // we register our own targets below
@@ -365,7 +366,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     private func updateSegments(time: Double, total: Double) {
         let segment = segments.first { $0.contains(time) }
         if let segment, segment.kind == .intro || segment.kind == .recap,
-           UserDefaults.standard.bool(forKey: "player.skipIntroAuto"), !autoSkipped.contains(segment.start) {
+           ViewerPrefs.current.bool(forKey: "player.skipIntroAuto"), !autoSkipped.contains(segment.start) {
             autoSkipped.insert(segment.start)
             seek(to: segment.end)
             return
@@ -703,7 +704,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         let time = currentSeconds
         let total = totalSeconds
         if !completed, let key = resumeKey, time > 0 {
-            UserDefaults.standard.set(time, forKey: key)
+            resumeStore.set(time, forKey: key)
         }
         let phase: PlaybackSnapshot.Phase = stopping ? .stopped : currentPhase()
         let event = PlaybackSnapshot(videoID: videoID, mediaTitle: mediaTitle, position: time,
@@ -741,7 +742,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     func stop(finished: Bool = false) {
         guard running else { return }
         completed = finished
-        if finished, let key = resumeKey { UserDefaults.standard.removeObject(forKey: key) }
+        if finished, let key = resumeKey { resumeStore.removeObject(forKey: key) }
         if !finished { layer?.pause() }
         publish(stopping: true)
         running = false
@@ -890,7 +891,7 @@ struct Cinema: View {
     @State private var toastToken = 0
     private let poster: URL?
 
-    fileprivate static let accent = Color(red: 0.98, green: 0.16, blue: 0.24)
+    fileprivate static let accent = Color(red: 207.0/255, green: 16.0/255, blue: 43.0/255)
     private static let speeds: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
     init(source: Source, videoID: String?, mediaTitle: String = "Video", mediaType: String = "movie",

@@ -45,172 +45,96 @@ component AddonCard inherits Rectangle {
     callback drag-moved(length);
     callback drag-finished;
 
-    property <length> card-padding: 1.5 * root.unit;
-    property <length> logo-size: 8 * root.unit;
-    property <length> actions-width: 17 * root.unit;
-    property <length> drag-gutter: root.draggable ? 2 * root.unit : 0px;
-
-    height: 11 * root.unit;
+    private property <length> gutter: root.draggable ? 2.25 * root.unit : 0px;
+    private property <length> action-width: 16 * root.unit;
+    height: 6.5 * root.unit;
     border-radius: 0.75 * root.unit;
-    border-width: 0.15 * root.unit;
-    border-color: root.drag-active ? Theme.accent
-        : (card-area.has-hover ? Theme.overlay : transparent);
-    background: Theme.overlay;
+    border-width: 1px;
+    border-color: root.drag-active ? Theme.accent : (card-area.has-hover ? Theme.card-border : Theme.divider);
+    background: card-area.has-hover ? Theme.overlay-hover : Theme.card-background;
     opacity: root.drag-active ? 0.78 : 1;
 
     card-area := TouchArea {
         mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: root.addon.name;
         clicked => { root.details(); }
     }
-
-    Rectangle {
-        x: root.card-padding + root.drag-gutter;
-        y: root.card-padding;
-        width: root.logo-size;
-        height: root.logo-size;
-        background: transparent;
-
-        if (root.addon.logo.width > 0) : Image {
-            x: 0.5 * root.unit;
-            y: 0.5 * root.unit;
-            width: parent.width - root.unit;
-            height: parent.height - root.unit;
-            source: root.addon.logo;
-            image-fit: contain;
-        }
-
-        if (root.addon.logo.width == 0) : Image {
-            x: root.unit;
-            y: root.unit;
-            width: parent.width - 2 * root.unit;
-            height: parent.height - 2 * root.unit;
-            source: @image-url("../assets/images/icons/addons.svg");
-            colorize: Theme.text-primary;
-            opacity: 0.35;
-            image-fit: contain;
-        }
+    Image {
+        x: root.unit + root.gutter;
+        y: (parent.height - self.height) / 2;
+        width: 3.5 * root.unit;
+        height: 3.5 * root.unit;
+        source: root.addon.logo.width > 0 ? root.addon.logo : @image-url("../assets/images/icons/addons.svg");
+        image-fit: contain;
     }
-
-    // The official card reserves a fixed 17rem action column at the far
-    // right. Explicit anchors avoid the content-sized Slint layout that used
-    // to leave the buttons stranded near the middle of wide windows.
     VerticalLayout {
-        x: root.card-padding + root.drag-gutter + root.logo-size + 1.5 * root.unit;
-        y: root.card-padding;
-        width: max(0px, root.width - self.x - root.actions-width - 3 * root.unit);
-        height: root.height - 2 * root.card-padding;
-        spacing: 0.5 * root.unit;
+        x: 5.5 * root.unit + root.gutter;
+        width: max(0px, root.width - self.x - root.action-width - 1.5 * root.unit);
+        height: root.height;
+        spacing: 0.25 * root.unit;
         alignment: center;
-
-        HorizontalLayout {
-            height: 2.25 * root.unit;
-            spacing: 0.5 * root.unit;
-            alignment: start;
-            Text {
-                text: root.addon.name;
-                color: Theme.text-primary;
-                font-size: 1.6 * root.unit;
-                font-weight: 500;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            Text {
-                text: root.addon.version;
-                color: Theme.text-primary;
-                opacity: 0.6;
-                font-size: root.unit;
-                vertical-alignment: center;
-            }
-        }
-
         Text {
+            text: root.addon.name + (root.addon.version != "" ? "  ·  " + root.addon.version : "");
+            color: Theme.text-primary;
+            font-size: 1.1 * root.unit;
+            font-weight: 650;
+            overflow: elide;
+        }
+        if (root.addon.types-label != "") : Text {
             text: root.addon.types-label;
-            color: Theme.text-primary;
-            opacity: 0.4;
-            font-size: root.unit;
+            color: Theme.text-secondary;
+            font-size: 0.83 * root.unit;
+            overflow: elide;
         }
-
-        Text {
+        if (root.addon.description != "") : Text {
             text: root.addon.description;
-            color: Theme.text-primary;
-            opacity: 0.7;
-            font-size: root.unit;
-            wrap: word-wrap;
+            color: Theme.text-secondary;
+            font-size: 0.9 * root.unit;
+            height: 1.35 * root.unit;
             overflow: elide;
         }
     }
-
-    // The web app reserves an exact 17rem action column. Absolute positions
-    // here keep the 3.5rem controls and 1.5rem share icon stable at every card
-    // width instead of allowing the layout engine to content-size them.
-    Rectangle {
-        x: root.width - root.card-padding - root.actions-width;
-        y: root.card-padding;
-        width: root.actions-width;
-        height: root.height - 2 * root.card-padding;
-        background: transparent;
-
-        Rectangle {
-            x: 0px;
-            y: 0px;
-            width: root.actions-width;
-            height: 3.5 * root.unit;
-            background: transparent;
-
-            if (root.addon.configurable && !root.addon.configuration-required) : IconAction {
-                x: 0px;
-                y: 0px;
-                width: 3.5 * root.unit;
-                height: 3.5 * root.unit;
-                unit: root.unit;
-                label: @tr("ADDON_CONFIGURE" => "Configure");
-                icon-size: 1.7 * root.unit;
-                icon-source: @image-url("../assets/images/icons/settings.svg");
-                surface-color: Theme.success;
-                clicked => { root.configure(); }
-            }
-
-            PillButton {
-                x: root.addon.configurable && !root.addon.configuration-required
-                    ? 4.5 * root.unit : 0px;
-                y: 0px;
-                width: root.addon.configurable && !root.addon.configuration-required
-                    ? root.actions-width - 4.5 * root.unit : root.actions-width;
-                height: 3.5 * root.unit;
-                unit: root.unit;
-                label: root.addon.is-installed ? @tr("ADDON_UNINSTALL" => "Uninstall") :
-                    (root.addon.configuration-required ? @tr("ADDON_CONFIGURE" => "Configure") : @tr("ADDON_INSTALL" => "Install"));
-                outlined: root.addon.is-installed;
-                primary: !root.addon.is-installed;
-                accent-color: Theme.success;
-                surface-color: transparent;
-                hover-color: Theme.overlay;
-                outline-color: root.addon.is-installed ? Theme.text-primary : Theme.success;
-                hover-outline-color: root.addon.is-installed ? Theme.text-primary : Theme.success;
-                idle-opacity: root.addon.is-installed ? 0.35 : 1;
-                clicked => {
-                    if (root.addon.is-installed) { root.uninstall(); }
-                    else if (root.addon.configuration-required) { root.configure(); }
-                    else { root.install(); }
-                }
-            }
-        }
-
-        PillButton {
-            x: 0px;
-            y: 4.5 * root.unit;
-            width: root.actions-width;
-            height: 3.5 * root.unit;
+    HorizontalLayout {
+        x: root.width - root.action-width - root.unit;
+        width: root.action-width;
+        height: 3 * root.unit;
+        y: (parent.height - self.height) / 2;
+        spacing: 0.5 * root.unit;
+        alignment: end;
+        IconAction {
+            width: 3 * root.unit;
+            height: 3 * root.unit;
             unit: root.unit;
-            label: @tr("Share addon");
-            show-icon: true;
-            use-svg-icon: true;
+            icon-size: 1.2 * root.unit;
             icon-source: @image-url("../assets/images/icons/share.svg");
-            icon-size: 1.5 * root.unit;
-            label-font-size: 1.1 * root.unit;
-            surface-color: transparent;
-            idle-opacity: 0.9;
+            label: @tr("Share addon");
             clicked => { root.share(); }
+        }
+        if (root.addon.configurable && !root.addon.configuration-required) : IconAction {
+            width: 3 * root.unit;
+            height: 3 * root.unit;
+            unit: root.unit;
+            icon-size: 1.3 * root.unit;
+            icon-source: @image-url("../assets/images/icons/settings.svg");
+            label: @tr("ADDON_CONFIGURE" => "Configure");
+            clicked => { root.configure(); }
+        }
+        PillButton {
+            width: 9 * root.unit;
+            height: 3 * root.unit;
+            unit: root.unit;
+            label: root.addon.is-installed ? @tr("ADDON_UNINSTALL" => "Uninstall") :
+                (root.addon.configuration-required ? @tr("ADDON_CONFIGURE" => "Configure") : @tr("ADDON_INSTALL" => "Install"));
+            outlined: root.addon.is-installed;
+            primary: !root.addon.is-installed;
+            outline-color: Theme.text-secondary;
+            hover-outline-color: Theme.accent;
+            clicked => {
+                if (root.addon.is-installed) { root.uninstall(); }
+                else if (root.addon.configuration-required) { root.configure(); }
+                else { root.install(); }
+            }
         }
     }
 
@@ -348,7 +272,7 @@ export component AddonsPage inherits Rectangle {
 
     function update-addon-drag(pointer-y: length, list-y: length, viewport-y: length) {
         let candidate = floor(
-            (pointer-y - list-y - viewport-y) / (12.5 * root.unit)
+            (pointer-y - list-y - viewport-y) / (7.25 * root.unit)
         );
         if (candidate >= 0
                 && candidate < root.addons.length
@@ -541,7 +465,7 @@ export component AddonsPage inherits Rectangle {
                             || (root.active-type == "Anime" && item.supports-anime)
                             || (root.active-type == "TV Channel" && item.supports-tv));
                 width: parent.width;
-                height: self.matches-filter ? 12.5 * root.unit : 0px;
+                height: self.matches-filter ? 7.25 * root.unit : 0px;
                 clip: true;
                 background: transparent;
 
@@ -555,7 +479,7 @@ export component AddonsPage inherits Rectangle {
                     visible: parent.matches-filter;
                     x: 1.5 * root.unit;
                     width: max(0px, parent.width - 3 * root.unit);
-                    height: 11 * root.unit;
+                    height: 6.5 * root.unit;
                     unit: root.unit;
                     addon: item;
                     draggable: root.addon-reorder-enabled && item.is-installed;

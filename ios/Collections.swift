@@ -3,7 +3,7 @@ import SwiftUI
 // Infuse-style local collections and playlists. Stored as JSON in Application Support
 // (collections.json). Not synced to Stremio.
 
-fileprivate let colAccent = Color(red:0.98, green:0.16, blue:0.24)
+fileprivate let colAccent = Color(red:207.0/255, green:16.0/255, blue:43.0/255)
 
 struct CollectionItem: Codable, Hashable, Identifiable {
     var id: String
@@ -41,15 +41,21 @@ struct MediaCollection: Identifiable, Codable, Hashable {
 }
 
 @MainActor final class CollectionStore: ObservableObject {
-    static let shared = CollectionStore()
+    private(set) static var shared = CollectionStore()
+    static func activateViewer() { shared = CollectionStore() }
+    static func removeViewerFile(_ id: String) {
+        guard id != Viewer.primary, UUID(uuidString: id) != nil else { return }
+        try? FileManager.default.removeItem(at: file(id))
+    }
     @Published var collections: [MediaCollection] = [] { didSet { save() } }
 
-    private let url: URL = {
+    private let url: URL = CollectionStore.file(ViewerPrefs.selectedID)
+    private static func file(_ id: String) -> URL {
         let dir = (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                 appropriateFor: nil, create: true))
             ?? FileManager.default.temporaryDirectory
-        return dir.appendingPathComponent("collections.json")
-    }()
+        return dir.appendingPathComponent(id == Viewer.primary ? "collections.json" : "collections-\(id).json")
+    }
     private var loading = false
     /// Set by AddToCollectionMenu's "New collection…"; a host view with
     /// `.newCollectionPrompt()` shows the name alert (context menus can't host alerts).

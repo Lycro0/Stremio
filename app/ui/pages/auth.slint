@@ -10,14 +10,15 @@ component BrandHeader inherits Rectangle {
     height: 13.9 * root.unit;
     background: transparent;
 
-    Image {
-        x: root.left-aligned ? 0px : (parent.width - self.width) / 2;
-        y: 0px;
-        width: 17.18 * root.unit;
+    Text {
+        width: parent.width;
         height: 5 * root.unit;
-        source: @image-url("../assets/images/logo.png");
-        image-fit: contain;
-        opacity: 0.9;
+        text: "STREMIO";
+        font-size: 3.9 * root.unit;
+        font-weight: 900;
+        color: #e80b21;
+        horizontal-alignment: root.left-aligned ? left : center;
+        vertical-alignment: center;
     }
 
     Text {

@@ -232,14 +232,14 @@ fileprivate enum PresenceTokenStore {
 
     /// Settings toggle; when off, playback isn't shared even while linked.
     static let sharingKey = "discordShareplayback"
-    private var sharing: Bool { UserDefaults.standard.object(forKey: Self.sharingKey) as? Bool ?? true }
+    private var sharing: Bool { ViewerPrefs.current.object(forKey: Self.sharingKey) as? Bool ?? (ViewerPrefs.selectedID == Viewer.primary) }
 
     func sharingChanged() {
         if sharing { sent = nil; publish() }
         else { if sent != nil { OLEDClear() }; sent = nil; pendingFlush = false }
     }
 
-    private static let largeText = "Stremio Native OLED by Lycro0"
+    private static let largeText = "stremio"
     private static let fallbackImage = "stremio_logo"
 
     private static func clip(_ value: String, _ limit: Int = 128) -> String {
@@ -326,7 +326,7 @@ fileprivate enum PresenceTokenStore {
         pendingFlush = false
         sent = activity
         sentAt = now
-        OLEDUpdateRich("Stremio", activity.details, activity.state, activity.image, Self.largeText,
+        OLEDUpdateRich("stremio", activity.details, activity.state, activity.image, Self.largeText,
                        "", "", activity.start, activity.end)
     }
 }

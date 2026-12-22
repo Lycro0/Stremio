@@ -176,8 +176,8 @@ fn embed_windows_resources() -> Result<(), Box<dyn std::error::Error>> {
     let mut resources = winres::WindowsResource::new();
     resources.set_icon_with_id("assets/app.ico", "MAINICON");
     resources.set("CompanyName", "Lycro0");
-    resources.set("FileDescription", "Stremio Native OLED by Lycro0");
-    resources.set("ProductName", "Stremio Native OLED by Lycro0");
+    resources.set("FileDescription", "stremio");
+    resources.set("ProductName", "stremio");
     resources.set("OriginalFilename", "stremio-native.exe");
     resources.compile()?;
     Ok(())

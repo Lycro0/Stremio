@@ -2,64 +2,40 @@ import SwiftUI
 
 // Discover: browse add-on catalogs by type, catalog and genre, like the official app.
 
-fileprivate let discoverAccent = Color(red:0.98, green:0.16, blue:0.24)
+fileprivate let discoverAccent = Color(red:207.0/255, green:16.0/255, blue:43.0/255)
 
 fileprivate struct DiscoverCatalog: Identifiable, Hashable {
     let addonName: String
     let manifest: URL
-    let type: String
-    let key: String
-    let name: String
-    let genres: [String]
-    let genreRequired: Bool
-    let supportsSkip: Bool
-    var id: String { manifest.absoluteString + "|" + type + "|" + key }
+    let catalog: Addon.Catalog
+    var type: String { catalog.browseType }
+    var name: String { catalog.name }
+    var genres: [String] { catalog.genres }
+    var genreRequired: Bool { catalog.required.contains("genre") }
+    var supportsSkip: Bool { catalog.supported.contains("skip") }
+    var id: String { manifest.absoluteString + "|" + catalog.type + "|" + catalog.key }
     var label: String { name == addonName ? name : "\(name) · \(addonName)" }
+    var priority: Int {
+        let value = name.lowercased()
+        if value.contains("recommend") { return 0 }
+        if value.contains("trending") || value.contains("popular") || catalog.key == "top" { return 1 }
+        if value.contains("history") || value.contains("watchlist") { return 3 }
+        return 2
+    }
 
     static func == (a: DiscoverCatalog, b: DiscoverCatalog) -> Bool { a.id == b.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
-    func url(genre: String?, skip: Int) throws -> URL {
-        guard var parts = URLComponents(url:manifest, resolvingAgainstBaseURL:false),
-              parts.percentEncodedPath.hasSuffix("manifest.json") else { throw URLError(.badURL) }
-        let allowed = CharacterSet(charactersIn:"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~")
-        func encode(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters:allowed) ?? "" }
-        var path = String(parts.percentEncodedPath.dropLast("manifest.json".count))
-        path += "catalog/\(encode(type))/\(encode(key))"
-        var extras = [String]()
-        if let genre, !genre.isEmpty { extras.append("genre=" + encode(genre)) }
-        if skip > 0 { extras.append("skip=\(skip)") }
-        if !extras.isEmpty { path += "/" + extras.joined(separator:"&") }
-        parts.percentEncodedPath = path + ".json"
-        guard let url = parts.url else { throw URLError(.badURL) }
-        return url
-    }
-
-    static func parse(manifest: URL, json: API.Object) -> [DiscoverCatalog] {
-        let addonName = json["name"] as? String ?? "Add-on"
-        return (json["catalogs"] as? [API.Object] ?? []).compactMap { data in
-            guard let type = data["type"] as? String, ["movie","series"].contains(type),
-                  let key = data["id"] as? String else { return nil }
-            let extra = data["extra"] as? [API.Object] ?? []
-            var required = data["extraRequired"] as? [String] ?? []
-            required += extra.compactMap { $0["isRequired"] as? Bool == true ? $0["name"] as? String : nil }
-            // Search-only or other required filters can't be browsed.
-            if required.contains(where: { $0 != "genre" }) { return nil }
-            let names = Set(extra.compactMap { $0["name"] as? String } + (data["extraSupported"] as? [String] ?? []))
-            let genreEntry = extra.first { $0["name"] as? String == "genre" }
-            let genres = genreEntry?["options"] as? [String] ?? data["genres"] as? [String] ?? []
-            let genreRequired = required.contains("genre")
-            if genreRequired && genres.isEmpty { return nil }
-            return DiscoverCatalog(addonName:addonName, manifest:manifest, type:type, key:key,
-                                   name:data["name"] as? String ?? key.capitalized,
-                                   genres:genres, genreRequired:genreRequired,
-                                   supportsSkip:names.contains("skip"))
-        }
+    static func feeds(for addon: Addon, catalogs: [Addon.Catalog]) -> [DiscoverCatalog] {
+        guard let url = addon.manifest else { return [] }
+        return catalogs.filter(\.canBrowse).map { DiscoverCatalog(addonName: addon.name, manifest: url, catalog: $0) }
     }
 }
 
 fileprivate func discoverTypeName(_ type: String) -> String {
     switch type {
+    case "all": return "All"
+    case "mixed": return "Lists"
     case "movie": return "Movies"
     case "series": return "Series"
     case "channel": return "Channels"
@@ -80,14 +56,12 @@ fileprivate struct DiscoverMeta: Identifiable {
     let year: Int?
     let rating: Double?
     let order: Int
-    let raw: API.Object
-    var id: String { title.id }
+    var id: String { title.type + "|" + title.id }
 
     init?(_ obj: API.Object, order: Int) {
         guard let title = Title(obj) else { return nil }
         self.title = title
         self.order = order
-        self.raw = obj
         let rating = discoverNumber(obj["imdbRating"])
         self.rating = rating > 0 ? rating : nil
         var found: Int?
@@ -119,7 +93,7 @@ fileprivate let discoverDecades = [2020, 2010, 2000, 1990, 1980, 1970]
 fileprivate let discoverRatings = [5, 6, 7, 8]
 
 /// Minimal library access for Discover (hide watched, add to library).
-fileprivate enum DiscoverLibrary {
+enum DiscoverLibrary {
     static func stamp() -> String {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -131,13 +105,13 @@ fileprivate enum DiscoverLibrary {
             ["authKey":key, "collection":"libraryItem", "ids":[], "all":true]) as? [API.Object]) ?? []
     }
 
-    static func add(_ meta: DiscoverMeta, key: String) async throws {
+    static func add(_ title: Title, key: String) async throws {
         let now = stamp()
-        let found = try? await API.account("datastoreGet",
-            ["authKey":key, "collection":"libraryItem", "ids":[meta.title.id], "all":false]) as? [API.Object]
+        let found = try await API.account("datastoreGet",
+            ["authKey":key, "collection":"libraryItem", "ids":[title.id], "all":false]) as? [API.Object]
         var item: API.Object = found?.first ?? [
-            "_id": meta.title.id, "name": meta.title.name, "type": meta.title.type,
-            "poster": meta.raw["poster"] ?? NSNull(), "posterShape": "poster",
+            "_id": title.id, "name": title.name, "type": title.type,
+            "poster": (title.poster?.absoluteString as Any?) ?? NSNull(), "posterShape": "poster",
             "_ctime": now, "behaviorHints": API.Object(),
             "state": [
                 "lastWatched": NSNull(), "timeWatched": Int64(0), "timeOffset": Int64(0), "overallTimeWatched": Int64(0),
@@ -156,7 +130,8 @@ fileprivate enum DiscoverLibrary {
 struct DiscoverView: View {
     @EnvironmentObject private var profile: Profile
     @State private var catalogs = [DiscoverCatalog]()
-    @State private var type = "movie"
+    @State private var type = "all"
+    @State private var showFilters = false
     @State private var catalogID = ""
     @State private var genre: String?
     @State private var titles = [DiscoverMeta]()
@@ -170,7 +145,8 @@ struct DiscoverView: View {
     @State private var autoFill = 0
     @AppStorage("discover.columns") private var columnCount = 3
     @State private var seen = Set<String>()
-    @State private var skip = 0
+    @State private var offsets = [String:Int]()
+    @State private var ended = Set<String>()
     @State private var hasMore = true
     @State private var loading = false
     @State private var loadingCatalogs = true
@@ -179,12 +155,26 @@ struct DiscoverView: View {
 
     private var types: [String] {
         let present = Set(catalogs.map(\.type))
-        return ["movie","series"].filter(present.contains)
+        return ["all"] + ["movie","series","mixed"].filter(present.contains)
     }
-    private var typeCatalogs: [DiscoverCatalog] { catalogs.filter { $0.type == type } }
-    private var current: DiscoverCatalog? { typeCatalogs.first { $0.id == catalogID } ?? typeCatalogs.first }
+    private var typeCatalogs: [DiscoverCatalog] { catalogs.filter { type == "all" || $0.type == type } }
+    private var current: DiscoverCatalog? { typeCatalogs.first { $0.id == catalogID } }
+    private var selectedFeeds: [DiscoverCatalog] {
+        if let current { return [current] }
+        // Cap simultaneous work, keep both formats represented, and keep catalog
+        // selection available for every list, even ones outside the default mix.
+        let kinds = type == "all" ? ["movie","series","mixed"] : [type]
+        let lanes = kinds.map { kind -> [DiscoverCatalog] in
+            let candidates = catalogs.filter { $0.type == kind }
+            let sorted = candidates.enumerated().sorted {
+                ($0.element.priority, $0.offset) < ($1.element.priority, $1.offset)
+            }
+            return Array(sorted.prefix(type == "all" ? 2 : 5).map(\.element))
+        }
+        return Addon.Catalog.interleave(lanes)
+    }
     private var manifestKey: String {
-        profile.installed.compactMap { $0.resources.contains("catalog") ? $0.manifest?.absoluteString : nil }.joined(separator:",")
+        profile.installed.map { $0.id.uuidString }.joined()
     }
     private var columns: [GridItem] {
         Array(repeating:GridItem(.flexible(), spacing:10), count:min(max(columnCount, 3), 5))
@@ -200,7 +190,7 @@ struct DiscoverView: View {
             if let minRating {
                 guard let rating = meta.rating, rating >= Double(minRating) else { return false }
             }
-            if hideWatched && watchedIDs.contains(meta.id) { return false }
+            if hideWatched && watchedIDs.contains(meta.title.id) { return false }
             return true
         }
         switch sort {
@@ -227,7 +217,7 @@ struct DiscoverView: View {
                             .contextMenu {
                                 Button { path.append(meta.title) } label: { Label("Open", systemImage:"arrow.up.forward.app") }
                                 if profile.signedIn {
-                                    if libraryIDs.contains(meta.id) {
+                                    if libraryIDs.contains(meta.title.id) {
                                         Label("In library", systemImage:"checkmark")
                                     } else {
                                         Button { Task { await addToLibrary(meta) } } label: {
@@ -240,7 +230,7 @@ struct DiscoverView: View {
                         }
                     }
                     .padding(.horizontal)
-                    if !loading && !loadingCatalogs && hasMore && !titles.isEmpty && visible.isEmpty {
+                    if !loading && !loadingCatalogs && hasMore && !titles.isEmpty {
                         Button("Load more") { Task { await loadPage() } }
                             .frame(maxWidth:.infinity).padding()
                     }
@@ -254,8 +244,16 @@ struct DiscoverView: View {
             }
             .background(Color.black.ignoresSafeArea())
             .navigationTitle("Discover")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.navigationBarTrailing) {
+                    Button { withAnimation { showFilters.toggle() } } label: {
+                        Image(systemName:showFilters ? "slider.horizontal.3" : "line.3.horizontal.decrease.circle")
+                    }.accessibilityLabel(showFilters ? "Hide filters" : "Show filters")
+                }
+            }
             .navigationDestination(for: Title.self) { Detail(title:$0) }
-            .refreshable { await reset() }
+            .refreshable { await loadCatalogs() }
             .task(id:manifestKey) { await loadCatalogs() }
             .task(id:profile.signedIn) { await loadLibrary() }
             .onChange(of:filterKey) { _ in autoFill = 0; Task { await fillIfNeeded() } }
@@ -271,7 +269,7 @@ struct DiscoverView: View {
                         DiscoverChip(text:discoverTypeName(item), selected:item == type) {
                             guard item != type else { return }
                             type = item
-                            catalogID = typeCatalogs.first?.id ?? ""
+                            catalogID = ""
                             genre = nil
                             Task { await reset() }
                         }
@@ -279,8 +277,33 @@ struct DiscoverView: View {
                 }
                 .padding(.horizontal)
             }
+            if showFilters || type == "mixed" || current != nil {
+                collectionMenus
+            }
+            if showFilters {
+                filterChips
+            }
+            if decade != nil || minRating != nil || hideWatched || sort != .catalog || genre != current?.catalog.defaultGenre {
+                Button("Clear filters") {
+                    decade = nil
+                    minRating = nil
+                    hideWatched = false
+                    sort = .catalog
+                    genre = current?.catalog.defaultGenre
+                    Task { await reset() }
+                }.font(.subheadline).padding(.horizontal)
+            }
+        }
+    }
+
+    private var collectionMenus: some View {
             HStack(spacing:8) {
                 Menu {
+                    Button("All collections") {
+                        catalogID = ""
+                        genre = nil
+                        Task { await reset() }
+                    }
                     ForEach(typeCatalogs) { item in
                         Button {
                             catalogID = item.id
@@ -290,12 +313,12 @@ struct DiscoverView: View {
                             if item.id == current?.id { Label(item.label, systemImage:"checkmark") } else { Text(item.label) }
                         }
                     }
-                } label: { DiscoverMenuLabel(text:current?.label ?? "Catalog") }
+                } label: { DiscoverMenuLabel(text:current?.label ?? "All collections") }
                 if let current, !current.genres.isEmpty {
                     Menu {
                         if !current.genreRequired {
                             Button { genre = nil; Task { await reset() } } label: {
-                                if genre == nil { Label("All genres", systemImage:"checkmark") } else { Text("All genres") }
+                                if genre == nil { Label(current.type == "mixed" ? "Default order" : "All genres", systemImage:"checkmark") } else { Text(current.type == "mixed" ? "Default order" : "All genres") }
                             }
                         }
                         ForEach(current.genres, id:\.self) { item in
@@ -303,7 +326,7 @@ struct DiscoverView: View {
                                 if genre == item { Label(item, systemImage:"checkmark") } else { Text(item) }
                             }
                         }
-                    } label: { DiscoverMenuLabel(text:genre ?? "All genres") }
+                    } label: { DiscoverMenuLabel(text:genre ?? (current.type == "mixed" ? "Default order" : "All genres")) }
                 }
                 Spacer(minLength:0)
                 Menu {
@@ -318,6 +341,9 @@ struct DiscoverView: View {
                 }
             }
             .padding(.horizontal)
+    }
+
+    private var filterChips: some View {
             ScrollView(.horizontal, showsIndicators:false) {
                 HStack(spacing:8) {
                     ForEach(discoverDecades, id:\.self) { item in
@@ -334,7 +360,6 @@ struct DiscoverView: View {
                 }
                 .padding(.horizontal)
             }
-        }
     }
 
     private func loadLibrary() async {
@@ -358,8 +383,8 @@ struct DiscoverView: View {
     private func addToLibrary(_ meta: DiscoverMeta) async {
         guard let key = profile.authKey else { return }
         do {
-            try await DiscoverLibrary.add(meta, key:key)
-            libraryIDs.insert(meta.id)
+            try await DiscoverLibrary.add(meta.title, key:key)
+            libraryIDs.insert(meta.title.id)
         } catch {
             message = "Couldn’t add to library."
         }
@@ -374,37 +399,50 @@ struct DiscoverView: View {
 
     private func loadCatalogs() async {
         loadingCatalogs = true
-        var manifests = profile.installed.compactMap { $0.resources.contains("catalog") ? $0.manifest : nil }
-        if manifests.isEmpty { manifests = [API.cinema.appendingPathComponent("manifest.json")] }
+        loading = false
+        generation += 1
+        let token = generation
+        var installed = profile.installed.filter { $0.manifest != nil && ($0.isTrakt || !$0.catalogs.isEmpty) }
+        if !installed.contains(where: { $0.catalogs.contains(where: \.canBrowse) }) {
+            let url = API.cinema.appendingPathComponent("manifest.json")
+            let cinemas: [API.Object] = ["movie", "series"].map {
+                ["id":"top", "name":"Popular", "type":$0, "extraSupported":["search","skip"]]
+            }
+            installed.append(Addon(["manifest":["name":"Cinemeta","catalogs":cinemas] as API.Object, "transportUrl":url.absoluteString]))
+        }
+        // The account provides an instant snapshot. Refresh the configurable
+        // Trakt manifests in parallel without waiting on subtitle/stream hosts.
+        let snapshot = installed.flatMap { DiscoverCatalog.feeds(for:$0, catalogs:$0.catalogs) }
+        if catalogs.isEmpty { catalogs = snapshot }
         let found = await withTaskGroup(of:(Int,[DiscoverCatalog]).self) { group -> [DiscoverCatalog] in
-            for (index, url) in manifests.enumerated() {
+            for (index, addon) in installed.enumerated() {
                 group.addTask {
-                    guard let json = try? await API.fetch(url) else { return (index, []) }
-                    return (index, DiscoverCatalog.parse(manifest:url, json:json))
+                    let entries = await addon.refreshedCatalogs()
+                    return (index, DiscoverCatalog.feeds(for:addon, catalogs:entries))
                 }
             }
             var parts = [(Int,[DiscoverCatalog])]()
             for await part in group { parts.append(part) }
             return parts.sorted { $0.0 < $1.0 }.flatMap(\.1)
         }
-        if Task.isCancelled { return }
+        guard token == generation, !Task.isCancelled else { return }
         var unique = Set<String>()
-        catalogs = found.filter { unique.insert($0.id).inserted }
+        catalogs = (found.isEmpty ? snapshot : found).filter { unique.insert($0.id).inserted }
         loadingCatalogs = false
-        if !types.contains(type) { type = types.first ?? "movie" }
-        if !typeCatalogs.contains(where: { $0.id == catalogID }) {
-            catalogID = typeCatalogs.first?.id ?? ""
-            genre = current?.genreRequired == true ? current?.genres.first : nil
-        }
+        if !types.contains(type) { type = "all" }
+        if current == nil { catalogID = ""; genre = nil }
+        else if let selected = genre, current?.genres.contains(selected) == false { genre = current?.catalog.defaultGenre }
         await reset()
     }
 
     private func reset() async {
+        guard !loadingCatalogs else { return }
         generation += 1
         titles = []
         seen = []
         autoFill = 0
-        skip = 0
+        offsets = [:]
+        ended = []
         hasMore = true
         loading = false
         message = ""
@@ -413,31 +451,51 @@ struct DiscoverView: View {
 
     private func loadPage() async {
         guard !loading, hasMore, !loadingCatalogs else { return }
-        guard let catalog = current else {
-            message = catalogs.isEmpty ? "No catalogs available. Install add-ons with catalogs." : "No catalogs for this type."
+        let available = selectedFeeds.filter { !ended.contains($0.id) }
+        guard !available.isEmpty else {
+            hasMore = false
+            if titles.isEmpty { message = "No collections available. Pull down to refresh." }
             return
         }
         let token = generation
+        let chosenGenre = genre
         loading = true
-        defer { if token == generation { loading = false } }
-        do {
-            let url = try catalog.url(genre:genre, skip:skip)
-            let json = try await API.fetch(url)
-            guard token == generation else { return }
-            let raw = json["metas"] as? [API.Object] ?? []
-            let base = titles.count
-            let page = raw.enumerated().compactMap { DiscoverMeta($0.element, order:base + $0.offset) }
-                .filter { seen.insert($0.id).inserted }
-            titles += page
-            skip += raw.count
-            hasMore = catalog.supportsSkip && !raw.isEmpty && !page.isEmpty
-            message = titles.isEmpty ? "Nothing here yet." : ""
-            if !page.isEmpty { loading = false; await fillIfNeeded() }
-        } catch {
-            guard token == generation else { return }
-            hasMore = false
-            message = titles.isEmpty ? "Couldn’t load this catalog. Pull down to retry." : ""
+        let starts = offsets
+        let responses = await withTaskGroup(of: (Int, [API.Object]?).self) { group -> [(Int, [API.Object]?)] in
+            for (index, feed) in available.enumerated() {
+                group.addTask {
+                    do {
+                        let url = try feed.catalog.url(feed.manifest, genre: chosenGenre, skip: starts[feed.id] ?? 0)
+                        let json = try await API.fetch(url)
+                        return (index, json["metas"] as? [API.Object])
+                    } catch { return (index, nil) }
+                }
+            }
+            var results = [(Int, [API.Object]?)]()
+            for await value in group { results.append(value) }
+            return results.sorted { $0.0 < $1.0 }
         }
+        guard token == generation else { return }
+        loading = false
+        guard !Task.isCancelled else { return }
+        var lanes = [[API.Object]]()
+        var failed = 0
+        for (index, raw) in responses {
+            let feed = available[index]
+            guard let raw else { failed += 1; ended.insert(feed.id); continue }
+            if !feed.supportsSkip || raw.isEmpty { ended.insert(feed.id) }
+            offsets[feed.id, default: 0] += raw.count
+            lanes.append(raw)
+        }
+        let base = titles.count
+        for obj in Addon.Catalog.interleave(lanes) {
+            if let meta = DiscoverMeta(obj, order:titles.count), seen.insert(meta.id).inserted {
+                titles.append(meta)
+            }
+        }
+        hasMore = selectedFeeds.contains { !ended.contains($0.id) } && titles.count > base
+        message = titles.isEmpty ? (failed > 0 ? "Some collections couldn’t load. Pull down to retry." : "Nothing here yet.") : ""
+        if hasMore { await fillIfNeeded() }
     }
 }
 

@@ -356,6 +356,7 @@ export component SettingsPage inherits Rectangle {
     // New Callbacks
     callback profile-picker-selected(string, string);
     callback profile-manager-create(string, string, string, string);
+    callback profile-manager-edit(string, string, string, string);
     callback profile-manager-delete(string, string);
     callback integration-configure(string, string, string, string);
     callback integration-disconnect(string);
@@ -643,7 +644,7 @@ export component SettingsPage inherits Rectangle {
                     SettingsLink {
                         unit: root.unit;
                         label: @tr("SETTINGS_SOURCE_CODE" => "Source code");
-                        clicked => { root.open-external-url("https://github.com/stremio/stremio-native"); }
+                        clicked => { root.open-external-url("https://github.com/Lycro0/Stremio"); }
                     }
                     SettingsLink {
                         unit: root.unit;
@@ -672,6 +673,7 @@ export component SettingsPage inherits Rectangle {
                         owner-pin <=> root.profile-owner-pin;
                         error-message: root.profile-error-message;
                         create(name, role, pin, owner-pin) => { root.profile-manager-create(name, role, pin, owner-pin); }
+                        edit(id, name, avatar, pin) => { root.profile-manager-edit(id, name, avatar, pin); }
                         delete(id, owner-pin) => { root.profile-manager-delete(id, owner-pin); }
                     }
                 }

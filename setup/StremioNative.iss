@@ -10,7 +10,7 @@
   #define ArtifactsDir "..\artifacts"
 #endif
 
-#define AppName "Stremio Native OLED"
+#define AppName "stremio"
 #define AppExeName "stremio-native.exe"
 
 [Setup]
@@ -22,7 +22,7 @@ AppPublisherURL=https://github.com/Lycro0/Stremio
 AppSupportURL=https://github.com/Lycro0/Stremio/issues
 AppUpdatesURL=https://github.com/Lycro0/Stremio/releases/latest
 DefaultDirName={localappdata}\Programs\stremio-native
-DefaultGroupName=Stremio
+DefaultGroupName=stremio
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
@@ -55,10 +55,15 @@ Source: "{#BuildRoot}\licenses\mpv\LICENSE.LGPL"; DestDir: "{app}\licenses\mpv";
 
 ; AppUserModelID must match SetCurrentProcessExplicitAppUserModelID in the app so
 ; Windows resolves the friendly name and icon shown in the media overlay / taskbar.
+[InstallDelete]
+Type: files; Name: "{group}\Stremio Native OLED.lnk"
+Type: files; Name: "{autodesktop}\Stremio Native OLED.lnk"; Tasks: desktopicon
+Type: files; Name: "{userstartup}\Stremio Native OLED.lnk"; Tasks: startup
+
 [Icons]
-Name: "{group}\Stremio Native OLED"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; AppUserModelID: "com.stremio.native"
-Name: "{autodesktop}\Stremio Native OLED"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon; AppUserModelID: "com.stremio.native"
-Name: "{userstartup}\Stremio Native OLED"; Filename: "{app}\{#AppExeName}"; Parameters: "--start-hidden"; WorkingDir: "{app}"; Tasks: startup; AppUserModelID: "com.stremio.native"
+Name: "{group}\stremio"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; AppUserModelID: "com.stremio.native"
+Name: "{autodesktop}\stremio"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon; AppUserModelID: "com.stremio.native"
+Name: "{userstartup}\stremio"; Filename: "{app}\{#AppExeName}"; Parameters: "--start-hidden"; WorkingDir: "{app}"; Tasks: startup; AppUserModelID: "com.stremio.native"
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\stremio"; ValueType: string; ValueData: "URL:Stremio Protocol"; Flags: uninsdeletekey
@@ -71,4 +76,4 @@ Root: HKCU; Subkey: "Software\Classes\magnet\DefaultIcon"; ValueType: string; Va
 Root: HKCU; Subkey: "Software\Classes\magnet\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExeName}"" ""%1"""; Tasks: magnet
 
 [Run]
-Filename: "{app}\{#AppExeName}"; Description: "Launch Stremio Native OLED"; WorkingDir: "{app}"; Flags: nowait postinstall
+Filename: "{app}\{#AppExeName}"; Description: "Launch stremio"; WorkingDir: "{app}"; Flags: nowait postinstall

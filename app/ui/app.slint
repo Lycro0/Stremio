@@ -33,7 +33,7 @@ import { DetailsPage, StreamLink, EpisodeItem } from "pages/details.slint";
 import { SettingsPage, OmniphonyAudioSettings } from "pages/settings.slint";
 import { ThemePage } from "pages/theme.slint";
 import { PlayerPage, CastDevice } from "pages/player.slint";
-import { ProfilePicker, ProfileItem } from "components/profile_picker.slint";
+import { ProfilePicker, ProfileItem, ProfileAvatar } from "components/profile_picker.slint";
 import { ProfileManager } from "components/profile_manager.slint";
 import { IntegrationsManager } from "components/integrations_manager.slint";
 import { OperationsManager } from "components/operations_manager.slint";
@@ -102,8 +102,8 @@ export { CrashDialog } from "crash_dialog.slint";
 
 export component AppTray inherits SystemTrayIcon {
     icon: @image-url("assets/images/desktop_icon.png");
-    title: "Stremio Native OLED by Lycro0";
-    tooltip: "Stremio Native OLED by Lycro0";
+    title: "stremio";
+    tooltip: "stremio";
 
     in property <string> version: "";
     in property <int> update-state: 0;
@@ -122,13 +122,13 @@ export component AppTray inherits SystemTrayIcon {
 
     Menu {
         MenuItem {
-            title: "Stremio Native OLED by Lycro0";
+            title: "stremio";
             icon: @image-url("assets/images/desktop_icon.png");
             enabled: false;
         }
         MenuSeparator { }
         MenuItem {
-            title: @tr("Open Stremio Native OLED");
+            title: @tr("Open stremio");
             activated => { root.open-window(); }
         }
         MenuItem {
@@ -177,7 +177,7 @@ export component AppTray inherits SystemTrayIcon {
 }
 
 export component MainWindow inherits Window {
-    title: "Stremio Native OLED by Lycro0";
+    title: "stremio";
     icon: @image-url("assets/images/desktop_icon.png");
     preferred-width: 1280px;
     preferred-height: 720px;
@@ -397,6 +397,9 @@ export component MainWindow inherits Window {
     // Data lists
     in-out property <[MediaCardItem]> board-continue-watching: [];
     in-out property <[BoardSection]> board-sections: [];
+    private property <bool> browse-all: true;
+    private property <bool> all-visible: root.effective-active-tab == 1 && root.browse-all
+        && !root.debug-preview-enabled && root.board-sections.length > 0;
     in-out property <bool> board-show-server-warning: false;
     in-out property <[BoardSection]> search-sections: [];
     in-out property <[SearchSuggestion]> search-suggestions: [];
@@ -1085,6 +1088,7 @@ export component MainWindow inherits Window {
     callback player-activity();
     callback profile-picker-selected(string, string);
     callback profile-manager-create(string, string, string, string);
+    callback profile-manager-edit(string, string, string, string);
     callback profile-manager-delete(string, string);
     callback integration-configure(string, string, string, string);
     callback integration-disconnect(string);
@@ -1171,7 +1175,7 @@ export component MainWindow inherits Window {
 
     app-shortcuts := FocusScope {
         KeyBinding { keys: @keys("1"); enabled: !root.effective-show-player; activated => { root.tab-changed(0); } }
-        KeyBinding { keys: @keys("2"); enabled: !root.effective-show-player; activated => { root.tab-changed(1); } }
+        KeyBinding { keys: @keys("2"); enabled: !root.effective-show-player; activated => { root.browse-all = true; root.tab-changed(1); } }
         KeyBinding {
             keys: @keys("3");
             enabled: !root.effective-show-player;
@@ -1394,6 +1398,15 @@ export component MainWindow inherits Window {
                                     height: parent.height;
                                     image-fit: cover;
                                 }
+                                for local in root.local-profiles : ProfileAvatar {
+                                    visible: local.id == root.profile-picker-selected-id
+                                        && (local.avatar != "" || local.portrait.width > 0);
+                                    width: parent.width;
+                                    height: parent.height;
+                                    avatar: local.avatar;
+                                    portrait: local.portrait;
+                                    initial: local.initial;
+                                }
                             }
 
                             Image {
@@ -1469,6 +1482,15 @@ export component MainWindow inherits Window {
                                     height: parent.height;
                                     image-fit: cover;
                                 }
+                                for local in root.local-profiles : ProfileAvatar {
+                                    visible: local.id == root.profile-picker-selected-id
+                                        && (local.avatar != "" || local.portrait.width > 0);
+                                    width: parent.width;
+                                    height: parent.height;
+                                    avatar: local.avatar;
+                                    portrait: local.portrait;
+                                    initial: local.initial;
+                                }
                             }
 
                             VerticalLayout {
@@ -1515,6 +1537,17 @@ export component MainWindow inherits Window {
 
                         Rectangle { height: 1px; background: Theme.overlay; }
 
+                        MenuButton {
+                            unit: root.ui-unit;
+                            label: @tr("Switch profile");
+                            show-icon: true;
+                            icon-source: @image-url("assets/images/icons/symbol.svg");
+                            clicked => {
+                                root.profile-menu-open = false;
+                                root.profile-picker-error = "";
+                                root.show-profile-picker = true;
+                            }
+                        }
                         MenuButton {
                             unit: root.ui-unit;
                             label: @tr("SETTINGS" => "Settings");
@@ -1658,6 +1691,7 @@ export component MainWindow inherits Window {
                         } else if (tab == 2) {
                             root.library-continue-watching-mode = false;
                         }
+                        if (tab == 1) { root.browse-all = true; }
                         root.tab-changed(tab);
                     }
                     logout => { logout(); }
@@ -1671,7 +1705,9 @@ export component MainWindow inherits Window {
                     background: transparent;
                     clip: true;
                     
-                    if (root.effective-active-tab == 0) : BoardPage {
+                    if (root.effective-active-tab == 0 || root.all-visible) : BoardPage {
+                        browsing: root.all-visible;
+                        browse-filter => { root.browse-all = false; }
                         width: parent.width;
                         height: parent.height;
                         unit: root.ui-unit;
@@ -1688,7 +1724,7 @@ export component MainWindow inherits Window {
                         loading: root.debug-preview-enabled && root.debug-preview-page == 0
                             ? root.debug-preview-state == "loading"
                             : loading;
-                        show-server-warning: root.board-show-server-warning;
+                        show-server-warning: !root.all-visible && root.board-show-server-warning;
                         item-selected(id, media-type, video-id) => {
                             board-item-selected(id, media-type, video-id);
                         }
@@ -1700,7 +1736,7 @@ export component MainWindow inherits Window {
                             root.library-continue-watching-mode = true;
                             board-see-all-continue-watching();
                         }
-                        see-all-clicked(index) => { board-see-all-clicked(index); }
+                        see-all-clicked(index) => { root.browse-all = false; board-see-all-clicked(index); }
                         catalog-visible(index) => { board-catalog-visible(index); }
                         dismiss-server-warning => { board-dismiss-server-warning(); }
                         reload-server => { board-reload-server(); }
@@ -1714,7 +1750,7 @@ export component MainWindow inherits Window {
                         hover-preview-dismissed => { root.hover-preview-schedule-dismiss(); }
                     }
 
-                    if (root.effective-active-tab == 1
+                    if ((root.effective-active-tab == 1 && !root.all-visible)
                         || root.effective-active-tab == 8
                         || root.effective-active-tab == 9
                         || root.effective-active-tab == 10
@@ -1731,6 +1767,8 @@ export component MainWindow inherits Window {
                             ? root.debug-preview-state == "loading"
                             : loading;
 
+                        can-browse-all: root.effective-active-tab == 1 && root.board-sections.length > 0;
+                        browse-all-requested => { root.browse-all = true; }
                         available-types: discover-types;
                         active-type: discover-active-type;
                         available-catalogs: discover-catalogs;
@@ -2026,6 +2064,7 @@ export component MainWindow inherits Window {
 
                         profile-picker-selected(id, pin) => { root.profile-picker-selected(id, pin); }
                         profile-manager-create(name, role, pin, owner-pin) => { root.profile-manager-create(name, role, pin, owner-pin); }
+                        profile-manager-edit(id, name, avatar, pin) => { root.profile-manager-edit(id, name, avatar, pin); }
                         profile-manager-delete(id, owner-pin) => { root.profile-manager-delete(id, owner-pin); }
                         integration-configure(prov, sec, endp, chat) => { root.integration-configure(prov, sec, endp, chat); }
                         integration-disconnect(prov) => { root.integration-disconnect(prov); }
@@ -2634,7 +2673,7 @@ export component MainWindow inherits Window {
             height: 100%;
             z: 2600;
             profiles: root.local-profiles;
-            selected-id <=> root.profile-picker-selected-id;
+            active-id: root.profile-picker-selected-id;
             error-message: root.profile-picker-error;
             selected(id, pin) => { root.profile-picker-selected(id, pin); }
         }
@@ -2648,6 +2687,7 @@ export component MainWindow inherits Window {
             owner-pin <=> root.profile-manager-owner-pin;
             error-message: root.profile-manager-error;
             create(name, role, pin, owner-pin) => { root.profile-manager-create(name, role, pin, owner-pin); }
+            edit(id, name, avatar, pin) => { root.profile-manager-edit(id, name, avatar, pin); }
             delete(id, owner-pin) => { root.profile-manager-delete(id, owner-pin); }
             close => {
                 root.show-profile-manager = false;
@@ -2999,10 +3039,62 @@ export component MainWindow inherits Window {
                 root.settings-change-pause-on-minimize(enabled);
             }
             open-github-requested => {
-                root.open-external-url("https://github.com/stremio/stremio-shell");
+                root.open-external-url("https://github.com/Lycro0/Stremio");
             }
         }
 
+    }
+
+    // Render over the already-loading board. Never block network or profile initialisation.
+    private property <bool> opening-card: true;
+    private property <bool> opening-visible: true;
+    Timer {
+        interval: 1200ms;
+        running: root.opening-visible;
+        triggered => { root.opening-visible = false; }
+    }
+    Timer {
+        interval: 250ms;
+        running: root.opening-card && !root.opening-visible;
+        triggered => { root.opening-card = false; }
+    }
+    if root.opening-card && !root.debug-preview-enabled && !root.effective-show-player : Rectangle {
+        z: 9000;
+        width: parent.width;
+        height: parent.height;
+        background: #000000;
+        opacity: root.opening-visible ? 1 : 0;
+        animate opacity { duration: 230ms; easing: ease-out; }
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: @image-url("assets/images/cathedral.jpg");
+            image-fit: cover;
+        }
+        Text {
+            width: parent.width;
+            height: parent.height;
+            text: "STREMIO";
+            font-family: "Georgia";
+            font-size: min(9 * root.ui-unit, parent.width * 0.077);
+            font-weight: 900;
+            letter-spacing: 3px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: #e80b21;
+        }
+        Text {
+            width: parent.width;
+            y: parent.height - 6 * root.ui-unit;
+            height: 2 * root.ui-unit;
+            text: "L Y C R O";
+            letter-spacing: 4px;
+            font-weight: 600;
+            font-size: root.ui-unit;
+            horizontal-alignment: center;
+            color: #ffffff;
+        }
+        TouchArea { clicked => { root.opening-visible = false; } }
     }
 
     if (root.debug-preview-enabled) : AppDebugMenu {

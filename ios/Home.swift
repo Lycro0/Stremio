@@ -1,10 +1,11 @@
 import SwiftUI
+import CryptoKit
 
 // Home tab modelled on the official Stremio / Infuse layout: a featured hero carousel,
 // Continue Watching, Up Next and library rows, then one row per add-on catalog.
 // Row order and visibility are user-editable ("Edit Home", AppStorage "home.rows").
 
-private let homeAccent = Color(red:0.98, green:0.16, blue:0.24)
+private let homeAccent = Color(red:207.0/255, green:16.0/255, blue:43.0/255)
 
 fileprivate struct HomeResume: Identifiable {
     let title: Title
@@ -57,9 +58,11 @@ fileprivate struct HomeRow: Identifiable {
     let manifest: URL
     var titles: [Title] = []
     var loaded = false
+    var failed = false
+    var trakt = false
     var heading: String {
         let kind = catalog.type == "movie" ? "Movies" : catalog.type == "series" ? "Series" : catalog.type.capitalized
-        return "\(catalog.name) - \(kind)"
+        return catalog.browseType == "mixed" ? catalog.name : "\(catalog.name) · \(kind)"
     }
 }
 
@@ -120,16 +123,36 @@ fileprivate enum HomeLoader {
         _ = try? await API.account("datastorePut", ["authKey": token, "collection": "libraryItem", "changes": [obj]])
     }
 
-    @MainActor static func rows(_ profile: Profile) -> [HomeRow] {
+    static func rowID(_ key: String) -> String {
+        // A configured manifest URL can contain credentials. Keep it out of saved layouts.
+        guard key.hasPrefix("https://") else { return key }
+        return "feed:" + SHA256.hash(data: Data(key.utf8)).prefix(16).map { String(format:"%02x", $0) }.joined()
+    }
+
+    static func updates(_ addons: [Addon]) async -> [UUID: [Addon.Catalog]] {
+        await withTaskGroup(of: (UUID, [Addon.Catalog]).self) { group in
+            for addon in addons where addon.isTrakt {
+                group.addTask { (addon.id, await addon.refreshedCatalogs()) }
+            }
+            var updates = [UUID: [Addon.Catalog]]()
+            for await (id, entries) in group { updates[id] = entries }
+            return updates
+        }
+    }
+
+    @MainActor static func rows(_ profile: Profile, updates: [UUID: [Addon.Catalog]] = [:]) -> [HomeRow] {
         var result = [HomeRow]()
         var seen = Set<String>()
         for addon in profile.installed {
             guard let manifest = addon.manifest else { continue }
-            for catalog in addon.catalogs where catalog.required.isEmpty
-                && ["movie", "series"].contains(catalog.type) {
-                let key = manifest.absoluteString + "|" + catalog.type + "|" + catalog.key
+            let entries = updates[addon.id] ?? addon.catalogs
+            for catalog in entries where catalog.canBrowse {
+                // Keep genre-required browsing in Discover, except for configured lists.
+                if catalog.defaultGenre != nil && !addon.isTrakt { continue }
+                let key = rowID(manifest.absoluteString + "|" + catalog.type + "|" + catalog.key)
                 guard seen.insert(key).inserted else { continue }
-                result.append(HomeRow(id: key, addon: addon.name, catalog: catalog, manifest: manifest))
+                result.append(HomeRow(id: key, addon: addon.name, catalog: catalog, manifest: manifest,
+                                      trakt: addon.isTrakt || catalog.isMixed))
             }
         }
         if result.isEmpty, let cinema = URL(string: "https://v3-cinemeta.strem.io/manifest.json") {
@@ -239,6 +262,11 @@ extension HomeLoader {
 
 struct HomeView: View {
     @EnvironmentObject private var profile: Profile
+    @EnvironmentObject private var viewers: ViewerDirectory
+    @State private var choosingProfile = false
+    @State private var selection = "All"
+    @State private var generation = 0
+    @State private var saved = Set<String>()
     @State private var resume = [HomeResume]()
     @State private var added = [HomeAdded]()
     @ObservedObject private var downloads = DownloadManager.shared
@@ -255,21 +283,32 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 28) {
+                LazyVStack(alignment: .leading, spacing: 20) {
+                    categories
                     ForEach(visibleSections, id: \.self) { id in section(id) }
                     if loading && rows.isEmpty { ProgressView().frame(maxWidth: .infinity).padding(40) }
                 }
                 .padding(.vertical, 12)
             }
             .background(Color.black.ignoresSafeArea())
-            .navigationTitle("Board")
+            .navigationTitle("Home")
+            .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $choosingProfile) { ViewerPicker() }
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button { choosingProfile = true } label: {
+                        ViewerAvatar(viewer: viewers.active, size: 34)
+                    }.accessibilityLabel("Switch profile, " + viewers.active.name)
+                }
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    NavigationLink { DownloadsView() } label: {
+                        Image(systemName: "arrow.down.to.line").foregroundColor(.white)
+                    }.accessibilityLabel("Downloads")
                     Button { editing = true } label: { Image(systemName: "slider.horizontal.3") }
                         .tint(homeAccent).accessibilityLabel("Edit Home")
                 }
             }
-            .sheet(isPresented: $editing) {
+            .sheet(isPresented: $editing, onDismiss: { Task { await reload() } }) {
                 HomeEditSheet(entries: allSections.map { ($0, label($0)) }, layoutJSON: $layoutJSON)
             }
             .onReceive(heroTimer) { _ in
@@ -282,8 +321,55 @@ struct HomeView: View {
                 await profile.refresh()
                 await reload()
             }
-            .task(id: "\(profile.signedIn)-\(profile.installed.count)") { await reload() }
+            .task(id: installationKey) { await reload() }
+            .onChange(of: selection) { _ in
+                heroIndex = 0
+                heroTouched = Date()
+                Task { await loadHeroMeta() }
+            }
+            .onAppear {
+                if layoutJSON.contains("https:") {
+                    if let data = try? JSONEncoder().encode(layout) { layoutJSON = String(decoding: data, as: UTF8.self) }
+                }
+            }
         }
+    }
+
+    private var installationKey: String {
+        let keys = profile.installed.map { addon -> String in
+            let entries = addon.catalogs.map { [$0.type, $0.key, $0.name].joined(separator: ":") }
+            return addon.transportUrl + "|" + entries.joined(separator: "|")
+        }
+        return "\(profile.signedIn)" + keys.joined(separator: ";")
+    }
+
+    private var categories: some View {
+        let items = ["All", "Movies", "Series"] + (rows.contains(where: \.trakt) ? ["Trakt"] : [])
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(items, id: \.self) { name in
+                    Button { selection = name } label: {
+                        Text(name).font(.subheadline.weight(.semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 16).padding(.vertical, 8)
+                            .background(Capsule().fill(selection == name ? homeAccent : Color(white: 0.12)))
+                    }.buttonStyle(.plain).accessibilityAddTraits(selection == name ? .isSelected : [])
+                }
+            }.padding(.horizontal)
+        }
+    }
+
+    private func matches(_ title: Title) -> Bool {
+        if selection == "Movies" { return title.type == "movie" }
+        if selection == "Series" { return title.type == "series" }
+        return true
+    }
+
+    private func matchesRow(_ row: HomeRow) -> Bool {
+        if selection == "Trakt" { return row.trakt }
+        if selection == "All" { return true }
+        if row.catalog.browseType == "mixed" { return !row.loaded || row.titles.contains(where: matches) }
+        return row.catalog.type == (selection == "Movies" ? "movie" : "series")
     }
 
     // MARK: Sections / layout
@@ -291,7 +377,7 @@ struct HomeView: View {
     private var layout: HomeLayout {
         guard let data = layoutJSON.data(using: .utf8),
               let value = try? JSONDecoder().decode(HomeLayout.self, from: data) else { return HomeLayout() }
-        return value
+        return HomeLayout(order: value.order.map(HomeLoader.rowID), hidden: value.hidden.map(HomeLoader.rowID))
     }
 
     private var allSections: [String] {
@@ -305,7 +391,15 @@ struct HomeView: View {
 
     private var visibleSections: [String] {
         let hidden = Set(layout.hidden)
-        return allSections.filter { !hidden.contains($0) }
+        return allSections.filter { id in
+            if hidden.contains(id) { return false }
+            if let row = rows.first(where: { $0.id == id }) {
+                return matchesRow(row) && (!row.loaded || !row.titles.isEmpty || row.failed || row.trakt)
+            }
+            if selection == "Trakt" { return false }
+            if selection != "All" && (id == HomeSection.downloads || id == HomeSection.because) { return false }
+            return true
+        }
     }
 
     private func label(_ id: String) -> String {
@@ -317,7 +411,7 @@ struct HomeView: View {
         case HomeSection.added: return "Recently Added to Library"
         case HomeSection.because: return "Because You Watched"
         default:
-            guard let row = rows.first(where: { $0.id == id }) else { return id }
+            guard let row = rows.first(where: { $0.id == id }) else { return "Collection" }
             return "\(row.heading) (\(row.addon))"
         }
     }
@@ -328,7 +422,7 @@ struct HomeView: View {
         case HomeSection.continuing: if !continuing.isEmpty { resumeRow("Continue Watching", continuing) }
         case HomeSection.upNext: if !upNext.isEmpty { resumeRow("Up Next", upNext) }
         case HomeSection.downloads: if !downloads.items.isEmpty { downloadedRow }
-        case HomeSection.added: if !added.isEmpty { addedRow }
+        case HomeSection.added: if added.contains(where: { matches($0.title) }) { addedRow }
         case HomeSection.because: if let because, !because.titles.isEmpty { becauseRow(because.source, because.titles) }
         default: if let row = rows.first(where: { $0.id == id }) { catalogRow(row) }
         }
@@ -337,8 +431,12 @@ struct HomeView: View {
     // MARK: Hero
 
     private var heroItems: [Title] {
-        guard let row = rows.first(where: { $0.loaded && !$0.titles.isEmpty }) else { return [] }
-        return Array(row.titles.prefix(5))
+        let hidden = Set(layout.hidden)
+        for row in rows where row.loaded && !hidden.contains(row.id) && matchesRow(row) {
+            let titles = row.titles.filter(matches)
+            if !titles.isEmpty { return Array(titles.prefix(5)) }
+        }
+        return []
     }
 
     private var heroCarousel: some View {
@@ -346,11 +444,14 @@ struct HomeView: View {
         return VStack(spacing: 10) {
             TabView(selection: $heroIndex) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, title in
-                    HomeHeroCard(title: title, meta: heroMeta[title.id]).tag(index)
+                    HomeHeroCard(title: title, meta: heroMeta[title.id], saved: $saved).tag(index)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            .frame(height: 470)
+            .frame(height: 422)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.14)))
+            .padding(.horizontal)
             .onChange(of: heroIndex) { _ in heroTouched = Date() }
             HStack(spacing: 6) {
                 ForEach(items.indices, id: \.self) { index in
@@ -375,8 +476,8 @@ struct HomeView: View {
         }
     }
 
-    private var continuing: [HomeResume] { resume.filter { !$0.upNext } }
-    private var upNext: [HomeResume] { resume.filter { $0.upNext } }
+    private var continuing: [HomeResume] { resume.filter { !$0.upNext && matches($0.title) } }
+    private var upNext: [HomeResume] { resume.filter { $0.upNext && matches($0.title) } }
 
     private func resumeRow(_ heading: String, _ items: [HomeResume]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -439,7 +540,7 @@ struct HomeView: View {
             Text("Recently Added to Library").font(.title3.bold()).padding(.horizontal)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 12) {
-                    ForEach(added) { entry in
+                    ForEach(added.filter { matches($0.title) }) { entry in
                         NavigationLink(value: entry.title) { HomePosterCard(title: entry.title) }.buttonStyle(.plain)
                     }
                 }.padding(.horizontal)
@@ -461,7 +562,7 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(row.heading).font(.title3.bold()).lineLimit(1)
+                    Text(row.heading).font(.headline).foregroundColor(.white).lineLimit(2)
                     Text(row.addon).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
@@ -477,9 +578,9 @@ struct HomeView: View {
                             RoundedRectangle(cornerRadius: 10).fill(Color(white: 0.075)).frame(width: 112, height: 168)
                         }
                     } else if row.titles.isEmpty {
-                        Text("Nothing to show.").foregroundStyle(.secondary).frame(height: 60)
+                        Text(row.failed ? "Couldn’t load this collection. Pull down to retry." : "This collection is empty.").font(.subheadline).foregroundStyle(.secondary).frame(height: 40)
                     }
-                    ForEach(row.titles) { title in
+                    ForEach(row.titles.filter(matches)) { title in
                         NavigationLink(value: title) { HomePosterCard(title: title) }.buttonStyle(.plain)
                     }
                 }.padding(.horizontal)
@@ -488,41 +589,67 @@ struct HomeView: View {
     }
 
     @MainActor private func reload() async {
+        generation += 1
+        let token = generation
         loading = true
-        defer { loading = false }
+        defer { if token == generation { loading = false } }
+        let installed = profile.installed
+        async let updates = HomeLoader.updates(installed)
         var recent: Title?
-        if let token = HomeLoader.authKey(profile), profile.signedIn {
-            let items = await HomeLoader.library(token)
+        if let auth = HomeLoader.authKey(profile), profile.signedIn {
+            let items = await HomeLoader.library(auth)
+            guard token == generation, !Task.isCancelled else { return }
             resume = HomeLoader.resume(items)
             added = HomeLoader.recentlyAdded(items)
+            saved = Set(items.filter { $0["temp"] as? Bool != true && $0["removed"] as? Bool != true }
+                .compactMap { ($0["_id"] ?? $0["id"]) as? String })
             recent = resume.first?.title ?? added.first?.title
-        } else { resume = []; added = []; because = nil }
-        var fresh = HomeLoader.rows(profile)
-        for i in fresh.indices {
-            if let old = rows.first(where: { $0.id == fresh[i].id }), old.loaded {
-                fresh[i].titles = old.titles
-                fresh[i].loaded = true
+        } else { resume = []; added = []; because = nil; saved = [] }
+        // Display the cached manifests first and only request newly discovered rows again.
+        let initial = HomeLoader.rows(profile)
+        await display(initial, token: token, newOnly: false)
+        let latest = await updates
+        guard token == generation, !Task.isCancelled else { return }
+        if !latest.isEmpty {
+            let fresh = HomeLoader.rows(profile, updates: latest)
+            await display(fresh, token: token, newOnly: true)
+        }
+        guard token == generation, !Task.isCancelled else { return }
+        if selection == "Trakt" && !rows.contains(where: \.trakt) { selection = "All" }
+        async let hero: Void = loadHeroMeta()
+        async let similar: Void = loadBecause(recent)
+        _ = await (hero, similar)
+    }
+
+    @MainActor private func display(_ fresh: [HomeRow], token: Int, newOnly: Bool) async {
+        guard token == generation, !Task.isCancelled else { return }
+        var next = fresh
+        for i in next.indices {
+            if let old = rows.first(where: { $0.id == next[i].id }), old.loaded {
+                next[i].titles = old.titles
+                next[i].loaded = true
+                next[i].failed = old.failed
             }
         }
-        rows = fresh
-        let jobs = fresh.map { ($0.id, $0.catalog, $0.manifest) }
-        await withTaskGroup(of: (String, [Title]).self) { group in
-            for (id, catalog, manifest) in jobs {
+        rows = next
+        let hidden = Set(layout.hidden)
+        let jobs = next.filter { !hidden.contains($0.id) && (!newOnly || !$0.loaded) }
+        await withTaskGroup(of: (String, [Title]?).self) { group in
+            for row in jobs {
                 group.addTask {
-                    let titles = (try? await catalog.load(manifest, search: "")) ?? []
-                    return (id, Array(titles.prefix(20)))
+                    let titles = try? await row.catalog.load(row.manifest, search: "")
+                    return (row.id, titles.map { Array($0.prefix(20)) })
                 }
             }
             for await (id, titles) in group {
+                guard token == generation, !Task.isCancelled else { group.cancelAll(); return }
                 if let index = rows.firstIndex(where: { $0.id == id }) {
-                    rows[index].titles = titles
+                    if let titles { rows[index].titles = titles }
+                    rows[index].failed = titles == nil
                     rows[index].loaded = true
                 }
             }
         }
-        async let hero: Void = loadHeroMeta()
-        async let similar: Void = loadBecause(recent)
-        _ = await (hero, similar)
     }
 
     /// Fetch meta (backdrop, logo, year, genres) for the hero items concurrently.
@@ -565,25 +692,48 @@ fileprivate struct HomeSeeAll: Hashable {
 fileprivate struct HomeCatalogGrid: View {
     let target: HomeSeeAll
     @State private var titles = [Title]()
-    @State private var loading = true
+    @State private var loading = false
+    @State private var hasMore = true
+    @State private var failed = false
+    @State private var skip = 0
 
     var body: some View {
         ScrollView {
-            if loading { ProgressView().padding() }
-            else if titles.isEmpty { Text("Nothing to show.").foregroundStyle(.secondary).padding() }
+            if !loading && !failed && titles.isEmpty && !hasMore { Text("This collection is empty.").foregroundStyle(.secondary).padding() }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 12)], spacing: 18) {
                 ForEach(titles) { title in
                     NavigationLink(value: title) { HomePosterCard(title: title, width: nil) }.buttonStyle(.plain)
                 }
             }.padding()
+            if loading { ProgressView().padding() }
+            else if hasMore {
+                Button(failed ? "Retry" : "Load more") { Task { await nextPage() } }
+                    .buttonStyle(.bordered).tint(homeAccent).padding()
+            }
         }
         .background(Color.black.ignoresSafeArea())
         .navigationTitle(target.row.heading)
         .navigationBarTitleDisplayMode(.inline)
-        .task {
-            titles = (try? await target.row.catalog.load(target.row.manifest, search: "")) ?? []
-            loading = false
-        }
+        .task { if titles.isEmpty { await nextPage() } }
+    }
+
+    @MainActor private func nextPage() async {
+        guard hasMore, !loading else { return }
+        loading = true
+        failed = false
+        defer { loading = false }
+        do {
+            let catalog = target.row.catalog
+            let url = try catalog.url(target.row.manifest, skip: skip)
+            let response = try await API.fetch(url)
+            guard !Task.isCancelled else { return }
+            let raw = response["metas"] as? [API.Object] ?? []
+            var seen = Set(titles.map { $0.type + "|" + $0.id })
+            let page = raw.compactMap(Title.init).filter { seen.insert($0.type + "|" + $0.id).inserted }
+            skip += raw.count
+            titles += page
+            hasMore = catalog.supported.contains("skip") && !page.isEmpty
+        } catch { failed = !Task.isCancelled }
     }
 }
 
@@ -640,18 +790,24 @@ fileprivate struct HomeResumeCard: View {
 fileprivate struct HomeHeroCard: View {
     let title: Title
     let meta: HomeMeta?
+    @Binding var saved: Set<String>
+    @EnvironmentObject private var profile: Profile
+    @State private var saving = false
+    @State private var failed = false
 
     var body: some View {
         ZStack(alignment: .bottom) {
             Color.black
-            Color.clear
-                .overlay {
-                    AsyncImage(url: meta?.background ?? title.poster) { image in image.resizable().scaledToFill() }
-                    placeholder: { Color(white: 0.06) }
-                }
-                .clipped()
+            NavigationLink(value: title) {
+                Color.clear
+                    .overlay {
+                        AsyncImage(url: title.poster ?? meta?.background) { image in image.resizable().scaledToFill() }
+                        placeholder: { Color(white: 0.06) }
+                    }
+                    .clipped()
+            }.buttonStyle(.plain).accessibilityLabel(title.name)
             LinearGradient(colors: [.black.opacity(0.0), .black.opacity(0.15), .black.opacity(0.85), .black],
-                           startPoint: .top, endPoint: .bottom)
+                           startPoint: .top, endPoint: .bottom).allowsHitTesting(false)
             VStack(spacing: 10) {
                 if let logo = meta?.logo {
                     AsyncImage(url: logo) { image in image.resizable().scaledToFit() }
@@ -661,16 +817,23 @@ fileprivate struct HomeHeroCard: View {
                 if !info.isEmpty {
                     Text(info).font(.caption.weight(.semibold)).foregroundColor(.white.opacity(0.75)).lineLimit(1)
                 }
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     NavigationLink(value: title) {
-                        Label("Play", systemImage: "play.fill").font(.subheadline.weight(.bold))
-                            .frame(width: 130, height: 42).background(homeAccent).foregroundColor(.white)
+                        Label("Details", systemImage: "info.circle.fill").font(.subheadline.weight(.bold))
+                            .frame(maxWidth: .infinity, minHeight: 44).background(.white).foregroundColor(.black)
                             .clipShape(RoundedRectangle(cornerRadius: 10))
                     }
-                    NavigationLink(value: title) {
-                        Label("Details", systemImage: "info.circle").font(.subheadline.weight(.bold))
-                            .frame(width: 130, height: 42).background(Color.white.opacity(0.16)).foregroundColor(.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    if profile.signedIn {
+                        Button { Task { await add() } } label: {
+                            Label(saved.contains(title.id) ? "Saved" : "My List",
+                                  systemImage: saved.contains(title.id) ? "checkmark" : "plus")
+                                .font(.subheadline.weight(.bold))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .background(homeAccent).foregroundColor(.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                        }
+                        .disabled(saving || saved.contains(title.id))
+                        .alert("Couldn’t save this title", isPresented: $failed) { Button("OK") {} }
                     }
                 }
                 .buttonStyle(.plain)
@@ -679,6 +842,17 @@ fileprivate struct HomeHeroCard: View {
             .padding(.bottom, 18)
         }
         .clipped()
+    }
+
+    @MainActor private func add() async {
+        guard !saving, let auth = profile.authKey else { return }
+        saving = true
+        defer { saving = false }
+        do {
+            try await DiscoverLibrary.add(title, key: auth)
+            saved.insert(title.id)
+            await profile.refresh()
+        } catch { failed = true }
     }
 
     private var titleText: some View {
@@ -715,7 +889,7 @@ fileprivate struct HomeEditSheet: View {
                         .tint(homeAccent)
                     }
                     .onMove { from, to in order.move(fromOffsets: from, toOffset: to) }
-                } footer: { Text("Drag to reorder. Switch off rows you don't want on the Board.") }
+                } footer: { Text("Drag to reorder. Switch off rows you don't want on Home.") }
             }
             .environment(\.editMode, .constant(.active))
             .scrollContentBackground(.hidden)
@@ -740,7 +914,7 @@ fileprivate struct HomeEditSheet: View {
         }
     }
 
-    private func name(_ id: String) -> String { entries.first { $0.0 == id }?.1 ?? id }
+    private func name(_ id: String) -> String { entries.first { $0.0 == id }?.1 ?? "Collection" }
 
     private func save() {
         // Keep hidden ids of rows that are temporarily missing (e.g. add-on offline).

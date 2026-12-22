@@ -869,6 +869,9 @@ fn setup_live_profile_switch(
                             ));
                             ui.set_show_profile_picker(false);
                             ui.set_profile_picker_error("".into());
+                            ui.set_profile_picker_selected_id(target_id_for_ui.as_str().into());
+                            ui.set_profile_manager_owner_pin("".into());
+                            ui.set_profile_manager_error("".into());
                             ui.set_show_details(false);
                             ui.set_show_player(false);
                             ui.set_search_query("".into());
@@ -963,6 +966,27 @@ fn setup_profile_management(ui: &MainWindow) {
                         refresh_profile_projection(ui_weak, Some("Profile created".to_owned()))
                             .await
                     }
+                    Err(error) => set_profile_manager_error(ui_weak, error.to_string()),
+                }
+            });
+        }
+    });
+    ui.on_profile_manager_edit({
+        let limiter = limiter.clone();
+        let ui_weak = ui_weak.clone();
+        move |id, name, avatar, owner_pin| {
+            let limiter = limiter.clone();
+            let ui_weak = ui_weak.clone();
+            let (id, name, avatar, pin) =
+                (id.to_string(), name.to_string(), avatar.to_string(), owner_pin.to_string());
+            tokio::spawn(async move {
+                let result: Result<(), profiles::ProfileError> = async {
+                    let id = profiles::ProfileId::parse(id)?;
+                    profiles::authorize_owner_pin(&pin, &limiter).await?;
+                    profiles::edit_profile(&id, &name, &avatar).await
+                }.await;
+                match result {
+                    Ok(()) => refresh_profile_projection(ui_weak, Some("Profile saved".into())).await,
                     Err(error) => set_profile_manager_error(ui_weak, error.to_string()),
                 }
             });
@@ -1107,7 +1131,7 @@ fn setup_integration_management(ui: &MainWindow) {
                             integrations::send_notification(
                                 profile.as_str(),
                                 kind,
-                                "Stremio Native notification test succeeded.",
+                                "stremio notification test succeeded.",
                             )
                             .await?;
                             format!("{provider} connected and tested")
@@ -1797,7 +1821,7 @@ async fn select_startup_profile(
     let items = profile_items(&profiles);
     ui.set_local_profiles(slint::ModelRc::new(slint::VecModel::from(items)));
     ui.set_profile_picker_selected_id(active_profile.as_str().into());
-    if profiles.len() <= 1 && initial_preflight.is_ok() {
+    if profiles.len() == 1 && !profiles[0].has_pin && initial_preflight.is_ok() {
         return Ok(active_profile);
     }
 
@@ -1834,6 +1858,7 @@ async fn select_startup_profile(
                 profiles::set_active_profile(&profile.id)
                     .await
                     .context("could not persist the active local profile")?;
+                ui.set_profile_picker_selected_id(profile.id.as_str().into());
                 ui.set_profile_picker_error("".into());
                 ui.set_show_profile_picker(false);
                 return Ok(profile.id.clone());
@@ -1857,7 +1882,10 @@ fn profile_items(profiles: &[profiles::LocalProfile]) -> Vec<ProfileItem> {
         .map(|profile| ProfileItem {
             id: profile.id.as_str().into(),
             name: profile.name.as_str().into(),
-            avatar: profile.avatar.as_deref().unwrap_or_default().into(),
+            avatar: profile.avatar.as_deref().filter(|s| !s.starts_with("rgb96:"))
+                .unwrap_or_default().into(),
+            portrait: profiles::portrait(profile.avatar.as_deref()),
+            initial: profile.name.chars().take(1).collect::<String>().to_uppercase().into(),
             role: match profile.role {
                 profiles::ProfileRole::Owner => "Owner",
                 profiles::ProfileRole::Standard => "Standard",
@@ -2009,6 +2037,16 @@ fn sync_tab_from_model(
             }
         }
         Tab::Discover | Tab::Movies | Tab::Shows | Tab::Anime | Tab::Kids => {
+            if matches!(tab, Tab::Discover) {
+                let snapshot = runtime.model().ok().map(|model| (
+                    model.continue_watching_preview.clone(),
+                    model.board.clone(),
+                    model.ctx.profile.addons.clone(),
+                ));
+                if let Some((cw, board, addons)) = snapshot {
+                    models::board::sync(ui, &cw, &board, &addons, ui_weak, runtime);
+                }
+            }
             crate::models::discover::clear_sync_state();
             if let Some(discover) = runtime.model().ok().map(|model| model.discover.clone()) {
                 models::discover::sync(ui, &discover, ui_weak, runtime, navigation);

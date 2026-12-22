@@ -84,6 +84,8 @@ pub enum ParentalDecision {
 pub enum ProfileError {
     #[error("profile identifier is invalid")]
     InvalidProfileId,
+    #[error("Choose a local JPEG, PNG or WebP photo under 16 MB and 8192 pixels per side.")]
+    InvalidPicture,
     #[error("profile role is invalid")]
     InvalidRole,
     #[error("profile name must contain between 1 and 48 characters")]
@@ -302,6 +304,80 @@ pub async fn create_profile(
     })
 }
 
+// The local profile stores the crop only. Never interpret persisted strings as paths.
+const PORTRAIT_SIDE: u32 = 96;
+
+pub fn portrait(avatar: Option<&str>) -> slint::Image {
+    let Some(data) = avatar.and_then(|s| s.strip_prefix("rgb96:")) else {
+        return slint::Image::default();
+    };
+    if data.len() != 2 * 3 * (PORTRAIT_SIDE as usize).pow(2) {
+        return slint::Image::default();
+    }
+    let Ok(bytes) = hex::decode(data) else {
+        return slint::Image::default();
+    };
+    slint::Image::from_rgb8(slint::SharedPixelBuffer::<slint::Rgb8Pixel>::clone_from_slice(
+        &bytes, PORTRAIT_SIDE, PORTRAIT_SIDE,
+    ))
+}
+
+fn prepare_avatar(input: &str) -> Result<String, ProfileError> {
+    let input = input.trim().trim_matches('"');
+    if matches!(input, "Ember" | "Ash" | "Noir" | "Star" | "Cinema" | "Orbit") {
+        return Ok(input.to_owned());
+    }
+    let path = std::path::Path::new(input);
+    if !path.is_absolute() || input.starts_with(r"\\") || input.starts_with("//") {
+        return Err(ProfileError::InvalidPicture);
+    }
+    let metadata = path.metadata().map_err(|_| ProfileError::InvalidPicture)?;
+    if !metadata.is_file() || metadata.len() > 16 * 1024 * 1024 {
+        return Err(ProfileError::InvalidPicture);
+    }
+    let mut reader = image::ImageReader::open(path)
+        .and_then(|reader| reader.with_guessed_format())
+        .map_err(|_| ProfileError::InvalidPicture)?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode().map_err(|_| ProfileError::InvalidPicture)?;
+    let picture = image.resize_to_fill(
+        PORTRAIT_SIDE,
+        PORTRAIT_SIDE,
+        image::imageops::FilterType::Triangle,
+    ).into_rgb8();
+    Ok(format!("rgb96:{}", hex::encode(picture.as_raw())))
+}
+
+pub async fn edit_profile(
+    profile_id: &ProfileId,
+    name: &str,
+    avatar: &str,
+) -> Result<(), ProfileError> {
+    let name = validated_name(name)?;
+    let input = avatar.trim().to_owned();
+    let picture = if input.is_empty() {
+        None // Rename without replacing a saved picture.
+    } else {
+        Some(tokio::task::spawn_blocking(move || prepare_avatar(&input))
+            .await.map_err(|_| ProfileError::InvalidPicture)??)
+    };
+    let conn = crate::db::get_conn()
+        .await
+        .map_err(|error| ProfileError::Database(error.to_string()))?;
+    let changed = conn.execute(
+        "UPDATE local_profiles SET name = ?, avatar = COALESCE(?, avatar), updated_at = ? WHERE id = ?",
+        (name.as_str(), picture.as_deref(), chrono::Utc::now().timestamp(), profile_id.as_str()),
+    ).await?;
+    if changed == 0 {
+        return Err(ProfileError::NotFound);
+    }
+    Ok(())
+}
+
 pub async fn delete_profile(profile_id: &ProfileId) -> Result<(), ProfileError> {
     let mut conn = crate::db::get_conn()
         .await
@@ -493,6 +569,14 @@ fn validate_pin(pin: &str) -> Result<(), ProfileError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn avatar_input_rejects_remote_or_relative_paths() {
+        assert_eq!(prepare_avatar("Ember").as_deref(), Ok("Ember"));
+        for invalid in ["https://example.com/picture.png", "../local", r"\\host\photo.png", "rgb96:00"] {
+            assert_eq!(prepare_avatar(invalid), Err(ProfileError::InvalidPicture));
+        }
+    }
 
     #[test]
     fn kids_require_override_for_unknown_or_adult_ratings() {

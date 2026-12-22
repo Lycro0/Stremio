@@ -3,14 +3,17 @@ import SwiftUI
 /// Settings tab modelled on the official Stremio iOS layout: account first, then
 /// integrations, add-ons and about. Only options that change behaviour are shown.
 struct SettingsView: View {
+    @EnvironmentObject private var viewers: ViewerDirectory
+    @State private var choosingViewer = false
+    @State private var signingOut = false
     @EnvironmentObject var discord: DiscordPresence
     @EnvironmentObject var profile: Profile
-    @AppStorage(DiscordPresence.sharingKey) private var sharePlayback = true
+    @AppStorage(DiscordPresence.sharingKey) private var sharePlayback = ViewerPrefs.selectedID == Viewer.primary
     @State private var email = ""
     @State private var password = ""
     @State private var direct = ""
     @State private var source: Source?
-    private let accent = Color(red: 0.98, green: 0.16, blue: 0.24)
+    private let accent = Color(red: 207.0/255, green: 16.0/255, blue: 43.0/255)
 
     @State private var unlocked = false
 
@@ -29,10 +32,23 @@ struct SettingsView: View {
     private var settingsContent: some View {
         NavigationStack {
             Form {
+                Section {
+                    Button { choosingViewer = true } label: {
+                        HStack(spacing: 14) {
+                            ViewerAvatar(viewer: viewers.active, size: 58)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(viewers.active.name).font(.title3.bold()).lineLimit(1)
+                                Text("Switch or edit profiles").font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.up.chevron.down").foregroundStyle(.secondary)
+                        }.padding(.vertical, 6)
+                    }.buttonStyle(.plain)
+                }
                 account
                 Section("General") {
                     NavigationLink { Addons() } label: {
-                        Label("Add-ons", systemImage: "puzzlepiece.extension")
+                        LabeledContent("Add-ons", value: String(profile.installed.count))
                     }
                     NavigationLink { PlayerSettingsView() } label: {
                         Label("Player", systemImage: "play.rectangle")
@@ -62,7 +78,6 @@ struct SettingsView: View {
                     }
                 }
                 integrations
-                addonHelpers
                 Section("Open a video") {
                     TextField("HTTPS video or HLS link", text: $direct)
                         .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
@@ -70,7 +85,7 @@ struct SettingsView: View {
                         Button("Play video") { source = Source(name: "Video", url: url); direct = "" }
                     }
                 }
-                Section("About") {
+                Section("About stremio") {
                     LabeledContent("Version", value: version)
                     Link("Source code (GPL-3.0)", destination: URL(string: "https://github.com/Lycro0/Stremio")!)
                     Link("Terms of Service", destination: URL(string: "https://www.stremio.com/tos")!)
@@ -81,55 +96,16 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(Color.black.ignoresSafeArea())
             .navigationTitle("Settings")
+            .sheet(isPresented: $choosingViewer) { ViewerPicker() }
+            .confirmationDialog("Log out of stremio on this profile?", isPresented: $signingOut, titleVisibility: .visible) {
+                Button("Log out", role: .destructive) { profile.logout() }
+            }
             .fullScreenCover(item: $source) { item in Cinema(source: item, videoID: nil) {} }
             .onAppear { storageUsed = Self.downloadsSize() }
         }
     }
 
     @State private var storageUsed = ""
-    @State private var installing: String?
-    @State private var installError: String?
-
-    private static let subtitleAddons: [(name: String, url: String)] = [
-        ("OpenSubtitles v3", "https://opensubtitles-v3.strem.io/manifest.json"),
-        ("OpenSubtitles (legacy)", "https://opensubtitles.strem.io/stremio/v1"),
-    ]
-
-    @ViewBuilder private var addonHelpers: some View {
-        Section {
-            ForEach(Self.subtitleAddons, id: \.url) { item in
-                if profile.isInstalled(transportUrl: item.url) {
-                    LabeledContent(item.name) {
-                        Label("Installed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                    }
-                } else {
-                    Button {
-                        guard let url = URL(string: item.url) else { return }
-                        installing = item.url
-                        Task {
-                            do { try await profile.install(manifestURL: url) }
-                            catch { installError = error.localizedDescription }
-                            installing = nil
-                        }
-                    } label: {
-                        HStack {
-                            Text("Install \(item.name)")
-                            Spacer()
-                            if installing == item.url { ProgressView() }
-                        }
-                    }
-                    .disabled(installing != nil || !profile.signedIn)
-                }
-            }
-        } header: { Text("Add-ons") } footer: {
-            Text("One-tap install for subtitle add-ons. Requires being logged in.")
-        }
-        .alert("Couldn't install add-on", isPresented: Binding(
-            get: { installError != nil }, set: { if !$0 { installError = nil } }
-        )) {
-            Button("OK", role: .cancel) { installError = nil }
-        } message: { Text(installError ?? "") }
-    }
 
     /// Bytes used by downloaded files in Documents (where DownloadManager stores them).
     static func downloadsSize() -> String {
@@ -147,16 +123,16 @@ struct SettingsView: View {
     @ViewBuilder private var account: some View {
         Section {
             if profile.signedIn {
-                HStack(spacing: 12) {
-                    Image(systemName: "person.crop.circle.fill").font(.system(size: 40)).foregroundStyle(accent)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Signed in").font(.headline)
+                DisclosureGroup {
+                    Button("Sync library and add-ons") { Task { await profile.refresh() } }
+                    Button("Log out", role: .destructive) { signingOut = true }
+                } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Account").font(.headline)
                         Text("\(profile.library.count) titles · \(profile.installed.count) add-ons")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                Button("Sync library and add-ons") { Task { await profile.refresh() } }
-                Button("Log out", role: .destructive) { discord.disconnect(); profile.logout() }
             } else {
                 TextField("Email", text: $email)
                     .keyboardType(.emailAddress).textContentType(.username)
@@ -178,9 +154,9 @@ struct SettingsView: View {
                 Link("Forgot password?", destination: URL(string: "https://www.strem.io/reset-password/")!)
             }
             if !profile.error.isEmpty { Text(profile.error).foregroundColor(.red) }
-        } header: { Text("Account") } footer: {
+        } header: { if !profile.signedIn { Text("Sign in to stremio") } } footer: {
             if !profile.signedIn {
-                Text("Your session stays in memory until you log out or the app closes.")
+                Text("This profile stays signed in on this iPhone until you log out.")
             }
         }
     }
@@ -204,7 +180,7 @@ struct SettingsView: View {
                 Button("Link Discord") { discord.link() }
             }
         } header: { Text("Integrations · Discord Rich Presence") } footer: {
-            Text("Linking opens Discord (or Safari) so you can choose the right account. While sharing, your profile shows the title and playback time. Lasts for this session.")
+            Text("The Discord connection is shared on this iPhone. Each profile controls whether to show playback on Discord.")
         }
     }
 

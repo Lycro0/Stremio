@@ -5,6 +5,10 @@ swiftc -swift-version 5 -parse-as-library ios/API.swift ios/Addon.swift ios/test
 ./account-tests
 swiftc -swift-version 5 -parse-as-library ios/CaptionText.swift ios/tests/CaptionTests.swift -o caption-tests
 ./caption-tests
+swiftc -swift-version 5 -parse-as-library ios/API.swift ios/Addon.swift ios/tests/CatalogTests.swift -o catalog-tests
+./catalog-tests
+swiftc -swift-version 5 -parse-as-library ios/ViewerIdentity.swift ios/tests/ViewerTests.swift -o viewer-tests
+./viewer-tests
 # Some macOS runner images provide a metal stub without the compiler.
 if ! xcrun -sdk iphoneos metal --version >/dev/null 2>&1; then
   xcodebuild -downloadComponent MetalToolchain
@@ -58,5 +62,6 @@ for bin in "$app/StremioOLED" "$app"/Frameworks/*.framework/*; do
   done < <(otool -L "$bin" | awk 'NR>1 && $1 ~ /^@rpath\// {print $1}')
 done
 test "$missing" = 0
-zip -qr StremioOLED.ipa Payload
-unzip -t StremioOLED.ipa
+test -s "$app/Cathedral.jpg"
+zip -qr stremio.ipa Payload
+unzip -t stremio.ipa

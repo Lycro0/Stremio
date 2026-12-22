@@ -55,6 +55,7 @@ struct Addons: View {
     @State private var communityRecords = [API.Object]()
     @State private var communityState = ""
     @State private var link = ""
+    @State private var adding = false
     @State private var working = Set<String>()
     @State private var notice = ""
     @State private var pendingRemoval: Addon?
@@ -65,7 +66,7 @@ struct Addons: View {
     @State private var savingOrder = false
     @State private var details: AddonDetailItem?
     @State private var health = [String: String]()
-    private let accent = Color(red:0.98,green:0.16,blue:0.24)
+    private let accent = Color(red:207.0/255,green:16.0/255,blue:43.0/255)
 
     private var reordering: Bool { editMode == .active }
 
@@ -79,7 +80,7 @@ struct Addons: View {
             .listRowBackground(Color.black)
             .disabled(reordering)
             if !reordering {
-                installField
+                if adding { installField }
                 searchField
                 filterChips
             }
@@ -108,6 +109,12 @@ struct Addons: View {
                     }
                 }
                 if !reordering {
+                    Button {
+                        adding.toggle()
+                        if !adding { link = "" }
+                    } label: {
+                        Label(adding ? "Close installer" : "Install from URL", systemImage: adding ? "xmark" : "plus")
+                    }.disabled(!profile.signedIn)
                     Button { Task { await refresh() } } label: { Label("Refresh",systemImage:"arrow.clockwise") }
                         .disabled(refreshing || (tab == 0 && !profile.signedIn))
                 }
@@ -126,7 +133,7 @@ struct Addons: View {
     private var installField: some View {
         HStack(spacing:8) {
             Image(systemName:"link").foregroundStyle(.secondary)
-            TextField("Paste add-on URL", text:$link)
+            SecureField("Paste add-on URL", text:$link)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .keyboardType(.URL).submitLabel(.go)
                 .onSubmit { Task { await installLink() } }
@@ -180,20 +187,21 @@ struct Addons: View {
             || addon.addonID.localizedCaseInsensitiveContains(term)
     }
 
-    /// Share / copy / details / health actions shared by both lists.
+    /// Keep full configuration links inside the details sheet only.
     @ViewBuilder private func moreMenu(_ addon: Addon, record: API.Object?) -> some View {
         Menu {
             Button { details = AddonDetailItem(addon:addon, record:record) } label: { Label("Details",systemImage:"info.circle") }
-            if let url = URL(string:addon.transportUrl), !addon.transportUrl.isEmpty {
-                ShareLink(item:url) { Label("Share add-on link",systemImage:"square.and.arrow.up") }
+            if record == nil, let url = addon.configureURL {
+                Button { openURL(url) } label: { Label("Configure", systemImage:"slider.horizontal.3") }
             }
-            Button { UIPasteboard.general.string = addon.transportUrl; notice = "Link copied." } label: {
-                Label("Copy link",systemImage:"doc.on.doc")
+            if record == nil && !addon.isProtected {
+                Button(role: .destructive) { pendingRemoval = addon } label: {
+                    Label("Uninstall", systemImage:"trash")
+                }.disabled(working.contains(addon.transportUrl))
             }
-            .disabled(addon.transportUrl.isEmpty)
             Button { Task { await checkHealth(addon) } } label: { Label("Check health",systemImage:"waveform.path.ecg") }
         } label: {
-            Image(systemName:"ellipsis.circle").font(.title3).foregroundColor(.white)
+            Image(systemName:"ellipsis.circle").font(.title3).foregroundColor(.white).frame(width: 44, height: 44).accessibilityLabel("More options for " + addon.name)
         }
     }
 
@@ -203,28 +211,53 @@ struct Addons: View {
         }
     }
 
+    private func addonCaption(_ addon: Addon) -> String {
+        if addon.isLegacy { return "Legacy connection" }
+        if addon.manifest == nil && addon.subtitleManifest == nil { return "Unavailable on iPhone" }
+        if addon.subtitleManifest?.host == "127.0.0.1" { return "Local server required on this device" }
+        let types = addon.resources.map { $0.capitalized }.joined(separator: " · ")
+        return types.isEmpty ? "Add-on details" : types
+    }
+
     @ViewBuilder private var installedList: some View {
         if profile.installed.isEmpty {
             Text(profile.signedIn ? "No add-ons loaded." : "Sign in to load your add-ons.")
                 .foregroundStyle(.secondary).listRowBackground(Color.black)
         }
+        if filter == .subtitles, profile.signedIn, query.isEmpty,
+           !profile.installed.contains(where: { $0.subtitleManifest?.host == "opensubtitles-v3.strem.io" }) {
+            Button {
+                Task { await installLink("https://opensubtitles-v3.strem.io/manifest.json") }
+            } label: {
+                Label("Install OpenSubtitles v3", systemImage: "plus.circle")
+            }.disabled(working.contains("link")).listRowBackground(Color.black)
+        }
         ForEach(profile.installed.filter(visible)) { addon in
-            VStack(alignment:.leading, spacing:10) {
-                AddonCard(addon:addon, accent:accent) {
-                    healthLabel(addon)
-                    Spacer(minLength:0)
-                    moreMenu(addon, record:nil)
-                    if let url = addon.configureURL {
-                        Button("Configure") { openURL(url) }.buttonStyle(.bordered).tint(.white)
-                    }
-                    if !addon.isProtected {
-                        Button("Uninstall") { pendingRemoval = addon }
-                            .buttonStyle(.bordered).tint(accent)
-                            .disabled(working.contains(addon.transportUrl))
-                    }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Button { details = AddonDetailItem(addon: addon, record: nil) } label: {
+                        HStack(spacing: 12) {
+                            AsyncImage(url: addon.logo) { image in
+                                image.resizable().scaledToFit()
+                            } placeholder: {
+                                Image(systemName: addon.resources.contains("subtitles") ? "captions.bubble.fill" : "puzzlepiece.extension.fill")
+                                    .foregroundStyle(accent)
+                            }
+                            .frame(width: 36, height: 36)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(addon.name).font(.subheadline.bold()).foregroundStyle(.white).lineLimit(2)
+                                Text(addonCaption(addon)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                healthLabel(addon)
+                            }
+                            Spacer(minLength: 0)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    if working.contains(addon.transportUrl) { ProgressView() }
+                    moreMenu(addon, record: nil)
                 }
                 if let manifest = addon.manifest, !addon.catalogs.isEmpty {
-                    DisclosureGroup("Catalogs (\(addon.catalogs.count))") {
+                    DisclosureGroup("Catalogues (\(addon.catalogs.count))") {
                         ForEach(addon.catalogs) { catalog in
                             NavigationLink {
                                 AddonCatalog(manifest:manifest,catalog:catalog)
@@ -236,12 +269,9 @@ struct Addons: View {
                             }
                         }
                     }
-                    .font(.subheadline).tint(.secondary)
-                } else if addon.manifest == nil {
-                    Text("This connection isn’t supported on iPhone.").font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).tint(.secondary).padding(.leading, 48)
                 }
-            }
-            .listRowBackground(Color.black).listRowSeparator(.hidden)
+            }.padding(.vertical, 3).listRowBackground(Color.black)
         }
         if !profile.installed.isEmpty && !profile.installed.contains(where: visible) {
             Text("No installed add-ons match.").foregroundStyle(.secondary).listRowBackground(Color.black)
@@ -359,14 +389,14 @@ struct Addons: View {
         } catch { notice = "Couldn’t save the new order. Try again." }
     }
 
-    private func installLink() async {
-        guard let url = API.normalizeManifestURL(link) else { notice = "Enter a valid https:// or stremio:// add-on URL."; return }
+    private func installLink(_ preset: String? = nil) async {
+        guard let url = API.normalizeManifestURL(preset ?? link) else { notice = "Enter a valid https:// or stremio:// add-on URL."; return }
         guard !working.contains("link") else { return }
         working.insert("link")
         defer { working.remove("link") }
         do {
             try await profile.install(manifestURL:url)
-            link = ""
+            if preset == nil { link = ""; adding = false }
             notice = "Add-on installed."
         } catch { notice = "Couldn’t install that add-on. Check the URL and try again." }
     }
@@ -435,6 +465,7 @@ private struct AddonDetails: View {
             List {
                 Section("Add-on") {
                     row("Name", addon.name)
+                    if !addon.summary.isEmpty { Text(addon.summary).font(.footnote).foregroundStyle(.secondary) }
                     if !addon.addonID.isEmpty { row("ID", addon.addonID) }
                     row("Version", addon.version.isEmpty ? "—" : addon.version)
                     if addon.isProtected { row("Protected", "Yes") }
@@ -447,8 +478,10 @@ private struct AddonDetails: View {
                 }
                 .listRowBackground(Color.white.opacity(0.07))
                 Section("Link") {
-                    Text(addon.transportUrl).font(.footnote.monospaced()).foregroundStyle(.secondary)
-                        .textSelection(.enabled).lineLimit(4)
+                    Text(URL(string: addon.transportUrl)?.host ?? "Custom source")
+                        .font(.footnote.monospaced()).foregroundStyle(.secondary)
+                    Text("Full links may contain account keys. Only share them with people you trust.")
+                        .font(.caption).foregroundStyle(.secondary)
                     if let url = URL(string:addon.transportUrl), !addon.transportUrl.isEmpty {
                         ShareLink(item:url) { Label("Share add-on link",systemImage:"square.and.arrow.up") }.tint(accent)
                     }
@@ -607,7 +640,7 @@ private struct AddonCatalog: View {
         loading = false
         titles = []
         message = ""
-        if !["movie","series"].contains(catalog.type) || catalog.required.contains(where: { $0 != "search" }) {
+        if !catalog.canBrowse && !catalog.canSearch {
             message = "This catalog type or filter isn’t supported yet."
             return
         }
@@ -619,7 +652,8 @@ private struct AddonCatalog: View {
         loading = true
         do {
             if !term.isEmpty { try await Task.sleep(nanoseconds:350_000_000) }
-            let result = try await catalog.load(manifest,search:term)
+            let batch = try await catalog.load(manifest,search:catalog.canSearch ? term : "")
+            let result = catalog.canSearch || term.isEmpty ? batch : batch.filter { $0.name.localizedCaseInsensitiveContains(term) }
             try Task.checkCancellation()
             titles = result
             if titles.isEmpty { message = "No matching movies or series." }

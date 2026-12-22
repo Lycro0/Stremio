@@ -158,25 +158,92 @@ struct Addon: Identifiable {
         return manifest
     }
 
+    // Trakt lists can change without reinstalling the add-on. Its account
+    // snapshot may even predate the lists or have an empty catalogs array.
+    var isTrakt: Bool {
+        addonID.lowercased().contains("trakt") || name.lowercased().contains("trakt")
+            || manifest?.host == "trakt.dexter21767.com"
+    }
+
+    func refreshedCatalogs() async -> [Catalog] {
+        guard isTrakt, let manifest else { return catalogs }
+        do {
+            let json = try await API.fetch(manifest)
+            guard let raw = json["catalogs"] as? [API.Object] else { return catalogs }
+            return raw.compactMap(Catalog.init)
+        } catch { return catalogs }
+    }
+
     struct Catalog: Identifiable {
         let id = UUID()
         let name: String, type: String, key: String
         let required: [String]
+        let supported: Set<String>
+        let genres: [String]
+
+        // The route uses the provider's original type (including "trakt").
+        // The actual movie/series type comes from each returned meta.
+        var isMixed: Bool {
+            let kind = type.lowercased()
+            return kind.contains("trakt") || kind == "mixed" || key.hasPrefix("trakt_list:")
+        }
+        var browseType: String {
+            if type == "movie" || type == "series" { return type }
+            return isMixed ? "mixed" : type
+        }
+        private var isVideo: Bool { ["movie", "series", "mixed"].contains(browseType) }
+        var canBrowse: Bool {
+            isVideo && required.allSatisfy { $0 == "skip" || ($0 == "genre" && !genres.isEmpty) }
+        }
+        var canSearch: Bool {
+            isVideo && supported.contains("search") && required.allSatisfy { $0 == "search" || $0 == "skip" }
+        }
+        var defaultGenre: String? { required.contains("genre") ? genres.first : nil }
+
         init?(_ data: API.Object) {
             guard let kind = data["type"] as? String, let code = data["id"] as? String else { return nil }
             type = kind
             key = code
             name = data["name"] as? String ?? "Catalog"
             let extra = data["extra"] as? [API.Object] ?? []
-            required = data["extraRequired"] as? [String] ?? extra.compactMap {
-                $0["isRequired"] as? Bool == true ? $0["name"] as? String : nil
-            }
+            let modern = extra.compactMap { $0["isRequired"] as? Bool == true ? $0["name"] as? String : nil }
+            required = Array(Set((data["extraRequired"] as? [String] ?? []) + modern)).sorted()
+            let names = extra.compactMap { $0["name"] as? String }
+            supported = Set(names + (data["extraSupported"] as? [String] ?? []) + required)
+            let genre = extra.first { $0["name"] as? String == "genre" }
+            genres = genre?["options"] as? [String] ?? data["genres"] as? [String] ?? []
         }
 
-        func load(_ manifest: URL, search: String) async throws -> [Title] {
-            let url = try Addon.endpoint(manifest,"catalog",type,key,search:search)
-            let data = try await API.fetch(url)
+        func url(_ manifest: URL, search: String = "", genre: String? = nil, skip: Int = 0) throws -> URL {
+            let base = try Addon.endpoint(manifest, "catalog", type, key)
+            guard var parts = URLComponents(url: base, resolvingAgainstBaseURL: false) else { throw URLError(.badURL) }
+            let allowed = CharacterSet(charactersIn:"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~")
+            func encode(_ value: String) -> String { value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "" }
+            var extras = [String]()
+            if !search.isEmpty { extras.append("search=" + encode(search)) }
+            if let value = genre ?? defaultGenre, !value.isEmpty { extras.append("genre=" + encode(value)) }
+            if skip > 0 || required.contains("skip") { extras.append("skip=\(skip)") }
+            if extras.isEmpty { return base }
+            parts.percentEncodedPath = String(parts.percentEncodedPath.dropLast(5)) + "/" + extras.joined(separator:"&") + ".json"
+            guard let result = parts.url else { throw URLError(.badURL) }
+            return result
+        }
+
+        func load(_ manifest: URL, search: String, skip: Int = 0) async throws -> [Title] {
+            let target = try url(manifest, search: search, skip: skip)
+            let data = try await API.fetch(target)
+            var seen = Set<String>()
             return (data["metas"] as? [API.Object] ?? []).compactMap(Title.init)
+                .filter { seen.insert($0.type + "|" + $0.id).inserted }
+        }
+
+        /// Interleave provider results by rank, independent of network response order.
+        static func interleave<T>(_ lanes: [[T]]) -> [T] {
+            var result = [T]()
+            for index in 0..<(lanes.map(\.count).max() ?? 0) {
+                for lane in lanes where index < lane.count { result.append(lane[index]) }
+            }
+            return result
         }
     }
 }

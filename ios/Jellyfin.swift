@@ -14,7 +14,7 @@ import SwiftUI
 //   seek to the server's resume point; the start position comes from the episode/movie start.
 // - Progress goes back to the server from the player's .oledPlayback notifications (start / every 10s / stop).
 
-private let msAccent = Color(red: 0.98, green: 0.16, blue: 0.24)
+private let msAccent = Color(red: 207.0/255, green: 16.0/255, blue: 43.0/255)
 
 struct MediaServer: Codable, Identifiable, Equatable {
     var id: String
@@ -125,7 +125,7 @@ struct MSClient {
     private static let session = URLSession(configuration: .ephemeral)
 
     static func authHeader(token: String?) -> String {
-        var h = "MediaBrowser Client=\"Stremio OLED\", Device=\"iPhone\", DeviceId=\"\(MediaServerStore.deviceID)\", Version=\"1.0\""
+        var h = "MediaBrowser Client=\"stremio\", Device=\"iPhone\", DeviceId=\"\(MediaServerStore.deviceID)\", Version=\"1.0\""
         if let token { h += ", Token=\"\(token)\"" }
         return h
     }

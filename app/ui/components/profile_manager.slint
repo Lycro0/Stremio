@@ -1,8 +1,8 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { PillButton } from "button.slint";
+import { PillButton, ButtonSurface } from "button.slint";
 import { SelectField } from "select.slint";
-import { ProfileItem } from "profile_picker.slint";
+import { ProfileItem, ProfileAvatar } from "profile_picker.slint";
 import { SettingsOption } from "settings_option.slint";
 import { NativeTextField } from "text_input.slint";
 
@@ -17,6 +17,12 @@ export component ProfileManager inherits VerticalLayout {
     in-out property <string> new-role: "Standard";
     in-out property <bool> role-open: false;
     in-out property <string> pending-delete: "";
+    private property <string> editing-id: "";
+    private property <string> editing-name: "";
+    private property <string> editing-initial: "";
+    private property <string> editing-avatar: "";
+    private property <string> photo-path: "";
+    callback edit(string, string, string, string);
     callback create(string, string, string, string);
     callback delete(string, string);
     callback close;
@@ -26,7 +32,7 @@ export component ProfileManager inherits VerticalLayout {
     SettingsOption {
         unit: root.unit;
         label: @tr("Owner PIN");
-        description: @tr("Required to add or delete local profiles.");
+        description: @tr("Enter 4–12 digits to manage profiles. Your first entry sets the owner PIN.");
         NativeTextField {
             unit: root.unit;
             width: 16 * root.unit;
@@ -40,8 +46,30 @@ export component ProfileManager inherits VerticalLayout {
         unit: root.unit;
         label: profile.name;
         description: profile.role + (profile.id == root.active-id ? " · " + @tr("Active Profile") : "");
+        ProfileAvatar {
+            width: 3 * root.unit;
+            height: 3 * root.unit;
+            avatar: profile.avatar;
+            initial: profile.initial;
+            portrait: profile.portrait;
+        }
+        Rectangle { width: 0.75 * root.unit; }
         PillButton {
-            width: 16 * root.unit;
+            width: 7 * root.unit;
+            unit: root.unit;
+            label: @tr("Edit");
+            clicked => {
+                root.editing-id = profile.id;
+                root.editing-name = profile.name;
+                root.editing-initial = profile.initial;
+                root.editing-avatar = "";
+                root.photo-path = "";
+                root.pending-delete = "";
+            }
+        }
+        Rectangle { width: 0.75 * root.unit; }
+        PillButton {
+            width: 12 * root.unit;
             unit: root.unit;
             label: root.pending-delete == profile.id ? @tr("Confirm Delete") : @tr("Delete");
             outlined: true;
@@ -52,6 +80,74 @@ export component ProfileManager inherits VerticalLayout {
                     root.pending-delete = "";
                 } else {
                     root.pending-delete = profile.id;
+                }
+            }
+        }
+    }
+
+    if (root.editing-id != "") : VerticalLayout {
+        SettingsOption {
+            unit: root.unit;
+            label: @tr("Display name");
+            NativeTextField {
+                width: 24 * root.unit;
+                unit: root.unit;
+                text <=> root.editing-name;
+            }
+        }
+        SettingsOption {
+            unit: root.unit;
+            label: @tr("Profile picture");
+            description: @tr("Choose a style or keep the current picture.");
+            for choice in ["Ember", "Ash", "Noir", "Star", "Cinema", "Orbit"] : ButtonSurface {
+                width: 4 * root.unit;
+                height: 4 * root.unit;
+                accessible-name: choice;
+                border-radius: 0.75 * root.unit;
+                border-width: 2px;
+                border-color: root.editing-avatar == choice ? Theme.accent
+                    : (self.has-hover || self.has-focus ? Theme.text-primary : transparent);
+                clicked => { root.editing-avatar = choice; root.photo-path = ""; }
+                ProfileAvatar {
+                    x: 0.25 * root.unit;
+                    y: 0.25 * root.unit;
+                    width: 3.5 * root.unit;
+                    height: 3.5 * root.unit;
+                    avatar: choice;
+                    initial: root.editing-initial;
+                }
+            }
+        }
+        SettingsOption {
+            unit: root.unit;
+            label: @tr("Custom photo");
+            description: @tr("A local image overrides the preset. Only a square copy is saved.");
+            NativeTextField {
+                width: 24 * root.unit;
+                unit: root.unit;
+                text <=> root.photo-path;
+                placeholder-text: @tr("Paste a local image path");
+            }
+        }
+        SettingsOption {
+            unit: root.unit;
+            label: root.error-message;
+            PillButton {
+                width: 10 * root.unit;
+                unit: root.unit;
+                label: @tr("Close");
+                clicked => { root.editing-id = ""; root.photo-path = ""; }
+            }
+            Rectangle { width: root.unit; }
+            PillButton {
+                width: 12 * root.unit;
+                unit: root.unit;
+                primary: true;
+                label: @tr("Save changes");
+                enabled: root.editing-name != "";
+                clicked => {
+                    root.edit(root.editing-id, root.editing-name,
+                        root.photo-path != "" ? root.photo-path : root.editing-avatar, root.owner-pin);
                 }
             }
         }
@@ -91,7 +187,7 @@ export component ProfileManager inherits VerticalLayout {
     SettingsOption {
         unit: root.unit;
         label: @tr("Profile PIN (Optional)");
-        description: @tr("Optional 4-digit PIN for profile access.");
+        description: @tr("Optional 4–12 digit PIN for profile access.");
         NativeTextField {
             unit: root.unit;
             width: 16 * root.unit;
