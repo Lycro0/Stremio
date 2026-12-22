@@ -113,7 +113,7 @@ struct LibraryView: View {
     @State private var favorites = LibFavorites.load()
     @AppStorage("library.layout") private var layout = "grid"
 
-    private let columns = [GridItem(.adaptive(minimum: 104), spacing: 12)]
+    private let columns = [GridItem(.adaptive(minimum: 104), spacing: 8)]
 
     private var types: [String] {
         ["all"] + Set(entries.map(\.title.type)).sorted()
@@ -246,7 +246,7 @@ struct LibraryView: View {
                     }
                     .padding(.horizontal)
                 } else {
-                    LazyVGrid(columns: columns, spacing: 16) {
+                    LazyVGrid(columns: columns, spacing: 8) {
                         ForEach(shown) { entry in
                             NavigationLink(value: entry.title) { poster(entry) }
                                 .buttonStyle(.plain)
@@ -309,14 +309,7 @@ struct LibraryView: View {
     }
 
     private func poster(_ entry: LibEntry) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Color.white.opacity(0.06)
-                .aspectRatio(2/3, contentMode: .fit)
-                .overlay(
-                    AsyncImage(url: entry.title.poster) { $0.resizable().scaledToFill() } placeholder: {
-                        Image(systemName: "film").foregroundColor(.gray)
-                    }
-                )
+        PosterTile(url: entry.title.poster, name: entry.title.name)
                 .overlay(alignment: .bottom) {
                     if entry.progress > 0.01 {
                         GeometryReader { geo in
@@ -337,9 +330,7 @@ struct LibraryView: View {
                     .padding(5)
                     .shadow(radius: 2)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            Text(entry.title.name).font(.caption).foregroundColor(.white).lineLimit(1)
-        }
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
     }
 
     private func count(_ t: String) -> Int {

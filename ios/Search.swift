@@ -180,11 +180,11 @@ struct SearchView: View {
                 .font(.headline).foregroundColor(.white)
                 .padding(.horizontal, 16)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) {
+                LazyHStack(alignment: .top, spacing: 8) {
                     if row.loading && row.titles.isEmpty {
                         ForEach(0..<5, id: \.self) { _ in
                             RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08))
-                                .frame(width: 110, height: 165)
+                                .frame(width: 110, height: 155)
                         }
                     } else {
                         ForEach(row.titles) { title in
@@ -200,21 +200,7 @@ struct SearchView: View {
     }
 
     private func posterCell(_ title: Title) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            AsyncImage(url: title.poster) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                ZStack {
-                    Color.white.opacity(0.08)
-                    Image(systemName: title.type == "series" ? "tv" : "film").foregroundColor(.gray)
-                }
-            }
-            .frame(width: 110, height: 165)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            Text(title.name)
-                .font(.caption).foregroundColor(.white.opacity(0.85))
-                .lineLimit(2).frame(width: 110, alignment: .leading)
-        }
+        PosterTile(url: title.poster, name: title.name).frame(width: 110)
     }
 
     private func emptyState(icon: String, title: String, message: String) -> some View {

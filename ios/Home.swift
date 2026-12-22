@@ -168,6 +168,7 @@ fileprivate enum HomeLoader {
 
 /// Extra metadata used by the hero carousel and the "Because you watched" row.
 fileprivate struct HomeMeta {
+    var poster: URL?
     var background: URL?
     var logo: URL?
     var year = ""
@@ -178,6 +179,7 @@ fileprivate struct HomeMeta {
             guard let raw = meta[key] as? String, let value = URL(string: raw), value.scheme == "https" else { return nil }
             return value
         }
+        poster = url("poster")
         background = url("background")
         logo = url("logo")
         if let text = meta["releaseInfo"] as? String { year = text }
@@ -278,41 +280,29 @@ struct HomeView: View {
     @State private var because: (source: Title, titles: [Title])?
     @State private var editing = false
     @AppStorage("home.rows") private var layoutJSON = ""
-    private let heroTimer = Timer.publish(every: 6, on: .main, in: .common).autoconnect()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    private let heroTimer = Timer.publish(every: 9, on: .main, in: .common).autoconnect()
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 20) {
+            ScrollView(showsIndicators: false) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     categories
                     ForEach(visibleSections, id: \.self) { id in section(id) }
                     if loading && rows.isEmpty { ProgressView().frame(maxWidth: .infinity).padding(40) }
                 }
-                .padding(.vertical, 12)
+                .padding(.top, 6).padding(.bottom, 36)
             }
-            .background(Color.black.ignoresSafeArea())
-            .navigationTitle("Home")
-            .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .top, spacing: 0) { homeBar }
+            .background { ambientBackdrop }
+            .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $choosingProfile) { ViewerPicker() }
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button { choosingProfile = true } label: {
-                        ViewerAvatar(viewer: viewers.active, size: 34)
-                    }.accessibilityLabel("Switch profile, " + viewers.active.name)
-                }
-                ToolbarItemGroup(placement: .navigationBarTrailing) {
-                    NavigationLink { DownloadsView() } label: {
-                        Image(systemName: "arrow.down.to.line").foregroundColor(.white)
-                    }.accessibilityLabel("Downloads")
-                    Button { editing = true } label: { Image(systemName: "slider.horizontal.3") }
-                        .tint(homeAccent).accessibilityLabel("Edit Home")
-                }
-            }
             .sheet(isPresented: $editing, onDismiss: { Task { await reload() } }) {
                 HomeEditSheet(entries: allSections.map { ($0, label($0)) }, layoutJSON: $layoutJSON)
             }
             .onReceive(heroTimer) { _ in
-                guard heroItems.count > 1, Date().timeIntervalSince(heroTouched) >= 5 else { return }
+                guard !reduceMotion, !voiceOver, !editing, !choosingProfile, heroItems.count > 1, Date().timeIntervalSince(heroTouched) >= 5 else { return }
                 withAnimation(.easeInOut(duration: 0.5)) { heroIndex = (heroIndex + 1) % heroItems.count }
             }
             .navigationDestination(for: Title.self) { Detail(title: $0) }
@@ -321,11 +311,12 @@ struct HomeView: View {
                 await profile.refresh()
                 await reload()
             }
+            .task(id: heroItems.map(\.id)) { await loadHeroMeta() }
             .task(id: installationKey) { await reload() }
             .onChange(of: selection) { _ in
                 heroIndex = 0
                 heroTouched = Date()
-                Task { await loadHeroMeta() }
+
             }
             .onAppear {
                 if layoutJSON.contains("https:") {
@@ -343,6 +334,47 @@ struct HomeView: View {
         return "\(profile.signedIn)" + keys.joined(separator: ";")
     }
 
+    private var homeBar: some View {
+        HStack(spacing: 9) {
+            Button { choosingProfile = true } label: {
+                ViewerAvatar(viewer: viewers.active, size: 34)
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(.white.opacity(0.22), lineWidth: 0.75))
+                    .frame(width: 44, height: 44)
+            }.accessibilityLabel("Switch profile, " + viewers.active.name)
+            Text("Home").font(.title2.weight(.bold)).tracking(-0.5)
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            NavigationLink { DownloadsView() } label: {
+                Image(systemName: "arrow.down.to.line").frame(width: 44, height: 44)
+            }.accessibilityLabel("Downloads")
+            Button { editing = true } label: {
+                Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44)
+            }.accessibilityLabel("Edit Home")
+        }
+        .font(.title3.weight(.medium)).foregroundColor(.white).buttonStyle(.plain)
+        .padding(.horizontal, 10).padding(.vertical, 3)
+        .background(.ultraThinMaterial)
+    }
+
+    private var ambientBackdrop: some View {
+        let items = heroItems
+        return Color.black.overlay(alignment: .top) {
+            if items.indices.contains(heroIndex), visibleSections.contains(HomeSection.hero) {
+                let title = items[heroIndex]
+                Color.clear.frame(height: 580).overlay {
+                    AsyncImage(url: title.poster) { image in
+                        image.resizable().scaledToFill().blur(radius: 56).opacity(0.36)
+                    } placeholder: { Color.clear }
+                }
+                .clipped()
+                .mask(LinearGradient(colors: [.white, .white.opacity(0.65), .clear],
+                                     startPoint: .top, endPoint: .bottom))
+                .accessibilityHidden(true)
+            }
+        }.ignoresSafeArea().allowsHitTesting(false)
+    }
+
     private var categories: some View {
         let items = ["All", "Movies", "Series"] + (rows.contains(where: \.trakt) ? ["Trakt"] : [])
         return ScrollView(.horizontal, showsIndicators: false) {
@@ -351,8 +383,10 @@ struct HomeView: View {
                     Button { selection = name } label: {
                         Text(name).font(.subheadline.weight(.semibold))
                             .foregroundColor(.white)
-                            .padding(.horizontal, 16).padding(.vertical, 8)
-                            .background(Capsule().fill(selection == name ? homeAccent : Color(white: 0.12)))
+                            .padding(.horizontal, 16).frame(minHeight: 40)
+                            .background(selection == name ? homeAccent : Color.white.opacity(0.13),
+                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.1), lineWidth: 0.6))
                     }.buttonStyle(.plain).accessibilityAddTraits(selection == name ? .isSelected : [])
                 }
             }.padding(.horizontal)
@@ -441,37 +475,31 @@ struct HomeView: View {
 
     private var heroCarousel: some View {
         let items = heroItems
-        return VStack(spacing: 10) {
-            TabView(selection: $heroIndex) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, title in
-                    HomeHeroCard(title: title, meta: heroMeta[title.id], saved: $saved).tag(index)
+        return Color.clear.aspectRatio(0.70, contentMode: .fit)
+            .overlay {
+                TabView(selection: $heroIndex) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, title in
+                        HomeHeroCard(title: title, meta: heroMeta[title.id], saved: $saved).tag(index)
+                    }
                 }
+                .tabViewStyle(.page(indexDisplayMode: .never))
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .frame(height: 422)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.14)))
-            .padding(.horizontal)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.21), lineWidth: 1))
+            .frame(maxWidth: 430).frame(maxWidth: .infinity)
+            .padding(.horizontal, 22)
             .onChange(of: heroIndex) { _ in heroTouched = Date() }
-            HStack(spacing: 6) {
-                ForEach(items.indices, id: \.self) { index in
-                    Capsule().fill(index == heroIndex ? homeAccent : Color.white.opacity(0.3))
-                        .frame(width: index == heroIndex ? 18 : 6, height: 6)
-                }
-            }
-            .animation(.easeInOut(duration: 0.25), value: heroIndex)
-        }
     }
 
     private func becauseRow(_ source: Title, _ titles: [Title]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Because you watched \(source.name)").font(.title3.bold()).lineLimit(1).padding(.horizontal)
+            Text("Because You Watched \(source.name)").font(.headline.weight(.bold)).tracking(-0.3).lineLimit(1).padding(.horizontal, 11)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) {
+                LazyHStack(alignment: .top, spacing: 8) {
                     ForEach(titles) { title in
                         NavigationLink(value: title) { HomePosterCard(title: title) }.buttonStyle(.plain)
                     }
-                }.padding(.horizontal)
+                }.padding(.horizontal, 11)
             }
         }
     }
@@ -481,9 +509,9 @@ struct HomeView: View {
 
     private func resumeRow(_ heading: String, _ items: [HomeResume]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(heading).font(.title3.bold()).padding(.horizontal)
+            Text(heading).font(.headline.weight(.bold)).tracking(-0.3).padding(.horizontal, 11)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 12) {
+                LazyHStack(spacing: 8) {
                     ForEach(items) { item in
                         NavigationLink(value: item.title) { HomeResumeCard(item: item) }.buttonStyle(.plain)
                             .contextMenu {
@@ -493,7 +521,7 @@ struct HomeView: View {
                                 }
                             }
                     }
-                }.padding(.horizontal)
+                }.padding(.horizontal, 11)
             }
         }
     }
@@ -501,49 +529,40 @@ struct HomeView: View {
     private var downloadedRow: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Downloaded").font(.title3.bold())
+                Text("Downloaded").font(.headline.weight(.bold)).tracking(-0.3)
                 Spacer()
                 NavigationLink { DownloadsView() } label: {
                     HStack(spacing: 3) { Text("See All"); Image(systemName: "chevron.right") }
                         .font(.subheadline.weight(.semibold)).foregroundColor(homeAccent)
                 }
-            }.padding(.horizontal)
+            }.padding(.horizontal, 11)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) {
+                LazyHStack(alignment: .top, spacing: 8) {
                     ForEach(downloads.items.sorted { $0.added > $1.added }) { item in
                         NavigationLink { DownloadsView() } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Color(white: 0.075).aspectRatio(2/3, contentMode: .fit)
-                                    .overlay {
-                                        AsyncImage(url: item.poster) { image in image.resizable().scaledToFill() }
-                                        placeholder: { Image(systemName: "arrow.down.circle").foregroundColor(.gray) }
-                                    }
-                                    .overlay(alignment: .topTrailing) {
-                                        Image(systemName: item.finished ? "checkmark.circle.fill" : "arrow.down.circle.fill")
-                                            .foregroundColor(item.finished ? .white : homeAccent).padding(6)
-                                    }
-                                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                                Text(item.title).font(.caption.weight(.semibold)).lineLimit(2, reservesSpace: true)
-                                    .multilineTextAlignment(.leading)
-                            }
-                            .frame(width: 112)
+                            PosterTile(url: item.poster, name: item.title)
+                                .frame(width: 110)
+                                .overlay(alignment: .topTrailing) {
+                                    Image(systemName: item.finished ? "checkmark.circle.fill" : "arrow.down.circle.fill")
+                                        .foregroundColor(.white).shadow(radius: 2).padding(6)
+                                }
                         }
                         .buttonStyle(.plain)
                     }
-                }.padding(.horizontal)
+                }.padding(.horizontal, 11)
             }
         }
     }
 
     private var addedRow: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Recently Added to Library").font(.title3.bold()).padding(.horizontal)
+            Text("Recently Added").font(.headline.weight(.bold)).tracking(-0.3).padding(.horizontal, 11)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) {
+                LazyHStack(alignment: .top, spacing: 8) {
                     ForEach(added.filter { matches($0.title) }) { entry in
                         NavigationLink(value: entry.title) { HomePosterCard(title: entry.title) }.buttonStyle(.plain)
                     }
-                }.padding(.horizontal)
+                }.padding(.horizontal, 11)
             }
         }
     }
@@ -561,21 +580,20 @@ struct HomeView: View {
     private func catalogRow(_ row: HomeRow) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(row.heading).font(.headline).foregroundColor(.white).lineLimit(2)
-                    Text(row.addon).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer()
                 NavigationLink(value: HomeSeeAll(row: row)) {
-                    HStack(spacing: 3) { Text("See All"); Image(systemName: "chevron.right") }
-                        .font(.subheadline.weight(.semibold)).foregroundColor(homeAccent)
-                }
-            }.padding(.horizontal)
+                    HStack(spacing: 5) {
+                        Text(row.heading).font(.headline.weight(.bold)).tracking(-0.3)
+                            .multilineTextAlignment(.leading).lineLimit(2)
+                        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                        Spacer()
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityHint("See all from " + row.addon)
+            }.padding(.horizontal, 11)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) {
+                LazyHStack(alignment: .top, spacing: 8) {
                     if !row.loaded {
                         ForEach(0..<6, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: 10).fill(Color(white: 0.075)).frame(width: 112, height: 168)
+                            RoundedRectangle(cornerRadius: 5).fill(Color(white: 0.075)).frame(width: 110, height: 155)
                         }
                     } else if row.titles.isEmpty {
                         Text(row.failed ? "Couldn’t load this collection. Pull down to retry." : "This collection is empty.").font(.subheadline).foregroundStyle(.secondary).frame(height: 40)
@@ -583,7 +601,7 @@ struct HomeView: View {
                     ForEach(row.titles.filter(matches)) { title in
                         NavigationLink(value: title) { HomePosterCard(title: title) }.buttonStyle(.plain)
                     }
-                }.padding(.horizontal)
+                }.padding(.horizontal, 11)
             }
         }
     }
@@ -616,9 +634,7 @@ struct HomeView: View {
         }
         guard token == generation, !Task.isCancelled else { return }
         if selection == "Trakt" && !rows.contains(where: \.trakt) { selection = "All" }
-        async let hero: Void = loadHeroMeta()
-        async let similar: Void = loadBecause(recent)
-        _ = await (hero, similar)
+        await loadBecause(recent)
     }
 
     @MainActor private func display(_ fresh: [HomeRow], token: Int, newOnly: Bool) async {
@@ -700,7 +716,7 @@ fileprivate struct HomeCatalogGrid: View {
     var body: some View {
         ScrollView {
             if !loading && !failed && titles.isEmpty && !hasMore { Text("This collection is empty.").foregroundStyle(.secondary).padding() }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 12)], spacing: 18) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], spacing: 8) {
                 ForEach(titles) { title in
                     NavigationLink(value: title) { HomePosterCard(title: title, width: nil) }.buttonStyle(.plain)
                 }
@@ -737,22 +753,35 @@ fileprivate struct HomeCatalogGrid: View {
     }
 }
 
-fileprivate struct HomePosterCard: View {
-    let title: Title
-    var width: CGFloat? = 112
+/// One stable frame for artwork, loading and missing covers across all poster shelves.
+struct PosterTile: View {
+    let url: URL?
+    let name: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Color(white: 0.075).aspectRatio(2/3, contentMode: .fit)
-                .overlay {
-                    AsyncImage(url: title.poster) { image in image.resizable().scaledToFill() }
-                    placeholder: { Image(systemName: "film").foregroundColor(.gray) }
+        Color(white: 0.075).aspectRatio(0.71, contentMode: .fit)
+            .overlay {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else if phase.error != nil || url?.host == nil {
+                        Text(name).font(.subheadline.bold()).multilineTextAlignment(.center)
+                            .foregroundColor(.white).lineLimit(4).padding(6)
+                    } else {
+                        Color(white: 0.095)
+                    }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-            Text(title.name).font(.caption.weight(.semibold)).lineLimit(2, reservesSpace: true)
-                .multilineTextAlignment(.leading)
-        }
-        .frame(width: width)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .accessibilityElement(children: .ignore).accessibilityLabel(Text(name))
+    }
+}
+
+fileprivate struct HomePosterCard: View {
+    let title: Title
+    var width: CGFloat? = 110
+    var body: some View {
+        PosterTile(url: title.poster, name: title.name).frame(width: width)
     }
 }
 
@@ -760,30 +789,31 @@ fileprivate struct HomeResumeCard: View {
     let item: HomeResume
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ZStack(alignment: .bottomLeading) {
-                Color(white: 0.075)
-                AsyncImage(url: item.title.poster) { image in image.resizable().scaledToFill() }
-                placeholder: { Image(systemName: "film").foregroundColor(.gray) }
-                    .frame(width: 240, height: 135).clipped()
-                LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom)
-                Image(systemName: "play.circle.fill").font(.system(size: 38)).foregroundColor(.white.opacity(0.9))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if item.progress > 0 {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Rectangle().fill(Color.white.opacity(0.25))
-                            Rectangle().fill(homeAccent).frame(width: geo.size.width * item.progress)
-                        }
-                    }.frame(height: 3)
+        PosterTile(url: item.title.poster, name: item.title.name)
+            .frame(width: 110)
+            .overlay(alignment: .bottom) {
+                VStack(spacing: 6) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "play.fill").font(.system(size: 10))
+                        Text(item.label.replacingOccurrences(of: "Next: ", with: ""))
+                            .font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                    }.foregroundColor(.white).shadow(radius: 2)
+                    if item.progress > 0 {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Color.white.opacity(0.36)
+                                homeAccent.frame(width: geo.size.width * item.progress)
+                            }
+                        }.frame(height: 3)
+                    }
                 }
+                .padding(.bottom, item.progress > 0 ? 0 : 7)
+                .frame(maxWidth: .infinity).padding(.top, 22)
+                .background(LinearGradient(colors: [.clear, .black.opacity(0.94)], startPoint: .top, endPoint: .bottom))
             }
-            .frame(width: 240, height: 135)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            Text(item.title.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-            if !item.label.isEmpty { Text(item.label).font(.caption).foregroundStyle(.secondary) }
-        }
-        .frame(width: 240, alignment: .leading)
+            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(item.title.name + ", " + item.label))
     }
 }
 
@@ -795,53 +825,111 @@ fileprivate struct HomeHeroCard: View {
     @State private var saving = false
     @State private var failed = false
 
-    var body: some View {
+    // Keep the printed title on portrait key art. Only draw a separate title on a backdrop.
+    private var posters: [URL] {
+        var choices: [URL] = []
+        for case let url? in [meta?.poster, title.poster] where url.scheme == "https" {
+            if url.host == "image.tmdb.org", var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+                let path = parts.path
+                for small in ["/w92/", "/w154/", "/w185/", "/w342/", "/w500/"] where path.contains(small) {
+                    parts.path = path.replacingOccurrences(of: small, with: "/w780/")
+                    if let large = parts.url, !choices.contains(large) { choices.append(large) }
+                }
+            }
+            if !choices.contains(url) { choices.append(url) }
+        }
+        return choices
+    }
+
+    @State private var attempt = 0
+
+    private var fallback: some View {
         ZStack(alignment: .bottom) {
-            Color.black
-            NavigationLink(value: title) {
-                Color.clear
-                    .overlay {
-                        AsyncImage(url: title.poster ?? meta?.background) { image in image.resizable().scaledToFill() }
-                        placeholder: { Color(white: 0.06) }
-                    }
-                    .clipped()
-            }.buttonStyle(.plain).accessibilityLabel(title.name)
-            LinearGradient(colors: [.black.opacity(0.0), .black.opacity(0.15), .black.opacity(0.85), .black],
-                           startPoint: .top, endPoint: .bottom).allowsHitTesting(false)
-            VStack(spacing: 10) {
+            Color(white: 0.08).overlay {
+                AsyncImage(url: meta?.background) { image in image.resizable().scaledToFill() }
+                    placeholder: { Color.clear }
+            }.clipped()
+            Group {
                 if let logo = meta?.logo {
                     AsyncImage(url: logo) { image in image.resizable().scaledToFit() }
-                    placeholder: { titleText }
-                        .frame(maxWidth: 260, maxHeight: 90)
+                        placeholder: { titleText }
                 } else { titleText }
-                if !info.isEmpty {
-                    Text(info).font(.caption.weight(.semibold)).foregroundColor(.white.opacity(0.75)).lineLimit(1)
-                }
-                HStack(spacing: 10) {
-                    NavigationLink(value: title) {
-                        Label("Details", systemImage: "info.circle.fill").font(.subheadline.weight(.bold))
-                            .frame(maxWidth: .infinity, minHeight: 44).background(.white).foregroundColor(.black)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
+            }.frame(maxWidth: 280, maxHeight: 105).padding(.bottom, 118).padding(.horizontal, 18)
+        }
+    }
+
+    @ViewBuilder private var artwork: some View {
+        let urls = posters
+        if urls.indices.contains(attempt) {
+            let index = attempt
+            AsyncImage(url: urls[index]) { phase in
+                switch phase {
+                case .success(let cover):
+                    GeometryReader { geo in
+                        let h = max(1, geo.size.height - 58)
+                        ZStack(alignment: .top) {
+                            cover.resizable().scaledToFill()
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .clipped().blur(radius: 24).opacity(0.62)
+                            cover.resizable().scaledToFill()
+                                .frame(width: geo.size.width, height: h, alignment: UnitPoint(x: 0.5, y: 0.72))
+                                .clipped()
+                                .mask(LinearGradient(stops: [
+                                    .init(color: .white, location: 0.92),
+                                    .init(color: .clear, location: 1)
+                                ], startPoint: .top, endPoint: .bottom))
+                        }.clipped()
                     }
+                case .failure:
+                    Color(white: 0.06).task(id: urls[index]) {
+                        if !Task.isCancelled && attempt == index { attempt += 1 }
+                    }
+                default:
+                    Color(white: 0.06).overlay { ProgressView().tint(.white) }
+                }
+            }
+        } else { fallback }
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            NavigationLink(value: title) {
+                Color.black.overlay { artwork }.clipped().contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel(Text(title.name))
+            LinearGradient(stops: [
+                .init(color: .clear, location: 0.67),
+                .init(color: .black.opacity(0.16), location: 0.77),
+                .init(color: .black.opacity(0.65), location: 1)
+            ], startPoint: .top, endPoint: .bottom).allowsHitTesting(false)
+            VStack(spacing: 12) {
+                Text(info).font(.caption.weight(.semibold)).foregroundColor(.white)
+                    .lineLimit(1).minimumScaleFactor(0.82).shadow(radius: 2)
+                HStack(spacing: 9) {
+                    NavigationLink(value: title) {
+                        Label(title.type == "series" ? "Watch Series" : "Watch Film", systemImage: "play.fill")
+                            .frame(maxWidth: .infinity, minHeight: 42)
+                            .background(.white, in: Capsule()).foregroundColor(.black)
+                    }.accessibilityHint("Opens details and stream options")
                     if profile.signedIn {
                         Button { Task { await add() } } label: {
                             Label(saved.contains(title.id) ? "Saved" : "My List",
                                   systemImage: saved.contains(title.id) ? "checkmark" : "plus")
-                                .font(.subheadline.weight(.bold))
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                                .background(homeAccent).foregroundColor(.white)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                .frame(maxWidth: .infinity, minHeight: 42)
+                                .background(.ultraThinMaterial, in: Capsule())
+                                .background(Color.white.opacity(0.17), in: Capsule())
+                                .overlay(Capsule().strokeBorder(.white.opacity(0.15), lineWidth: 0.75))
+                                .foregroundColor(.white)
                         }
                         .disabled(saving || saved.contains(title.id))
                         .alert("Couldn’t save this title", isPresented: $failed) { Button("OK") {} }
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.72)
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 18)
+            .padding(.horizontal, 15).padding(.bottom, 15)
         }
         .clipped()
+        .onChange(of: posters) { _ in attempt = 0 }
     }
 
     @MainActor private func add() async {
@@ -864,7 +952,7 @@ fileprivate struct HomeHeroCard: View {
         var parts = [String]()
         if let year = meta?.year, !year.isEmpty { parts.append(year) }
         parts.append(title.type == "series" ? "Series" : "Movie")
-        if let genres = meta?.genres, !genres.isEmpty { parts.append(genres.prefix(3).joined(separator: ", ")) }
+        if let genres = meta?.genres, !genres.isEmpty { parts.append(contentsOf: genres.prefix(3)) }
         return parts.joined(separator: "  \u{00B7}  ")
     }
 }

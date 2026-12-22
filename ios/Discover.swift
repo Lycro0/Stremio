@@ -177,7 +177,7 @@ struct DiscoverView: View {
         profile.installed.map { $0.id.uuidString }.joined()
     }
     private var columns: [GridItem] {
-        Array(repeating:GridItem(.flexible(), spacing:10), count:min(max(columnCount, 3), 5))
+        Array(repeating:GridItem(.flexible(), spacing:8), count:min(max(columnCount, 3), 5))
     }
     private var filterKey: String {
         "\(decade ?? 0)|\(minRating ?? 0)|\(hideWatched)|\(watchedIDs.count)"
@@ -206,7 +206,7 @@ struct DiscoverView: View {
             ScrollView {
                 VStack(alignment:.leading, spacing:14) {
                     filters
-                    LazyVGrid(columns:columns, spacing:16) {
+                    LazyVGrid(columns:columns, spacing:8) {
                         let shown = visible
                         ForEach(shown) { meta in
                             NavigationLink(value:meta.title) {
@@ -505,18 +505,7 @@ fileprivate struct DiscoverPoster: View {
     var year: Int? = nil
     var compact = false
     var body: some View {
-        VStack(alignment:.leading, spacing:4) {
-            AsyncImage(url:title.poster) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                ZStack {
-                    Color(white:0.08)
-                    Image(systemName:"film").foregroundStyle(.secondary)
-                }
-            }
-            .aspectRatio(2/3, contentMode:.fit)
-            .frame(maxWidth:.infinity)
-            .clipShape(RoundedRectangle(cornerRadius:compact ? 6 : 10, style:.continuous))
+        PosterTile(url: title.poster, name: title.name)
             .overlay(alignment:.topTrailing) {
                 if let rating, !compact {
                     Text(String(format:"%.1f", rating)).font(.caption2.weight(.bold))
@@ -525,11 +514,8 @@ fileprivate struct DiscoverPoster: View {
                         .foregroundStyle(.white).padding(4)
                 }
             }
-            Text(title.name).font(compact ? .caption2 : .caption).lineLimit(1).foregroundStyle(.white)
-            if let year, !compact {
-                Text(String(year)).font(.caption2).foregroundStyle(.secondary)
-            }
-        }
+            .accessibilityValue(Text([year.map { String($0) }, rating.map { String(format: "%.1f", $0) }]
+                .compactMap { $0 }.joined(separator: ", ")))
         .contentShape(Rectangle())
     }
 }
