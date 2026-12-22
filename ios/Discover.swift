@@ -100,16 +100,14 @@ enum DiscoverLibrary {
         return f.string(from: Date())
     }
 
-    static func fetch(_ key: String) async -> [API.Object] {
-        (try? await API.account("datastoreGet",
-            ["authKey":key, "collection":"libraryItem", "ids":[], "all":true]) as? [API.Object]) ?? []
+    static func fetch(_ key: ViewerLibrary) async -> [API.Object] {
+        (try? await key.items()) ?? []
     }
 
-    static func add(_ title: Title, key: String, removing: Bool = false) async throws {
+    static func add(_ title: Title, key: ViewerLibrary, removing: Bool = false) async throws {
         let now = stamp()
-        let found = try await API.account("datastoreGet",
-            ["authKey":key, "collection":"libraryItem", "ids":[title.id], "all":false]) as? [API.Object]
-        var item: API.Object = found?.first ?? [
+        let found = try await key.items(id: title.id)
+        var item: API.Object = found.first ?? [
             "_id": title.id, "name": title.name, "type": title.type,
             "poster": (title.poster?.absoluteString as Any?) ?? NSNull(), "posterShape": "poster",
             "_ctime": now, "behaviorHints": API.Object(),
@@ -122,8 +120,7 @@ enum DiscoverLibrary {
         item["removed"] = removing
         item["temp"] = false
         item["_mtime"] = now
-        _ = try await API.account("datastorePut",
-            ["authKey":key, "collection":"libraryItem", "changes":[item]])
+        _ = try await key.put(item)
     }
 }
 
@@ -216,7 +213,7 @@ struct DiscoverView: View {
                             .buttonStyle(.plain)
                             .contextMenu {
                                 Button { path.append(meta.title) } label: { Label("Open", systemImage:"arrow.up.forward.app") }
-                                if profile.signedIn {
+                                if profile.viewerLibrary != nil {
                                     if libraryIDs.contains(meta.title.id) {
                                         Label("In library", systemImage:"checkmark")
                                     } else {
@@ -353,7 +350,7 @@ struct DiscoverView: View {
                     ForEach(discoverRatings, id:\.self) { item in
                         DiscoverChip(text:"★ \(item)+", selected:minRating == item) { minRating = minRating == item ? nil : item }
                     }
-                    if profile.signedIn {
+                    if profile.viewerLibrary != nil {
                         Divider().frame(height:20).overlay(Color(white:0.25))
                         DiscoverChip(text:"Hide watched", selected:hideWatched) { hideWatched.toggle() }
                     }
@@ -363,7 +360,7 @@ struct DiscoverView: View {
     }
 
     private func loadLibrary() async {
-        guard profile.signedIn, let key = profile.authKey else {
+        guard let key = profile.viewerLibrary else {
             watchedIDs = []; libraryIDs = []; hideWatched = false
             return
         }
@@ -381,10 +378,11 @@ struct DiscoverView: View {
     }
 
     private func addToLibrary(_ meta: DiscoverMeta) async {
-        guard let key = profile.authKey else { return }
+        guard let key = profile.viewerLibrary else { return }
         do {
             try await DiscoverLibrary.add(meta.title, key:key)
             libraryIDs.insert(meta.title.id)
+            await profile.refresh()
         } catch {
             message = "Couldn’t add to library."
         }

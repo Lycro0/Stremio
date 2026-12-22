@@ -24,7 +24,7 @@ struct PlaybackSnapshot {
 // PlayerAnalyticsContext (libItemID/libItemType/libItemName/videoId/time/duration/hasTrakt), and
 // LibraryItem/LibraryItemState (ms offsets, ISO dates). Sent to https://api.strem.io/api/{events,datastorePut}.
 fileprivate final class StremioSync {
-    let authKey: String
+    let destination: ViewerLibrary
     let libItemID: String
     let libItemType: String
     let libItemName: String
@@ -41,8 +41,8 @@ fileprivate final class StremioSync {
     }()
     private static let visitID = UUID().uuidString.lowercased()
 
-    init(authKey: String, videoID: String, mediaType: String, mediaTitle: String) {
-        self.authKey = authKey
+    init(destination: ViewerLibrary, videoID: String, mediaType: String, mediaTitle: String) {
+        self.destination = destination
         self.videoID = videoID
         // Series video ids are "<metaId>:<season>:<episode>"; the library item is the meta.
         libItemID = mediaType == "series" ? (videoID.components(separatedBy: ":").first ?? videoID) : videoID
@@ -65,6 +65,7 @@ fileprivate final class StremioSync {
     }
 
     func event(_ name: String, time: Double, duration: Double) {
+        guard case .account(let authKey) = destination else { return }
         eventNumber += 1
         // Same shape as stremio-core-web: {eventName,eventTime,eventNumber,app,player:{AnalyticsContext}}.
         let app: API.Object = [
@@ -90,11 +91,10 @@ fileprivate final class StremioSync {
         guard duration.isFinite, duration > 0 else { return }
         let shouldFlag = !flagged && (finished || time / duration > 0.9)
         if shouldFlag { flagged = true }
-        let key = authKey, id = libItemID, type = libItemType, name = libItemName, video = videoID
+        let key = destination, id = libItemID, type = libItemType, name = libItemName, video = videoID
         Task.detached {
             let now = Self.iso(Date())
-            let found = try? await API.account("datastoreGet",
-                ["authKey": key, "collection": "libraryItem", "ids": [id], "all": false]) as? [API.Object]
+            let found = try? await key.items(id: id)
             var item: API.Object = found?.first ?? [
                 "_id": id, "name": name, "type": type, "poster": NSNull(), "posterShape": "poster",
                 "removed": true, "temp": true, "_ctime": now, "behaviorHints": API.Object()
@@ -121,8 +121,7 @@ fileprivate final class StremioSync {
             }
             item["state"] = state
             item["_mtime"] = now
-            _ = try? await API.account("datastorePut",
-                ["authKey": key, "collection": "libraryItem", "changes": [item]])
+            _ = try? await key.put(item)
         }
     }
 }
@@ -966,9 +965,9 @@ struct Cinema: View {
         .persistentSystemOverlays(.hidden)
         .preferredColorScheme(.dark)
         .onAppear {
-            if let id = session.videoID, profile.signedIn,
-               let key = profile.authKey {
-                session.sync = StremioSync(authKey: key, videoID: id, mediaType: mediaType, mediaTitle: session.mediaTitle)
+            if let id = session.videoID,
+               let key = profile.viewerLibrary {
+                session.sync = StremioSync(destination: key, videoID: id, mediaType: mediaType, mediaTitle: session.mediaTitle)
             }
             Orientation.request(.landscape)
             sleep.onFire = { [weak session] in Task { @MainActor [weak session] in session?.pauseForSleep() } }

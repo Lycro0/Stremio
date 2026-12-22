@@ -13,7 +13,9 @@ fileprivate struct HomeResume: Identifiable {
     var id: String { title.id }
 
     init?(_ obj: API.Object) {
-        guard let title = Title(obj), obj["temp"] as? Bool != true || obj["state"] != nil else { return nil }
+        var playable = obj
+        if obj["temp"] as? Bool == true { playable["removed"] = false }
+        guard let title = Title(playable) else { return nil }
         let state = obj["state"] as? API.Object ?? [:]
         let offset = HomeResume.number(state["timeOffset"])
         let duration = HomeResume.number(state["duration"])
@@ -69,11 +71,10 @@ fileprivate struct HomeAdded: Identifiable {
 }
 
 fileprivate enum HomeLoader {
-    @MainActor static func authKey(_ profile: Profile) -> String? { profile.authKey }
+    @MainActor static func destination(_ profile: Profile) -> ViewerLibrary? { profile.viewerLibrary }
 
-    static func library(_ token: String) async -> [API.Object] {
-        let body: API.Object = ["authKey": token, "collection": "libraryItem", "ids": [], "all": true]
-        return (try? await API.account("datastoreGet", body) as? [API.Object]) ?? []
+    static func library(_ token: ViewerLibrary) async -> [API.Object] {
+        return (try? await token.items()) ?? []
     }
 
     static func resume(_ items: [API.Object]) -> [HomeResume] {
@@ -97,7 +98,7 @@ fileprivate enum HomeLoader {
     }
 
     /// Mark the item's current video watched (same fields Player uses when flagging).
-    static func markWatched(_ item: HomeResume, token: String) async {
+    static func markWatched(_ item: HomeResume, token: ViewerLibrary) async {
         var obj = item.raw
         var state = obj["state"] as? API.Object ?? [:]
         state["flaggedWatched"] = Int64(1)
@@ -105,18 +106,18 @@ fileprivate enum HomeLoader {
         state["timeOffset"] = Int64(0)
         obj["state"] = state
         obj["_mtime"] = stamp()
-        _ = try? await API.account("datastorePut", ["authKey": token, "collection": "libraryItem", "changes": [obj]])
+        _ = try? await token.put(obj)
     }
 
     /// Drop from Continue Watching: reset the resume point (and the series cursor).
-    static func dismiss(_ item: HomeResume, token: String) async {
+    static func dismiss(_ item: HomeResume, token: ViewerLibrary) async {
         var obj = item.raw
         var state = obj["state"] as? API.Object ?? [:]
         state["timeOffset"] = Int64(0)
         if item.title.type == "series" { state["video_id"] = NSNull() }
         obj["state"] = state
         obj["_mtime"] = stamp()
-        _ = try? await API.account("datastorePut", ["authKey": token, "collection": "libraryItem", "changes": [obj]])
+        _ = try? await token.put(obj)
     }
 
     static func rowID(_ key: String) -> String {
@@ -153,7 +154,7 @@ fileprivate enum HomeLoader {
         }
         if result.isEmpty, let cinema = URL(string: "https://v3-cinemeta.strem.io/manifest.json") {
             for (type, name) in [("movie", "Popular"), ("series", "Popular")] {
-                if let catalog = Addon.Catalog(["type": type, "id": "top", "name": name]) {
+                if let catalog = Addon.Catalog(["type": type, "id": "top", "name": name, "genres": ["Action", "Adventure", "Animation", "Comedy", "Crime", "Drama", "Fantasy", "Horror", "Mystery", "Romance", "Sci-Fi", "Thriller"]]) {
                     result.append(HomeRow(id: "cinemeta|" + type, addon: "Cinemeta", catalog: catalog, manifest: cinema))
                 }
             }
@@ -263,6 +264,7 @@ struct HomeView: View {
     @State private var choosingProfile = false
     @State private var selection = "All"
     @State private var generation = 0
+    @State private var refreshGenre = 0
     @State private var saved = Set<String>()
     @State private var resume = [HomeResume]()
     @State private var added = [HomeAdded]()
@@ -326,8 +328,12 @@ struct HomeView: View {
             .refreshable {
                 if !DemoCatalog.enabled { await profile.refresh() }
                 await reload()
+                refreshGenre += 1
             }
             .task(id: heroItems.map(\.id)) { await loadHeroMeta() }
+            .onChange(of: profile.library) { titles in
+                if !DemoCatalog.enabled { saved = Set(titles.map(\.id)) }
+            }
             .task(id: installationKey) { await reload() }
             .onChange(of: selection) { _ in
                 heroIndex = 0
@@ -413,7 +419,7 @@ struct HomeView: View {
             guard !Task.isCancelled else { return }
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.38)) { ambient = color }
         }
-        .task(id: (genre ?? "") + rows.map(\.id).joined()) { await applyGenre() }
+        .task(id: String(refreshGenre) + (genre ?? "") + rows.map(\.id).joined()) { await applyGenre() }
     }
 
     @MainActor private func applyGenre() async {
@@ -704,7 +710,7 @@ struct HomeView: View {
 
     private func act(_ item: HomeResume, watched: Bool) {
         if DemoCatalog.enabled { resume.removeAll { $0.id == item.id }; return }
-        guard let token = HomeLoader.authKey(profile) else { return }
+        guard let token = HomeLoader.destination(profile) else { return }
         withAnimation { resume.removeAll { $0.id == item.id } }
         Task {
             if watched { await HomeLoader.markWatched(item, token: token) }
@@ -783,7 +789,7 @@ struct HomeView: View {
         let installed = profile.installed
         async let updates = HomeLoader.updates(installed)
         var recent: Title?
-        if let auth = HomeLoader.authKey(profile), profile.signedIn {
+        if let auth = HomeLoader.destination(profile) {
             let items = await HomeLoader.library(auth)
             guard token == generation, !Task.isCancelled else { return }
             resume = HomeLoader.resume(items)
@@ -1057,7 +1063,7 @@ fileprivate struct HomeHeroCard: View {
                             .background(.white, in: RoundedRectangle(cornerRadius: CinemaLayout.action))
                             .foregroundColor(.black)
                     }.accessibilityHint("Choose a stream")
-                    if profile.signedIn || DemoCatalog.enabled {
+                    if profile.viewerLibrary != nil || DemoCatalog.enabled {
                         Button { Task { await toggleList() } } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: saved.contains(title.id) ? "checkmark" : "plus")
@@ -1091,7 +1097,7 @@ fileprivate struct HomeHeroCard: View {
         defer { saving = false }
         do {
             if !DemoCatalog.enabled {
-                guard let key = profile.authKey else { failed = true; return }
+                guard let key = profile.viewerLibrary else { failed = true; return }
                 try await DiscoverLibrary.add(title, key: key, removing: removing)
             }
             if removing { saved.remove(title.id) } else { saved.insert(title.id) }

@@ -5,6 +5,7 @@ struct Viewer: Codable, Identifiable {
     var name: String
     var icon = 0
     var picture: Data?
+    var deviceOnly: Bool? = nil
     static let primary = "primary"
     static let symbols = ["", "moon.stars.fill", "flame.fill", "bolt.fill", "gamecontroller.fill", "pawprint.fill"]
     static let iconLabels = ["Initial", "Moon", "Flame", "Lightning", "Controller", "Paw"]

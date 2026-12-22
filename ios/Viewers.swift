@@ -27,14 +27,14 @@ extension ViewerPrefs {
         people = list
         active = initial
         UserDefaults.standard.set(initial.id, forKey: ViewerPrefs.selection)
-        session = Profile(store: ViewerPrefs.session(initial.id))
+        session = Profile(store: ViewerPrefs.session(initial.id), deviceOnly: initial.deviceOnly == true)
     }
 
     func select(_ viewer: Viewer) {
         guard active.id != viewer.id, people.contains(where: { $0.id == viewer.id }) else { return }
         UserDefaults.standard.set(viewer.id, forKey: ViewerPrefs.selection)
         CollectionStore.activateViewer()
-        session = Profile(store: ViewerPrefs.session(viewer.id))
+        session = Profile(store: ViewerPrefs.session(viewer.id), deviceOnly: viewer.deviceOnly == true)
         active = viewer
     }
 
@@ -107,7 +107,7 @@ struct ViewerPicker: View {
             pendingNew = new
             needsPIN = true
         } else if new {
-            draft = Viewer(name: "", icon: viewers.people.count % Viewer.symbols.count)
+            draft = Viewer(name: "", icon: viewers.people.count % Viewer.symbols.count, deviceOnly: true)
         } else {
             edit.toggle()
         }
@@ -168,7 +168,7 @@ struct ViewerPicker: View {
                             .font(.title2.bold()).accessibilityAddTraits(.isHeader)
                         grid
                         if edit {
-                            Text("Each profile has separate settings, favourites and sign-in. Profiles on the same account share cloud history and add-ons. Downloads, servers and parental controls are shared on this device.")
+                            Text("Each profile has separate settings, favourites and sign-in. Device-only libraries keep My List and progress on this phone. Cloud profiles on the same account share history and add-ons. Downloads, servers and parental controls are shared on this device.")
                                 .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                                 .frame(maxWidth: 440)
                         }
@@ -260,6 +260,18 @@ private struct ViewerEditor: View {
                             if value.count > 30 { draft.name = String(value.prefix(30)) }
                         }
                     if duplicate { Text("Choose a different name.").font(.footnote).foregroundStyle(.secondary) }
+                }
+                Section {
+                    if isNew {
+                        Toggle("Device-only library", isOn: Binding(get: { draft.deviceOnly == true },
+                                                                    set: { draft.deviceOnly = $0 }))
+                    } else {
+                        LabeledContent("Library", value: draft.deviceOnly == true ? "This iPhone" : "Stremio account")
+                    }
+                } footer: {
+                    Text(draft.deviceOnly == true
+                        ? "My List and progress stay separate on this iPhone. Account add-ons remain available after sign-in. Trakt playback events are off for this profile."
+                        : "My List and progress sync with your Stremio account.")
                 }
                 Section("Choose an avatar") {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 68))], spacing: 14) {

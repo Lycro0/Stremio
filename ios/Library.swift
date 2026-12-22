@@ -50,13 +50,12 @@ fileprivate enum LibStore {
         return 0
     }
 
-    @MainActor static func authKey(_ profile: Profile) -> String? { profile.authKey }
+    @MainActor static func destination(_ profile: Profile) -> ViewerLibrary? { profile.viewerLibrary }
 
-    static func fetch(_ key: String) async throws -> [LibEntry] {
-        let items = try await API.account("datastoreGet",
-            ["authKey":key, "collection":"libraryItem", "ids":[], "all":true]) as? [API.Object] ?? []
+    static func fetch(_ key: ViewerLibrary) async throws -> [LibEntry] {
+        let items = try await key.items()
         return items.compactMap { obj -> LibEntry? in
-            guard let title = Title(obj) else { return nil }
+            guard obj["temp"] as? Bool != true, let title = Title(obj) else { return nil }
             let state = obj["state"] as? API.Object ?? [:]
             let offset = number(state["timeOffset"]), duration = number(state["duration"])
             let progress = duration > 0 ? min(max(offset / duration, 0), 1) : 0
@@ -74,16 +73,15 @@ fileprivate enum LibStore {
         return f.string(from: Date())
     }
 
-    static func remove(_ entry: LibEntry, key: String) async throws {
+    static func remove(_ entry: LibEntry, key: ViewerLibrary) async throws {
         var item = entry.raw
         item["removed"] = true
         item["_mtime"] = stamp()
-        _ = try await API.account("datastorePut",
-            ["authKey":key, "collection":"libraryItem", "changes":[item]])
+        _ = try await key.put(item)
     }
 
     /// Same state fields Player.swift writes when it flags an item as watched.
-    static func setWatched(_ entry: LibEntry, _ watched: Bool, key: String) async throws {
+    static func setWatched(_ entry: LibEntry, _ watched: Bool, key: ViewerLibrary) async throws {
         var item = entry.raw
         var state = item["state"] as? API.Object ?? [:]
         if watched {
@@ -96,8 +94,7 @@ fileprivate enum LibStore {
         }
         item["state"] = state
         item["_mtime"] = stamp()
-        _ = try await API.account("datastorePut",
-            ["authKey":key, "collection":"libraryItem", "changes":[item]])
+        _ = try await key.put(item)
     }
 }
 
@@ -155,13 +152,13 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if !profile.signedIn { signedOut } else { content }
+                if profile.viewerLibrary == nil { signedOut } else { content }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.black.ignoresSafeArea())
             .navigationTitle("Library")
             .toolbar {
-                if profile.signedIn {
+                if profile.viewerLibrary != nil {
                     ToolbarItem(placement: .navigationBarLeading) {
                         Button { layout = layout == "list" ? "grid" : "list" } label: {
                             Image(systemName: layout == "list" ? "square.grid.2x2" : "list.bullet")
@@ -352,7 +349,7 @@ struct LibraryView: View {
     }
 
     @MainActor private func load() async {
-        guard profile.signedIn, let key = LibStore.authKey(profile) else {
+        guard let key = LibStore.destination(profile) else {
             entries = []
             return
         }
@@ -375,7 +372,7 @@ struct LibraryView: View {
     }
 
     @MainActor private func setWatched(_ entry: LibEntry, _ watched: Bool) async {
-        guard let key = LibStore.authKey(profile), !entry.raw.isEmpty else { return }
+        guard let key = LibStore.destination(profile), !entry.raw.isEmpty else { return }
         do {
             try await LibStore.setWatched(entry, watched, key: key)
             await load()
@@ -385,7 +382,7 @@ struct LibraryView: View {
     }
 
     @MainActor private func remove(_ entry: LibEntry) async {
-        guard let key = LibStore.authKey(profile), !entry.raw.isEmpty else { return }
+        guard let key = LibStore.destination(profile), !entry.raw.isEmpty else { return }
         do {
             try await LibStore.remove(entry, key: key)
             entries.removeAll { $0.id == entry.id }

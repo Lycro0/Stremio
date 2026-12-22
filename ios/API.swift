@@ -354,6 +354,41 @@ final class SessionStore {
     }
 }
 
+/// Capture the destination when playback begins. A pending save must never
+/// follow a later profile switch, and local sessions do not emit cloud events.
+enum ViewerLibrary {
+    case account(String)
+    case device(SessionStore)
+
+    @MainActor func items(id: String? = nil) async throws -> [API.Object] {
+        switch self {
+        case .account(let token):
+            let ids = id.map { [$0] } ?? []
+            return try await API.account("datastoreGet", ["authKey": token, "collection": "libraryItem",
+                "ids": ids, "all": id == nil]) as? [API.Object] ?? []
+        case .device(let store):
+            let rows = store.cached("deviceList") ?? []
+            guard let id else { return rows }
+            return rows.filter { ($0["_id"] ?? $0["id"]) as? String == id }
+        }
+    }
+
+    @MainActor func put(_ item: API.Object) async throws {
+        switch self {
+        case .account(let token):
+            _ = try await API.account("datastorePut", ["authKey": token,
+                "collection": "libraryItem", "changes": [item]])
+        case .device(let store):
+            guard let id = (item["_id"] ?? item["id"]) as? String, !id.isEmpty,
+                  JSONSerialization.isValidJSONObject(item) else { throw URLError(.cannotParseResponse) }
+            var rows = store.cached("deviceList") ?? []
+            rows.removeAll { ($0["_id"] ?? $0["id"]) as? String == id }
+            rows.append(item)
+            store.cache("deviceList", rows)
+        }
+    }
+}
+
 @MainActor final class Profile: ObservableObject {
     @Published var library = [Title]()
     @Published private(set) var installed = [Addon]()
@@ -367,13 +402,26 @@ final class SessionStore {
     var authKey: String? { key }
     private let store: SessionStore
 
-    init(store: SessionStore = .standard()) {
+    private let deviceOnly: Bool
+    var viewerLibrary: ViewerLibrary? {
+        if deviceOnly { return .device(store) }
+        return key.map(ViewerLibrary.account)
+    }
+
+    private func readDeviceList() {
+        library = (store.cached("deviceList") ?? []).filter { $0["temp"] as? Bool != true }
+            .compactMap(Title.init).sorted { $0.name < $1.name }
+    }
+
+    init(store: SessionStore = .standard(), deviceOnly: Bool = false) {
+        self.deviceOnly = deviceOnly
         self.store = store
+        if deviceOnly { readDeviceList() }
         guard let session = store.load() else { return }
         key = session.authKey
         signedIn = true
         if let records = store.cached("addons") { self.records = records; installed = records.map(Addon.init) }
-        if let items = store.cached("library") { library = items.compactMap(Title.init).sorted { $0.name < $1.name } }
+        if !deviceOnly, let items = store.cached("library") { library = items.compactMap(Title.init).sorted { $0.name < $1.name } }
         let token = session.authKey
         Task { await self.validate(token) }
     }
@@ -442,6 +490,7 @@ final class SessionStore {
         } catch { self.error = "Couldn’t sign in. Check your email, password and connection." }
     }
     func refresh() async {
+        if deviceOnly { readDeviceList() }
         guard let token = key else { return }
         do {
             let collection = try await API.account("addonCollectionGet",["type":"AddonCollectionGet","authKey":token,"update":true]) as? API.Object
@@ -450,6 +499,7 @@ final class SessionStore {
             self.records = records
             installed = records.map(Addon.init)
             store.cache("addons", records)
+            if deviceOnly { error = ""; return }
             let items = try await API.account("datastoreGet",["authKey":token,"collection":"libraryItem","ids":[],"all":true]) as? [API.Object] ?? []
             guard token == key else { return }
             library = items.compactMap(Title.init).sorted { $0.name < $1.name }
@@ -465,6 +515,7 @@ final class SessionStore {
         store.clear()
         signedIn = false
         library = []
+        if deviceOnly { readDeviceList() }
         installed = []
         records = []
         error = ""

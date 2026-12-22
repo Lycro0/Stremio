@@ -37,6 +37,19 @@ import Foundation
         }
         precondition(SubtitleTrack(["url": "file:///tmp/example"]) == nil)
         precondition(SubtitleTrack(["url": "https://fixtures.invalid/test.srt", "forced": true])?.forced == true)
+        let a = SessionStore(secure: MemoryStorage(), mirror: MemoryStorage())
+        let b = SessionStore(secure: MemoryStorage(), mirror: MemoryStorage())
+        let local = ViewerLibrary.device(a)
+        let otherLocal = ViewerLibrary.device(b)
+        try await local.put(DemoCatalog.library[0])
+        let otherItems = try await otherLocal.items()
+        precondition(otherItems.isEmpty)
+        var removed = DemoCatalog.library[0]
+        removed["removed"] = true
+        try await local.put(removed)
+        let restored = try await ViewerLibrary.device(a).items(id: titles[0].id)
+        precondition(restored.count == 1 && restored.first?["removed"] as? Bool == true)
+        precondition(WatchProgress(restored[0])?.progress == progress[0].progress)
         print("StremioCore tests passed")
     }
 }

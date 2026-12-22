@@ -176,6 +176,8 @@ struct Detail: View {
 
     private var seasons: [Int] { Set(episodes.map(\.season)).sorted() }
     private var isSeries: Bool { title.type == "series" }
+    @State private var updatingList = false
+    @State private var listError = false
     private var inLibrary: Bool { profile.library.contains { $0.id == title.id } }
     private var shareURL: URL {
         URL(string: "https://web.stremio.com/#/detail/\(title.type)/\(title.id)") ?? URL(string: "https://www.stremio.com")!
@@ -461,6 +463,10 @@ struct Detail: View {
                     .frame(maxWidth: .infinity).padding(.vertical, 12)
                     .foregroundColor(.white)
                     .background(inLibrary ? Color(white: 0.14) : detailAccent, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .disabled(updatingList)
+            .alert(profile.viewerLibrary == nil ? "Sign in to save titles" : "Couldn’t update My List", isPresented: $listError) {
+                Button("OK") {}
             }
             if let trailer = meta.trailer {
                 Button {
@@ -820,12 +826,16 @@ struct Detail: View {
     // MARK: Logic (stream selection / advance preserved)
 
     private func toggleLibrary() {
-        // Local library state; account sync lives in Profile.
-        if inLibrary {
-            profile.library.removeAll { $0.id == title.id }
-        } else {
-            profile.library.append(title)
-            profile.library.sort { $0.name < $1.name }
+        guard let key = profile.viewerLibrary, !updatingList else { listError = true; return }
+        let removing = inLibrary
+        updatingList = true
+        Task { @MainActor in
+            defer { updatingList = false }
+            do {
+                try await DiscoverLibrary.add(title, key: key, removing: removing)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                await profile.refresh()
+            } catch { listError = true }
         }
     }
 
