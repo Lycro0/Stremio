@@ -872,7 +872,7 @@ fileprivate struct HomeHeroCard: View {
                                 .frame(width: geo.size.width, height: geo.size.height)
                                 .clipped().blur(radius: 24).opacity(0.62)
                             cover.resizable().scaledToFill()
-                                .frame(width: geo.size.width, height: h, alignment: UnitPoint(x: 0.5, y: 0.72))
+                                .frame(width: geo.size.width, height: h, alignment: .center)
                                 .clipped()
                                 .mask(LinearGradient(stops: [
                                     .init(color: .white, location: 0.92),
