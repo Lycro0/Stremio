@@ -17,6 +17,7 @@ if ! xcrun -sdk iphoneos metal --version >/dev/null 2>&1; then
   xcrun -sdk iphoneos metal --version
 fi
 # App build: XcodeGen project + SwiftPM KSPlayer (pinned in ios/project.yml), unsigned.
+export HOMEBREW_NO_AUTO_UPDATE=1
 command -v xcodegen >/dev/null || brew install xcodegen
 xcodegen generate --spec ios/project.yml
 xcodebuild -project ios/StremioOLED.xcodeproj -scheme StremioOLED -configuration Release \

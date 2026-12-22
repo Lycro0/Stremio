@@ -5,7 +5,7 @@ options:
   bundleIdPrefix: net.lycro
   deploymentTarget:
     iOS: "16.0"
-  createIntermediateGroups: true
+  createIntermediateGroups: false
 packages:
   # Open-source (GPL-3.0) KSPlayer: KSAVPlayer (AVPlayer) first, KSMEPlayer (FFmpeg) fallback.
   # 2.3.4 is the last tag with Swift sources; later tags ship a prebuilt binary + unsafeFlags.
@@ -21,11 +21,22 @@ targets:
       - path: .
         excludes:
           - "tests/**"
+          - "DesignSystem/**"
+          - "App/**"
+          - "Features/**"
+          - "StremioCore/**"
+          - "Motion/**"
           - "build.sh"
           - "project.yml"
           - "Info.plist"
           - "*.xcodeproj"
           - "*.xcodeproj/**"
+      - path: App
+      - path: DesignSystem
+      - path: StremioCore
+      - path: Motion
+      - path: Features/Home
+      - path: Features/Clips
     dependencies:
       - package: KSPlayer
         product: KSPlayer
@@ -52,3 +63,4 @@ targets:
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""
         DEVELOPMENT_TEAM: ""
+
