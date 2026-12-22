@@ -29,9 +29,9 @@ struct NotificationsCalendarView: View {
                     Text("Updates").tag(false)
                     Text("Calendar").tag(true)
                 }.pickerStyle(.segmented).padding(.horizontal)
-                if schedule { week }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
+                        if schedule { week.padding(.horizontal, -12) }
                         if tracker.loading { ProgressView().tint(NetflixTheme.accent).frame(maxWidth: .infinity) }
                         if let message = tracker.message {
                             Text(message).font(.footnote).foregroundColor(NetflixTheme.secondary)
@@ -81,7 +81,7 @@ struct NotificationsCalendarView: View {
                     Text("Opening Updates clears the badge. Episodes stay here until watched or outside the selected time range. Reminders use the release times supplied by your add-ons.")
                 }
                 Section("Shows") {
-                    ForEach(profile.library.filter { $0.type == "series" }) { show in
+                    ForEach(tracker.shows) { show in
                         Toggle(show.name, isOn: Binding(
                             get: { !tracker.isMuted(show.id) },
                             set: { enabled in
@@ -196,7 +196,7 @@ private struct ReleaseRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            TitleLink(title: item.show, openSources: !upcoming, episodeID: item.episodeID,
+            TitleLink(title: item.show, openSources: !upcoming, episodeID: item.episodeID, release: item,
                       onPresentation: { showing in if !showing { tracker.tick() } }) {
                 let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 12))
                 layout {

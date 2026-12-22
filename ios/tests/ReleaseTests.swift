@@ -20,6 +20,9 @@ import Foundation
             ["season": 2, "episode": 1, "released": "invalid"],
             ["season": 2, "episode": 2]
         ]
+        let detail = MetaItem(title: show, raw: ["videos": videos])
+        precondition(detail.episodes.contains { $0.id == "tt1:1:3" })
+        precondition(detail.episodes.contains { $0.id == "custom-id" })
         let parsed = ReleaseSource.videos(["videos": videos], show: show, now: now)
         let encoded = try JSONEncoder().encode(ReleaseSource.Record(fetched: now, videos: parsed))
         let restored = try JSONDecoder().decode(ReleaseSource.Record.self, from: encoded)

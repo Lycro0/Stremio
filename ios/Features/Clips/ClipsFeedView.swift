@@ -55,7 +55,7 @@ private struct ClipPreview {
     private var observations = [URL: AnyCancellable]()
 
     func configure(current: URL?, next: URL?, playing: Bool, muted: Bool) {
-        let keep = Set([current, next].compactMap { $0 }).subtracting(failed)
+        let keep = Set([current, ProcessInfo.processInfo.isLowPowerModeEnabled ? nil : next].compactMap { $0 }).subtracting(failed)
         for url in Set(players.keys).subtracting(keep) {
             players[url]?.pause()
             observations[url] = nil
@@ -159,6 +159,27 @@ private struct ClipEmbed: UIViewRepresentable {
     }
 }
 
+private struct ClipArtwork: View {
+    let background: URL?
+    let poster: URL?
+    @State private var backdropFailed = false
+    @State private var posterFailed = false
+
+    var body: some View {
+        Group {
+            if let background, !backdropFailed {
+                CachedArtwork(url: background, name: "", fit: true, onFailure: { backdropFailed = true })
+                    .aspectRatio(16.0 / 9, contentMode: .fit)
+            } else if let poster, !posterFailed {
+                CachedArtwork(url: poster, name: "", fit: true, onFailure: { posterFailed = true })
+                    .aspectRatio(2.0 / 3, contentMode: .fit)
+            } else {
+                Image(systemName: "film").font(.largeTitle).foregroundStyle(.secondary)
+            }
+        }.clipShape(RoundedRectangle(cornerRadius: 12)).accessibilityHidden(true)
+    }
+}
+
 @MainActor struct ClipsFeed: View {
     @EnvironmentObject private var profile: Profile
     @EnvironmentObject private var shell: AppShellState
@@ -235,6 +256,10 @@ private struct ClipEmbed: UIViewRepresentable {
                 }
                 guard !Task.isCancelled, active, self.current == current else { return }
                 sync()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                playback.configure(current: active ? direct(index) : nil, next: nil, playing: active && !paused, muted: muted)
+                previews = previews.filter { $0.key == current?.id }
             }
             .onChange(of: playback.failed) { _ in sync() }
             .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { event in
@@ -354,9 +379,7 @@ private struct ClipEmbed: UIViewRepresentable {
                 } else {
                     let url = info.background ?? info.poster ?? title.poster
                     if url?.host != nil {
-                        CachedArtwork(url: url, name: "", fit: true)
-                            .aspectRatio(info.background == nil ? 2.0 / 3 : 16.0 / 9, contentMode: .fit)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                        ClipArtwork(background: info.background, poster: info.poster ?? title.poster)
                     } else {
                         Image(systemName: "film").font(.largeTitle).foregroundStyle(.secondary)
                     }

@@ -58,7 +58,7 @@ struct SearchView: View {
             // Debounce typing.
             let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
             if text.isEmpty { submitted = ""; rows = []; return }
-            try? await Task.sleep(nanoseconds: 450_000_000)
+            try? await Task.sleep(nanoseconds: 250_000_000)
             if Task.isCancelled { return }
             submitted = text
         }
@@ -149,11 +149,7 @@ struct SearchView: View {
                         ForEach(suggestions) { title in
                             TitleLink(title: title) {
                                 HStack(spacing: 14) {
-                                    AsyncImage(url: title.poster) { image in
-                                        image.resizable().scaledToFill()
-                                    } placeholder: {
-                                        Color(white: 0.09)
-                                    }
+                                    CachedArtwork(url: title.poster, name: title.name)
                                     .frame(width: 52, height: 74)
                                     .clipShape(RoundedRectangle(cornerRadius: 6))
                                     VStack(alignment: .leading, spacing: 4) {

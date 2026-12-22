@@ -306,7 +306,7 @@ struct HomeView: View {
                 HomeEditSheet(entries: allSections.map { ($0, label($0)) }, layoutJSON: $layoutJSON)
             }
             .onReceive(heroTimer) { _ in
-                guard shell.tab == 0, path.isEmpty, !activity, !pickingGenre, !reduceMotion, !voiceOver, !editing, !choosingProfile, heroItems.count > 1, Date().timeIntervalSince(heroTouched) >= 5 else { return }
+                guard shell.tab == 0, shell.detailDepth == 0, path.isEmpty, !activity, !pickingGenre, !reduceMotion, !voiceOver, !editing, !choosingProfile, heroItems.count > 1, Date().timeIntervalSince(heroTouched) >= 5 else { return }
                 withAnimation(.easeInOut(duration: 0.5)) { heroIndex = (heroIndex + 1) % heroItems.count }
             }
             .navigationDestination(for: HomePlay.self) { Detail(title: $0.title, openSources: true) }

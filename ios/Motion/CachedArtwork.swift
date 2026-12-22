@@ -112,7 +112,8 @@ private actor ArtworkLoader {
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpMaximumConnectionsPerHost = 5
-        config.timeoutIntervalForRequest = 14
+        config.timeoutIntervalForRequest = 12
+        config.timeoutIntervalForResource = 24
         config.urlCache = nil
         config.httpShouldSetCookies = false
         return URLSession(configuration: config)
@@ -256,6 +257,7 @@ struct CachedArtwork: View {
     }
 
     static func prefetch(_ urls: [URL], size: CGSize, scale: CGFloat) async {
+        guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
         var seen = Set<URL>()
         let keys = urls.filter { seen.insert($0).inserted }.compactMap { ArtworkKey($0, size, scale) }
         await withTaskGroup(of: Void.self) { group in

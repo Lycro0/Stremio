@@ -36,7 +36,20 @@ struct MetaItem {
     /// Merge sparse metadata responses without replacing the catalog identity.
     init(title: Title, raw: API.Object) {
         self.title = title
-        self.raw = raw
+        // Some series metadata includes coordinates and air dates without a
+        // video ID. Keep the same fallback as the release calendar.
+        var normalized = raw
+        if title.type == "series", let videos = raw["videos"] as? [API.Object] {
+            normalized["videos"] = videos.map { video -> API.Object in
+                guard (video["id"] as? String ?? "").isEmpty,
+                      let season = video["season"] as? Int, season >= 0,
+                      let episode = video["episode"] as? Int, episode >= 0 else { return video }
+                var copy = video
+                copy["id"] = "\(title.id):\(season):\(episode)"
+                return copy
+            }
+        }
+        self.raw = normalized
     }
 }
 

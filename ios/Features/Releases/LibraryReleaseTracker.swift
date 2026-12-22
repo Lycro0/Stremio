@@ -58,7 +58,7 @@ enum ReleaseSource {
                   let season = item["season"] as? Int, let number = item["episode"] as? Int,
                   season >= 0, number >= 0, seen.insert("\(season):\(number)").inserted else { return nil }
             let rawID = item["id"] as? String ?? ""
-            let name = (item["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = (item["title"] as? String ?? item["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let image = (item["thumbnail"] as? String).flatMap { URL(string: $0) }
             return Video(key: rawID.isEmpty ? "\(show.id):\(season):\(number)" : rawID,
                          name: name.isEmpty ? "Episode \(number)" : name, season: season,
@@ -132,7 +132,7 @@ enum ReleaseSource {
     private var read = Set<String>()
     private var knownWatched = Set<String>()
     private var cache = [String: ReleaseSource.Record]()
-    private var shows = [Title]()
+    @Published private(set) var shows = [Title]()
     private var revision = 0
     private var scheduleTask: Task<Void, Never>?
     private static let prefix = "stremio.episode."
@@ -141,6 +141,7 @@ enum ReleaseSource {
     private func switchScope(_ next: String) {
         guard scope != next else { return }
         scheduleTask?.cancel()
+        if !scope.isEmpty { clearRequests(allProfiles: false) }
         shows = []
         knownWatched = []
         cache = [:]
@@ -206,6 +207,7 @@ enum ReleaseSource {
         }
         let addons = profile.installed
         var failures = 0
+        var completed = 0
         await withTaskGroup(of: (String, ReleaseSource.Record?).self) { group in
             var iterator = pending.makeIterator()
             for _ in 0..<4 {
@@ -219,6 +221,8 @@ enum ReleaseSource {
                 }
                 if let result { cache[key] = result }
                 else { failures += 1 }
+                completed += 1
+                if completed == 1 || completed.isMultiple(of: 8) { tick() }
                 if let show = iterator.next() {
                     group.addTask { (show.id, await ReleaseSource.fetch(show, addons: addons, now: now)) }
                 }
@@ -293,6 +297,8 @@ enum ReleaseSource {
     }
 
     func deactivate() {
+        // Presenting a full-screen player can hide the shell too.
+        guard viewer != ViewerPrefs.selectedID else { return }
         revision += 1
         scheduleTask?.cancel()
         clearRequests(allProfiles: false)

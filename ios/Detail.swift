@@ -133,6 +133,9 @@ struct Detail: View {
     let title: Title
     var openSources = false
     var episodeID: String? = nil
+    var release: LibraryRelease? = nil
+    @State private var reaction = 0
+    private var reactionKey: String { "reaction." + title.type + "." + title.id }
     @State private var unavailableEpisode = false
     @EnvironmentObject private var profile: Profile
     @State private var episodes = [Episode]()
@@ -278,6 +281,7 @@ struct Detail: View {
             .alert("This episode isn’t available from your metadata add-ons.", isPresented: $unavailableEpisode) {
                 Button("OK") {}
             }
+            .onAppear { reaction = ViewerPrefs.current.integer(forKey: reactionKey) }
             .task { if !metadataReady { await load() } }
             .task(id: request) { if request > 0 { await resolve() } }
             .sheet(isPresented: $showPicker, onDismiss: {
@@ -428,13 +432,24 @@ struct Detail: View {
                     Button("OK") {}
                 }
             ShareLink(item: shareURL, subject: Text(title.name)) { quick("Share", "square.and.arrow.up") }
-            if let id = meta.trailerID {
-                Button { trailerItem = DetailTrailer(id: id) } label: { quick("Trailer", "play.rectangle") }
-            }
+            Menu {
+                Button("Like") { rate(1) }
+                Button("Dislike") { rate(-1) }
+                if reaction != 0 { Button("Clear rating") { rate(0) } }
+            } label: {
+                quick(reaction == 0 ? "Rate" : (reaction > 0 ? "Liked" : "Disliked"),
+                      reaction == 0 ? "hand.thumbsup" : (reaction > 0 ? "hand.thumbsup.fill" : "hand.thumbsdown.fill"))
+            }.accessibilityHint("Only saved for this profile on this device")
             if let episode = suggested {
                 Button { begin(episode) } label: { quick("Sources", "rectangle.stack") }
             }
         }.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    private func rate(_ value: Int) {
+        reaction = value
+        ViewerPrefs.current.set(value, forKey: reactionKey)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
     private var tabBar: some View {
@@ -708,10 +723,14 @@ struct Detail: View {
             return
         }
         failed = episodes.isEmpty
-        season = suggested?.season ?? seasons.first ?? 1
+        // A second provider can use a different ID for the same episode.
+        let target = episodes.first { $0.id == episodeID } ?? release.flatMap { item in
+            episodes.first { $0.season == item.season && $0.number == item.episode }
+        }
+        season = target?.season ?? suggested?.season ?? seasons.first ?? 1
         if openSources {
-            if let episodeID {
-                if let target = episodes.first(where: { $0.id == episodeID }) { begin(target) }
+            if episodeID != nil {
+                if let target { begin(target) }
                 else if !failed { unavailableEpisode = true }
             } else if let target = suggested { begin(target) }
         }

@@ -4,6 +4,7 @@ import UIKit
 final class AppShellState: ObservableObject {
     @Published var tab = 0
     @Published var homeReset = 0
+    @Published var detailDepth = 0
 }
 
 struct AppShell: View {
@@ -26,12 +27,18 @@ struct AppShell: View {
         }
         .environmentObject(shell)
         .environmentObject(tracker)
-        .task(id: ReleaseSyncKey(token: profile.authKey, library: profile.library, phase: phase)) {
+        .task(id: ReleaseSyncKey(token: profile.authKey, library: profile.library, phase: phase, providers: profile.installed.map(\.transportUrl))) {
             guard phase == .active else { return }
             await tracker.refresh(profile: profile)
+            var minutes = 0
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }
+                minutes += 1
                 tracker.tick()
+                if minutes == 60 {
+                    minutes = 0
+                    await tracker.refresh(profile: profile)
+                }
             }
         }
         .onDisappear { tracker.deactivate() }
@@ -41,6 +48,7 @@ struct AppShell: View {
         let token: String?
         let library: [Title]
         let phase: ScenePhase
+        let providers: [String]
     }
 
     private var tabs: some View {
