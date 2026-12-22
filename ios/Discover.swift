@@ -206,7 +206,7 @@ struct DiscoverView: View {
                     LazyVGrid(columns:columns, spacing:8) {
                         let shown = visible
                         ForEach(shown) { meta in
-                            NavigationLink(value:meta.title) {
+                            TitleLink(title: meta.title) {
                                 DiscoverPoster(title:meta.title, rating:meta.rating, year:meta.year,
                                                compact:columnCount >= 5)
                             }

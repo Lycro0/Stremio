@@ -236,7 +236,7 @@ struct LibraryView: View {
                 } else if layout == "list" {
                     LazyVStack(spacing: 10) {
                         ForEach(shown) { entry in
-                            NavigationLink(value: entry.title) { listRow(entry) }
+                            TitleLink(title: entry.title) { listRow(entry) }
                                 .buttonStyle(.plain)
                                 .contextMenu { menu(entry) }
                         }
@@ -245,7 +245,7 @@ struct LibraryView: View {
                 } else {
                     LazyVGrid(columns: columns, spacing: 8) {
                         ForEach(shown) { entry in
-                            NavigationLink(value: entry.title) { poster(entry) }
+                            TitleLink(title: entry.title) { poster(entry) }
                                 .buttonStyle(.plain)
                                 .contextMenu { menu(entry) }
                         }

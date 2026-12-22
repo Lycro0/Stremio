@@ -300,20 +300,7 @@ struct HomeView: View {
         NavigationStack(path: $path) {
             feed
             .toolbar(.hidden, for: .navigationBar)
-            .sheet(isPresented: $activity) {
-                NavigationStack {
-                    List {
-                        Section("Up Next") {
-                            if upNext.isEmpty { Text("You’re all caught up.").foregroundStyle(.secondary) }
-                            ForEach(upNext) { item in
-                                NavigationLink(item.title.name + " · " + item.label) { Detail(title: item.title) }
-                            }
-                        }
-                        Section("Offline") { NavigationLink("Downloads") { DownloadsView() } }
-                    }.navigationTitle("Activity")
-                    .toolbar { Button("Done") { activity = false } }
-                }
-            }
+            .sheet(isPresented: $activity) { NotificationsCalendarView() }
             .sheet(isPresented: $choosingProfile) { ViewerPicker() }
             .sheet(isPresented: $editing, onDismiss: { Task { await reload() } }) {
                 HomeEditSheet(entries: allSections.map { ($0, label($0)) }, layoutJSON: $layoutJSON)
@@ -460,29 +447,7 @@ struct HomeView: View {
     }
 
     private var homeBar: some View {
-        HStack(spacing: 9) {
-            Button { choosingProfile = true } label: {
-                ViewerAvatar(viewer: viewers.active, size: 34)
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(.white.opacity(0.22), lineWidth: 0.75))
-                    .frame(width: 44, height: 44)
-            }.accessibilityLabel("Switch profile, " + viewers.active.name)
-            Text("Home").font(.title2.weight(.bold)).tracking(-0.5)
-                .accessibilityAddTraits(.isHeader)
-            Spacer()
-            RouteButton().frame(width: 40, height: 44).accessibilityLabel("AirPlay")
-            Button { shell.tab = 2 } label: {
-                Image(systemName: "magnifyingglass").frame(width: 40, height: 44)
-            }.accessibilityLabel("Search")
-            Button { activity = true } label: {
-                Image(systemName: "bell").frame(width: 40, height: 44)
-                    .overlay(alignment: .topTrailing) {
-                        if !upNext.isEmpty { Circle().fill(homeAccent).frame(width: 7, height: 7).padding(7) }
-                    }
-            }.accessibilityLabel("Activity and downloads")
-        }
-        .font(.title3.weight(.medium)).foregroundColor(.white).buttonStyle(.plain)
-        .padding(.horizontal, gutter).padding(.vertical, 3)
+        HomeHeaderView(tab: $shell.tab, choosingProfile: $choosingProfile, notifications: $activity, gutter: gutter)
     }
 
     private func chip(_ label: String, active: Bool, action: @escaping () -> Void) -> some View {
@@ -628,7 +593,7 @@ struct HomeView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 8) {
                     ForEach(titles) { title in
-                        NavigationLink(value: title) { HomePosterCard(title: title) }.buttonStyle(.plain)
+                        TitleLink(title: title) { HomePosterCard(title: title) }.buttonStyle(.plain)
                     }
                 }.padding(.horizontal, gutter)
             }
@@ -645,11 +610,11 @@ struct HomeView: View {
                 LazyHStack(spacing: CinemaLayout.resumeGap) {
                     ForEach(items) { item in
                         VStack(spacing: 0) {
-                            NavigationLink { Detail(title: item.title, openSources: true) } label: {
+                            TitleLink(title: item.title, openSources: true) {
                                 HomeResumeCard(item: item)
                             }.buttonStyle(.plain)
                             HStack(spacing: 0) {
-                                NavigationLink(value: item.title) {
+                                TitleLink(title: item.title) {
                                     Image(systemName: "info.circle").frame(width: 52, height: 44)
                                 }.accessibilityLabel("Details for " + item.title.name)
                                 Menu {
@@ -701,7 +666,7 @@ struct HomeView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 8) {
                     ForEach(added.filter { matches($0.title) }) { entry in
-                        NavigationLink(value: entry.title) { HomePosterCard(title: entry.title) }.buttonStyle(.plain)
+                        TitleLink(title: entry.title) { HomePosterCard(title: entry.title) }.buttonStyle(.plain)
                     }
                 }.padding(.horizontal, gutter)
             }
@@ -748,7 +713,7 @@ struct HomeView: View {
                         Text(row.failed ? "Couldn’t load this collection. Pull down to retry." : "This collection is empty.").font(.subheadline).foregroundStyle(.secondary).frame(height: 40)
                     }
                     ForEach(cards, id: \.offset) { index, title in
-                        NavigationLink(value: title) {
+                        TitleLink(title: title) {
                             HStack(alignment: .bottom, spacing: -9) {
                                 if ranked {
                                     RankNumber(value: index + 1)
@@ -896,7 +861,7 @@ fileprivate struct HomeCatalogGrid: View {
             if !loading && !failed && titles.isEmpty && !hasMore { Text("This collection is empty.").foregroundStyle(.secondary).padding() }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], spacing: 8) {
                 ForEach(titles) { title in
-                    NavigationLink(value: title) { HomePosterCard(title: title, width: nil) }.buttonStyle(.plain)
+                    TitleLink(title: title) { HomePosterCard(title: title, width: nil) }.buttonStyle(.plain)
                 }
             }.padding()
             if loading { ProgressView().padding() }
@@ -1037,7 +1002,7 @@ fileprivate struct HomeHeroCard: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            NavigationLink(value: title) {
+            TitleLink(title: title) {
                 NetflixTheme.surface.overlay { artwork }.clipped().contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel(Text(title.name))
             CinemaGradient.scrim.allowsHitTesting(false)
@@ -1055,9 +1020,7 @@ fileprivate struct HomeHeroCard: View {
                 Text(info).font(CinemaType.metadata).foregroundColor(.white)
                     .lineLimit(1).minimumScaleFactor(0.76).allowsHitTesting(false)
                 HStack(spacing: 9) {
-                    NavigationLink {
-                        Detail(title: title, openSources: true)
-                    } label: {
+                    TitleLink(title: title, openSources: true) {
                         Label("Play", systemImage: "play.fill")
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .background(.white, in: RoundedRectangle(cornerRadius: CinemaLayout.action))
@@ -1077,7 +1040,7 @@ fileprivate struct HomeHeroCard: View {
                         .accessibilityLabel(saved.contains(title.id) ? "Remove from My List" : "Add to My List")
                         .alert("Couldn’t update My List", isPresented: $failed) { Button("OK") {} }
                     } else {
-                        NavigationLink(value: title) {
+                        TitleLink(title: title) {
                             Label("Details", systemImage: "info.circle").frame(maxWidth: .infinity, minHeight: 44)
                                 .background(NetflixTheme.secondaryAction, in: RoundedRectangle(cornerRadius: 6))
                                 .foregroundColor(.white)

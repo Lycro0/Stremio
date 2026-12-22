@@ -147,7 +147,7 @@ struct SearchView: View {
                 if !suggestions.isEmpty {
                     Section("Popular now") {
                         ForEach(suggestions) { title in
-                            NavigationLink(value: title) {
+                            TitleLink(title: title) {
                                 HStack(spacing: 14) {
                                     AsyncImage(url: title.poster) { image in
                                         image.resizable().scaledToFill()
@@ -188,7 +188,7 @@ struct SearchView: View {
                         }
                     } else {
                         ForEach(row.titles) { title in
-                            NavigationLink(value: title) { posterCell(title) }
+                            TitleLink(title: title) { posterCell(title) }
                                 .buttonStyle(.plain)
                                 .simultaneousGesture(TapGesture().onEnded { remember(submitted); fieldFocused = false })
                         }

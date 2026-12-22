@@ -37,6 +37,8 @@ targets:
       - path: Motion
       - path: Features/Home
       - path: Features/Clips
+      - path: Features/Detail
+      - path: Features/Releases
     dependencies:
       - package: KSPlayer
         product: KSPlayer

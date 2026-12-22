@@ -7,6 +7,9 @@ final class AppShellState: ObservableObject {
 }
 
 struct AppShell: View {
+    @EnvironmentObject private var profile: Profile
+    @Environment(\.scenePhase) private var phase
+    @StateObject private var tracker = LibraryReleaseTracker()
     @StateObject private var shell = AppShellState()
     @EnvironmentObject private var viewers: ViewerDirectory
     @Environment(\.accessibilityReduceTransparency) private var opaque
@@ -14,13 +17,42 @@ struct AppShell: View {
     private let symbols = ["house", "play.rectangle.on.rectangle", "magnifyingglass"]
 
     var body: some View {
+        VStack(spacing: 0) {
+            tabs
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if shell.tab != 1 { capsule }
+                }
+            if shell.tab == 1 { capsule }
+        }
+        .environmentObject(shell)
+        .environmentObject(tracker)
+        .task(id: ReleaseSyncKey(token: profile.authKey, library: profile.library, phase: phase)) {
+            guard phase == .active else { return }
+            await tracker.refresh(profile: profile)
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }
+                tracker.tick()
+            }
+        }
+        .onDisappear { tracker.deactivate() }
+    }
+
+    private struct ReleaseSyncKey: Equatable {
+        let token: String?
+        let library: [Title]
+        let phase: ScenePhase
+    }
+
+    private var tabs: some View {
         TabView(selection: $shell.tab) {
             HomeView().toolbar(.hidden, for: .tabBar).tag(0)
             ClipsFeed().toolbar(.hidden, for: .tabBar).tag(1)
             SearchView().toolbar(.hidden, for: .tabBar).tag(2)
             MyStremio().toolbar(.hidden, for: .tabBar).tag(3)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+    }
+
+    private var capsule: some View {
             HStack(spacing: 0) {
                 ForEach(labels.indices, id: \.self) { tab in item(tab) }
             }
@@ -32,8 +64,6 @@ struct AppShell: View {
             .padding(.horizontal, 16).padding(.vertical, 4)
             .frame(maxWidth: .infinity)
             .dynamicTypeSize(...DynamicTypeSize.large)
-        }
-        .environmentObject(shell)
     }
 
     private func item(_ index: Int) -> some View {
@@ -68,6 +98,7 @@ private struct MyStremio: View {
     @State private var profiles = false
     @State private var settings = false
     @State private var discover = false
+    @State private var calendar = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -75,7 +106,10 @@ private struct MyStremio: View {
                 Button { discover = true } label: {
                     Image(systemName: "safari").frame(width: 44, height: 44)
                 }.accessibilityLabel("Discover")
-                Spacer()
+                Button { calendar = true } label: {
+                    Image(systemName: "calendar").frame(width: 44, height: 44)
+                }.accessibilityLabel("Release calendar")
+                Spacer(minLength: 0)
                 Button { profiles = true } label: {
                     HStack(spacing: 8) {
                         ViewerAvatar(viewer: viewers.active, size: 32)
@@ -91,6 +125,7 @@ private struct MyStremio: View {
             LibraryView()
         }
         .background(Color.black.ignoresSafeArea())
+        .sheet(isPresented: $calendar) { NotificationsCalendarView(showCalendar: true) }
         .sheet(isPresented: $profiles) { ViewerPicker() }
         .sheet(isPresented: $settings) { SettingsView().presentationDragIndicator(.visible) }
         .sheet(isPresented: $discover) { DiscoverView().presentationDragIndicator(.visible) }

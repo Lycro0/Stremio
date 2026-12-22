@@ -1,0 +1,55 @@
+import SwiftUI
+
+/// Each visible occurrence owns a distinct transition source, even when a
+/// title appears in multiple shelves. The system owns interactive dismissal.
+struct TitleLink<Label: View>: View {
+    let title: Title
+    var openSources = false
+    var episodeID: String? = nil
+    var onPresentation: ((Bool) -> Void)? = nil
+    @ViewBuilder var label: () -> Label
+    @State private var presented = false
+    @Namespace private var scope
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+            presented = true
+        } label: {
+            if #available(iOS 18.0, *), !reduceMotion {
+                label().matchedTransitionSource(id: title.id, in: scope)
+            } else {
+                label()
+            }
+        }
+        .buttonStyle(.plain)
+        .onChange(of: presented) { onPresentation?($0) }
+        .sheet(isPresented: $presented) {
+            if #available(iOS 18.0, *), !reduceMotion {
+                sheetContent.navigationTransition(.zoom(sourceID: title.id, in: scope))
+            } else {
+                sheetContent
+            }
+        }
+    }
+
+    private var sheetContent: some View {
+        NavigationStack {
+            Detail(title: title, openSources: openSources, episodeID: episodeID)
+        }
+        .presentationDragIndicator(.visible)
+        .tint(.white)
+        .modifier(TitleSheetStyle())
+    }
+}
+
+private struct TitleSheetStyle: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 16.4, *) {
+            content.presentationCornerRadius(CinemaLayout.sheet)
+                .presentationBackground(NetflixTheme.surface)
+                .presentationContentInteraction(.scrolls)
+        } else { content }
+    }
+}
