@@ -105,7 +105,7 @@ enum DiscoverLibrary {
             ["authKey":key, "collection":"libraryItem", "ids":[], "all":true]) as? [API.Object]) ?? []
     }
 
-    static func add(_ title: Title, key: String) async throws {
+    static func add(_ title: Title, key: String, removing: Bool = false) async throws {
         let now = stamp()
         let found = try await API.account("datastoreGet",
             ["authKey":key, "collection":"libraryItem", "ids":[title.id], "all":false]) as? [API.Object]
@@ -119,7 +119,7 @@ enum DiscoverLibrary {
                 "noNotif": false
             ] as API.Object
         ]
-        item["removed"] = false
+        item["removed"] = removing
         item["temp"] = false
         item["_mtime"] = now
         _ = try await API.account("datastorePut",

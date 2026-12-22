@@ -152,6 +152,7 @@ private enum DetailProgress {
 
 struct Detail: View {
     let title: Title
+    var openSources = false
     @EnvironmentObject private var profile: Profile
     @Environment(\.openURL) private var openURL
     @State private var episodes = [Episode]()
@@ -304,6 +305,12 @@ struct Detail: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 40)
             }
+        }
+        .onChange(of: loading) { busy in
+            guard openSources, !busy, let episode = suggested else { return }
+            if isSeries { season = episode.season }
+            select(episode)
+            DispatchQueue.main.async { withAnimation { proxy.scrollTo("stream-target", anchor: .top) } }
         }
         }
         .background(Color.black.ignoresSafeArea())

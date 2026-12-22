@@ -3,7 +3,7 @@ import UIKit
 import PhotosUI
 import ImageIO
 
-private let profileRed = Color(red: 207.0/255, green: 16.0/255, blue: 43.0/255)
+private let profileRed = NetflixTheme.accent
 
 extension ViewerPrefs {
     static func session(_ id: String) -> SessionStore {
@@ -84,7 +84,7 @@ struct ViewerAvatar: View {
         }
         .foregroundStyle(.white)
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: size * 0.19, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: min(8, size * 0.19), style: .continuous))
         .accessibilityHidden(true)
     }
 }
@@ -92,6 +92,10 @@ struct ViewerAvatar: View {
 struct ViewerPicker: View {
     @EnvironmentObject private var viewers: ViewerDirectory
     @Environment(\.dismiss) private var dismiss
+    let didSelect: (() -> Void)?
+    init(didSelect: (() -> Void)? = nil) { self.didSelect = didSelect }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var selected: String?
     @State private var edit = false
     @State private var draft: Viewer?
     @State private var unlocked = false
@@ -109,52 +113,84 @@ struct ViewerPicker: View {
         }
     }
 
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 28) {
-                    Text(edit ? "Edit profiles" : "Who’s watching?")
-                        .font(.title.bold()).padding(.top, 20)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 116, maximum: 156), spacing: 16)], spacing: 24) {
-                        ForEach(viewers.people) { viewer in
-                            Button {
-                                if edit { draft = viewer }
-                                else { viewers.select(viewer); dismiss() }
-                            } label: {
-                                VStack(spacing: 10) {
-                                    ViewerAvatar(viewer: viewer, size: 94)
-                                        .overlay(RoundedRectangle(cornerRadius: 18)
-                                            .stroke(viewer.id == viewers.active.id ? profileRed : .clear, lineWidth: 3))
-                                        .overlay(alignment: .bottomTrailing) {
-                                            if edit {
-                                                Image(systemName: "pencil").padding(8).background(.black, in: Circle())
-                                            }
-                                        }
-                                    Text(viewer.name).font(.headline).lineLimit(1)
+    private func choose(_ viewer: Viewer) {
+        guard selected == nil else { return }
+        if edit { draft = viewer; return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
+            selected = viewer.id
+        }
+        Task { @MainActor in
+            if !reduceMotion { try? await Task.sleep(nanoseconds: 220_000_000) }
+            viewers.select(viewer)
+            if let didSelect { didSelect() } else { dismiss() }
+        }
+    }
+
+    private var grid: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(120)), count: 2), spacing: 26) {
+            ForEach(viewers.people) { viewer in
+                Button { choose(viewer) } label: {
+                    VStack(spacing: 10) {
+                        ViewerAvatar(viewer: viewer, size: 108)
+                            .overlay(RoundedRectangle(cornerRadius: 8)
+                                .stroke(viewer.id == viewers.active.id ? profileRed : .clear, lineWidth: 2))
+                            .overlay(alignment: .bottomTrailing) {
+                                if edit {
+                                    Image(systemName: "pencil").padding(8).background(.black, in: Circle())
                                 }
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(viewer.id == viewers.active.id ? .isSelected : [])
-                        }
-                        Button { manage(new: true) } label: {
-                            VStack(spacing: 10) {
-                                Image(systemName: "plus").font(.largeTitle)
-                                    .frame(width: 94, height: 94)
-                                    .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 18))
-                                Text("Add profile").font(.headline)
-                            }
-                        }.buttonStyle(.plain)
+                        Text(viewer.name).lineLimit(1).minimumScaleFactor(0.75)
                     }
-                    Button(edit ? "Done editing" : "Manage profiles") { manage(new: false) }
-                        .buttonStyle(.bordered).tint(.white)
-                    Text("Each profile keeps its own settings, favourites and sign-in on this iPhone. Sign in under Settings to sync a library. Profiles using the same account share cloud history and add-ons. Downloads, servers and parental controls are shared on this device.")
-                        .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                        .frame(maxWidth: 440)
-                }.padding(20).frame(maxWidth: 560).frame(maxWidth: .infinity)
+                }
+                .scaleEffect(selected == viewer.id && !reduceMotion ? 1.12 : 1)
+                .opacity(selected == nil || selected == viewer.id ? 1 : 0)
+                .accessibilityAddTraits(viewer.id == viewers.active.id ? .isSelected : [])
+            }
+            Button { manage(new: true) } label: {
+                VStack(spacing: 10) {
+                    Image(systemName: "plus").font(.largeTitle)
+                        .frame(width: 108, height: 108)
+                        .overlay(RoundedRectangle(cornerRadius: 8)
+                            .stroke(.white.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+                    Text("Add Profile")
+                }
+            }.opacity(selected == nil ? 1 : 0)
+        }.buttonStyle(.plain).font(.system(size: 13, weight: .medium))
+    }
+
+    var body: some View {
+        NavigationStack {
+            GeometryReader { bounds in
+                ScrollView {
+                    VStack(spacing: 28) {
+                        Text(edit ? "Edit profiles" : "Who’s watching?")
+                            .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                        grid
+                        if edit {
+                            Text("Each profile has separate settings, favourites and sign-in. Profiles on the same account share cloud history and add-ons. Downloads, servers and parental controls are shared on this device.")
+                                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                                .frame(maxWidth: 440)
+                        }
+                    }.padding(20).frame(maxWidth: .infinity, minHeight: bounds.size.height)
+                }
             }
             .background(Color.black.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Close") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text("STREMIO").font(.system(size: 21, weight: .black)).tracking(1).foregroundColor(profileRed)
+                }
+                if didSelect == nil {
+                    ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.tint(.white) }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button { manage(new: false) } label: {
+                        Label(edit ? "Done" : "Edit profiles", systemImage: edit ? "checkmark" : "pencil")
+                    }.tint(.white)
+                }
+            }
+            .disabled(selected != nil)
             .sheet(item: $draft) { viewer in
                 ViewerEditor(draft: viewer).environmentObject(viewers)
             }
@@ -254,6 +290,7 @@ private struct ViewerEditor: View {
                     Button("Save") {
                         draft.name = clean
                         viewers.save(draft)
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
                         dismiss()
                     }.disabled(loading || clean.isEmpty || duplicate)
                 }

@@ -9,6 +9,8 @@ swiftc -swift-version 5 -parse-as-library ios/API.swift ios/Addon.swift ios/test
 ./catalog-tests
 swiftc -swift-version 5 -parse-as-library ios/ViewerIdentity.swift ios/tests/ViewerTests.swift -o viewer-tests
 ./viewer-tests
+swiftc -swift-version 5 -parse-as-library ios/API.swift ios/Addon.swift ios/StremioCore/*.swift ios/tests/CoreTests.swift -o core-tests
+./core-tests
 # Some macOS runner images provide a metal stub without the compiler.
 if ! xcrun -sdk iphoneos metal --version >/dev/null 2>&1; then
   xcodebuild -downloadComponent MetalToolchain

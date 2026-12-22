@@ -31,17 +31,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     private var profile: Profile { viewers.session }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var launching = true
-    @State private var pickViewer = false
+    @State private var pickViewer = true
     @State private var openedFile: Source?
 
     init() {
-        let tab = UITabBarAppearance()
-        tab.configureWithOpaqueBackground()
-        tab.backgroundColor = .black
-        tab.shadowColor = UIColor(white: 1, alpha: 0.08)
-        UITabBar.appearance().standardAppearance = tab
-        UITabBar.appearance().scrollEdgeAppearance = tab
-
         let nav = UINavigationBarAppearance()
         nav.configureWithOpaqueBackground()
         nav.backgroundColor = .black
@@ -56,19 +49,26 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     private func finishOpening() {
         guard launching else { return }
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) { launching = false }
-        if viewers.people.count > 1 && openedFile == nil { pickViewer = true }
+        if openedFile != nil { pickViewer = false }
     }
 
     var body: some Scene {
         WindowGroup {
-            TabView {
-                HomeView().tabItem { Label("Home", systemImage: "house.fill") }
-                DiscoverView().tabItem { Label("Discover", systemImage: "safari.fill") }
-                LibraryView().tabItem { Label("Library", systemImage: "books.vertical.fill") }
-                SearchView().tabItem { Label("Search", systemImage: "magnifyingglass") }
-                SettingsView().tabItem { Label("My stremio", systemImage: "person.crop.square.fill") }
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if !launching {
+                    if pickViewer {
+                        ViewerPicker(didSelect: {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) { pickViewer = false }
+                        })
+                        .transition(.opacity)
+                    } else {
+                        AppShell()
+                            .id(viewers.active.id)
+                            .transition(.opacity)
+                    }
+                }
             }
-            .id(viewers.active.id)
             .defaultAppStorage(viewers.defaults)
             .accessibilityHidden(launching)
             .overlay {
@@ -83,13 +83,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                         }
                 }
             }
-            .fullScreenCover(isPresented: $pickViewer) { ViewerPicker() }
             .onChange(of: viewers.active.id) { _ in discord.sharingChanged() }
             .environmentObject(viewers)
             .environmentObject(profile)
             .environmentObject(discord)
             .preferredColorScheme(.dark)
-            .tint(Color(red: 207.0/255, green: 16.0/255, blue: 43.0/255))
+            .tint(NetflixTheme.accent)
             .background(Color.black.ignoresSafeArea())
             .onOpenURL { url in
                 if url.isFileURL {
@@ -123,7 +122,7 @@ private struct OpeningCard: View {
                 Text("STREMIO")
                     .font(.system(size: min(82, width * 0.129), weight: .black))
                     .tracking(revealed ? 3 : 0)
-                    .foregroundColor(Color(red: 207.0/255, green: 16.0/255, blue: 43.0/255))
+                    .foregroundColor(NetflixTheme.accent)
                     .scaleEffect(revealed ? 1 : 0.93)
                 VStack {
                     Spacer()
