@@ -62,6 +62,5 @@ for bin in "$app/StremioOLED" "$app"/Frameworks/*.framework/*; do
   done < <(otool -L "$bin" | awk 'NR>1 && $1 ~ /^@rpath\// {print $1}')
 done
 test "$missing" = 0
-test -s "$app/Cathedral.jpg"
 zip -qr stremio.ipa Payload
 unzip -t stremio.ipa

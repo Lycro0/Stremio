@@ -3065,23 +3065,16 @@ export component MainWindow inherits Window {
         background: #000000;
         opacity: root.opening-visible ? 1 : 0;
         animate opacity { duration: 230ms; easing: ease-out; }
-        Image {
-            width: parent.width;
-            height: parent.height;
-            source: @image-url("assets/images/cathedral.jpg");
-            image-fit: cover;
-        }
         Text {
             width: parent.width;
             height: parent.height;
             text: "STREMIO";
-            font-family: "Georgia";
             font-size: min(9 * root.ui-unit, parent.width * 0.077);
             font-weight: 900;
             letter-spacing: 3px;
             horizontal-alignment: center;
             vertical-alignment: center;
-            color: #e80b21;
+            color: #cf102b;
         }
         Text {
             width: parent.width;

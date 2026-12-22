@@ -120,18 +120,10 @@ private struct OpeningCard: View {
             let width = bounds.size.width
             ZStack {
                 Color.black
-                Image("Cathedral.jpg")
-                    .resizable().scaledToFill()
-                    .frame(width: width, height: bounds.size.height)
-                    .clipped()
-                    .opacity(0.88)
-                LinearGradient(colors: [.black.opacity(0.08), .clear, .black.opacity(0.7)],
-                               startPoint: .top, endPoint: .bottom)
                 Text("STREMIO")
-                    .font(.system(size: min(82, width * 0.129), weight: .black, design: .serif))
+                    .font(.system(size: min(82, width * 0.129), weight: .black))
                     .tracking(revealed ? 3 : 0)
-                    .foregroundColor(Color(red: 0.91, green: 0.045, blue: 0.13))
-                    .shadow(color: .black, radius: 8)
+                    .foregroundColor(Color(red: 207.0/255, green: 16.0/255, blue: 43.0/255))
                     .scaleEffect(revealed ? 1 : 0.93)
                 VStack {
                     Spacer()

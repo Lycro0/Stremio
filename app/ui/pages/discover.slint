@@ -138,7 +138,7 @@ export component DiscoverPage inherits Rectangle {
 
                     SelectField {
                         unit: root.unit;
-                        field-width: max(6 * root.unit, min(15 * root.unit, (catalog.width - (root.can-browse-all ? 21 : 16) * root.unit) / 3));
+                        field-width: max(6 * root.unit, min(15 * root.unit, (root.width - (root.preview-visible ? root.preview-panel-width : 0px) - (root.can-browse-all ? 21 : 16) * root.unit) / 3));
                         value: root.active-type;
                         placeholder: @tr("Type");
                         options: root.available-types;
@@ -156,7 +156,7 @@ export component DiscoverPage inherits Rectangle {
 
                     SelectField {
                         unit: root.unit;
-                        field-width: max(6 * root.unit, min(15 * root.unit, (catalog.width - (root.can-browse-all ? 21 : 16) * root.unit) / 3));
+                        field-width: max(6 * root.unit, min(15 * root.unit, (root.width - (root.preview-visible ? root.preview-panel-width : 0px) - (root.can-browse-all ? 21 : 16) * root.unit) / 3));
                         value: root.active-catalog;
                         placeholder: @tr("Catalog");
                         options: root.available-catalogs;
@@ -174,7 +174,7 @@ export component DiscoverPage inherits Rectangle {
 
                     SelectField {
                         unit: root.unit;
-                        field-width: max(6 * root.unit, min(15 * root.unit, (catalog.width - (root.can-browse-all ? 21 : 16) * root.unit) / 3));
+                        field-width: max(6 * root.unit, min(15 * root.unit, (root.width - (root.preview-visible ? root.preview-panel-width : 0px) - (root.can-browse-all ? 21 : 16) * root.unit) / 3));
                         value: root.active-genre;
                         placeholder: @tr("Genre");
                         options: root.available-genres;
