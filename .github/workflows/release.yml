@@ -1,8 +1,10 @@
 
-name: Windows OLED release
+name: stremio for Windows
 
 on:
   push:
+    branches: [main]
+    paths: [".github/windows-version"]
     tags: ["v*"]
 
 env:
@@ -106,9 +108,19 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: windows-installer
+      - uses: actions/checkout@v4
+        with:
+          path: source
+          persist-credentials: false
       - name: Publish Windows installer and checksums
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum *.exe *.zip > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Stremio Native OLED $GITHUB_REF_NAME" --notes "Unofficial Windows x64 build by Lycro0. Includes OLED Red and playback-synced Discord activity. Run StremioSetup to update your existing Stremio Native installation. Requires AVX2. Installer is unsigned." *.exe *.zip SHA256SUMS.txt
+          tag="$GITHUB_REF_NAME"
+          if [[ "$GITHUB_REF_TYPE" == branch ]]; then
+            tag=$(cat source/.github/windows-version)
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          fi
+          test -s "StremioSetup-$tag-x64.exe"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "stremio $tag" --notes "Unofficial Windows x64 build by Lycro0. Includes OLED Red and playback-synced Discord activity. Run StremioSetup to update your existing stremio installation. Requires AVX2. Installer is unsigned." *.exe *.zip SHA256SUMS.txt
