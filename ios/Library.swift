@@ -74,27 +74,12 @@ fileprivate enum LibStore {
     }
 
     static func remove(_ entry: LibEntry, key: ViewerLibrary) async throws {
-        var item = entry.raw
-        item["removed"] = true
-        item["_mtime"] = stamp()
-        _ = try await key.put(item)
+        try await key.mutate(LibraryMutation(id:entry.id,name:entry.title.name,type:entry.title.type,action:.membership(false)))
     }
 
     /// Same state fields Player.swift writes when it flags an item as watched.
     static func setWatched(_ entry: LibEntry, _ watched: Bool, key: ViewerLibrary) async throws {
-        var item = entry.raw
-        var state = item["state"] as? API.Object ?? [:]
-        if watched {
-            state["flaggedWatched"] = Int64(1)
-            state["timesWatched"] = Int64(max(entry.timesWatched, 0) + 1)
-            state["timeOffset"] = Int64(0)
-        } else {
-            state["flaggedWatched"] = Int64(0)
-            state["timesWatched"] = Int64(0)
-        }
-        item["state"] = state
-        item["_mtime"] = stamp()
-        _ = try await key.put(item)
+        try await key.mutate(LibraryMutation(id:entry.id,name:entry.title.name,type:entry.title.type,action:.watched(watched)))
     }
 }
 

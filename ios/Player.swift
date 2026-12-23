@@ -92,37 +92,9 @@ fileprivate final class StremioSync {
         let shouldFlag = !flagged && (finished || time / duration > 0.9)
         if shouldFlag { flagged = true }
         let key = destination, id = libItemID, type = libItemType, name = libItemName, video = videoID
-        Task.detached {
-            let now = Self.iso(Date())
-            let found = try? await key.items(id: id)
-            var item: API.Object = found?.first ?? [
-                "_id": id, "name": name, "type": type, "poster": NSNull(), "posterShape": "poster",
-                "removed": true, "temp": true, "_ctime": now, "behaviorHints": API.Object()
-            ]
-            var state = item["state"] as? API.Object ?? [
-                "lastWatched": now, "timeWatched": Int64(0), "timeOffset": Int64(0), "overallTimeWatched": Int64(0),
-                "timesWatched": Int64(0), "flaggedWatched": Int64(0), "duration": Int64(0), "watched": NSNull(),
-                "noNotif": false
-            ]
-            if (state["video_id"] as? String) != video {
-                state["timeWatched"] = Int64(0)
-                state["flaggedWatched"] = Int64(0)
-            }
-            let delta = Self.ms(watchedDelta)
-            state["video_id"] = video
-            state["lastWatched"] = now
-            state["timeOffset"] = finished ? Int64(0) : Self.ms(time)
-            state["duration"] = Self.ms(duration)
-            state["timeWatched"] = Self.int64(state["timeWatched"]) + delta
-            state["overallTimeWatched"] = Self.int64(state["overallTimeWatched"]) + delta
-            if shouldFlag {
-                state["flaggedWatched"] = Int64(1)
-                state["timesWatched"] = Self.int64(state["timesWatched"]) + 1
-            }
-            item["state"] = state
-            item["_mtime"] = now
-            _ = try? await key.put(item)
-        }
+        let mutation = LibraryMutation(id:id,name:name,type:type,
+            action:.progress(video, finished ? 0 : Self.ms(time), Self.ms(duration), Self.ms(watchedDelta),shouldFlag))
+        Task { try? await key.mutate(mutation) }
     }
 }
 
