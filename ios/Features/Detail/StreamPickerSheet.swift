@@ -10,11 +10,18 @@ struct DetailStreamGroup: Identifiable {
 /// Only the caller owns playback. Wait for this sheet to finish dismissing before presenting Cinema.
 struct StreamPickerSheet: View {
     let videoID: String
+    let parentID: String
+    let mediaType: String
+    let showName: String
     let title: String
     let poster: URL?
     let signedIn: Bool
     let resolving: Bool
     let groups: [DetailStreamGroup]
+    let providerNames: [String]
+    let outcomes: [Int: ProviderOutcome]
+    @State private var showProgress = false
+    @State private var showCount = false
     let retry: () -> Void
     let choose: (Source) -> Void
     @ObservedObject private var downloads = DownloadManager.shared
@@ -48,14 +55,7 @@ struct StreamPickerSheet: View {
                     } else {
                         Toggle("Play the top result automatically", isOn: $autoBest)
                             .font(.subheadline).tint(NetflixTheme.accent).padding(.vertical, 6)
-                        if resolving {
-                            ProgressView("Finding streams…").tint(NetflixTheme.accent)
-                                .frame(maxWidth: .infinity).padding()
-                        } else if groups.isEmpty {
-                            Text("No playable streams returned. Check your add-ons or try another episode.")
-                                .foregroundStyle(NetflixTheme.secondary)
-                            Button("Try again", action: retry).padding(.vertical)
-                        }
+                        providerStatus
                         if groups.count > 1 { addonChips }
                         ForEach(groups.filter { addonFilter == nil || $0.order == addonFilter }) { group in
                             Text(group.addon).font(.headline).padding(.top, 6).accessibilityAddTraits(.isHeader)
@@ -72,8 +72,50 @@ struct StreamPickerSheet: View {
         .onChange(of: groups.map(\.order)) { orders in
             if let addonFilter, !orders.contains(addonFilter) { self.addonFilter = nil }
         }
+        .task(id: resolving) {
+            showProgress = false
+            showCount = false
+            guard resolving else { return }
+            do {
+                try await Task.sleep(nanoseconds: 150_000_000)
+                showProgress = true
+                try await Task.sleep(nanoseconds: 1_850_000_000)
+                showCount = true
+            } catch { return }
+        }
         .presentationDragIndicator(.visible)
         .presentationDetents([.medium, .large])
+    }
+
+    @ViewBuilder private var providerStatus: some View {
+        if providerNames.isEmpty {
+            Text("No compatible stream add-ons for this title. Check My stremio → Add-ons.")
+                .foregroundStyle(NetflixTheme.secondary)
+        } else {
+            if resolving && showProgress {
+                ProgressView(showCount ? "Checked \(outcomes.count) of \(providerNames.count)" : "Finding streams…")
+                    .tint(NetflixTheme.accent).frame(maxWidth: .infinity).padding()
+            } else if !resolving && groups.isEmpty {
+                Text(outcomes.values.contains(where: \.retryable)
+                     ? "Some providers couldn’t finish. No playable links yet."
+                     : "No compatible links for this \(mediaType == "series" ? "episode" : "movie").")
+                    .foregroundStyle(NetflixTheme.secondary)
+            }
+            if !outcomes.isEmpty {
+                DisclosureGroup("Providers checked · \(outcomes.count)/\(providerNames.count)") {
+                    ForEach(providerNames.indices, id: \.self) { index in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(providerNames[index]).font(.subheadline.bold())
+                            Text(outcomes[index]?.summary ?? "Checking…")
+                                .font(.footnote).foregroundStyle(NetflixTheme.secondary)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+                    }
+                }.tint(.white)
+            }
+            if !resolving && outcomes.values.contains(where: \.retryable) {
+                Button("Retry failed providers", action: retry).frame(minHeight: 44)
+            }
+        }
     }
 
     private var addonChips: some View {
@@ -124,7 +166,7 @@ struct StreamPickerSheet: View {
     private func downloadButton(_ source: Source) -> some View {
         let state = downloads.state(for: videoID)
         return Button {
-            downloads.download(url: source.url, id: videoID, title: title, poster: poster)
+            downloads.download(url: source.url, id: videoID, title: title, poster: poster, parentID: parentID, mediaType: mediaType, showName: showName)
         } label: {
             Group {
                 switch state {

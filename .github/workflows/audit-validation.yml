@@ -9,11 +9,15 @@ permissions:
 jobs:
   iphone:
     # arm64 macOS runners are capacity-constrained; Intel builds iOS arm64 fine.
-    runs-on: macos-26-intel
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - run: xcodebuild -version
       - run: echo "IOS_BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 18))" >> "$GITHUB_ENV"
-      - run: bash ios/build.sh
+      - name: Build and test
+        run: |
+          set -o pipefail
+          bash ios/build.sh 2>&1 | tee "$RUNNER_TEMP/build.log" | grep -Ev '^    (/|cd |export )|^(SwiftCompile|SwiftDriver|CompileC|Copy|Process|Extract|Ld |Touch|Register|    cd )' || { tail -50 "$RUNNER_TEMP/build.log"; exit 1; }
+          grep -Ei 'warning:|error:|passed| PASS|BUILD SUCCEEDED' "$RUNNER_TEMP/build.log" || true

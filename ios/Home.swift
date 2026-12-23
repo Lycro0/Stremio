@@ -7,7 +7,10 @@ fileprivate struct HomeResume: Identifiable {
     let title: Title
     let progress: Double
     let watched: Date
-    let label: String
+    var label: String
+    var targetID: String?
+    var checked = false
+    var canOpen: Bool { title.type != "series" || targetID != nil }
     let raw: API.Object
     let upNext: Bool          // finished the last episode of a series: next one is up
     var id: String { title.id }
@@ -20,16 +23,20 @@ fileprivate struct HomeResume: Identifiable {
         let offset = HomeResume.number(state["timeOffset"])
         let duration = HomeResume.number(state["duration"])
         let video = state["video_id"] as? String ?? ""
-        guard offset > 0 || (title.type == "series" && !video.isEmpty && video != title.id) else { return nil }
+        let completed = EpisodeIdentityResolver.completed(offset: offset,
+            flagged: HomeResume.number(state["flaggedWatched"]) > 0,
+            local: ViewerPrefs.current.object(forKey: "watched." + video) as? Bool)
+        guard offset > 0 || (completed && title.type == "series" && !video.isEmpty && video != title.id) else { return nil }
         self.title = title
         raw = obj
         upNext = title.type == "series" && offset <= 0 && !video.isEmpty && video != title.id
         progress = duration > 0 ? min(max(offset / duration, 0), 1) : 0
         let stamp = state["lastWatched"] as? String ?? obj["_mtime"] as? String ?? ""
         watched = HomeResume.date(stamp) ?? .distantPast
-        let parts = video.split(separator: ":")
-        if title.type == "series", parts.count >= 3, let s = Int(parts[parts.count - 2]), let e = Int(parts[parts.count - 1]) {
-            label = upNext ? "Next: S\(s) E\(e + 1)" : "S\(s) E\(e)"
+        if title.type == "series" {
+            let coord = EpisodeIdentityResolver.coordinates(parent: title.id, videoID: video)
+            targetID = !upNext && coord != nil ? video : nil
+            label = upNext ? "Choose episode" : (coord?.label ?? "Choose episode")
         } else if duration > offset, duration > 0 {
             label = "\(Int((duration - offset) / 60000)) min left"
         } else { label = "" }
@@ -296,7 +303,7 @@ struct HomeView: View {
                 guard shell.tab == 0, shell.detailDepth == 0, path.isEmpty, !activity, !pickingGenre, !reduceMotion, !voiceOver, !editing, !choosingProfile, heroItems.count > 1, Date().timeIntervalSince(heroTouched) >= 5 else { return }
                 withAnimation(.easeInOut(duration: 0.5)) { heroIndex = (heroIndex + 1) % heroItems.count }
             }
-            .navigationDestination(for: HomePlay.self) { Detail(title: $0.title, openSources: true) }
+            .navigationDestination(for: HomePlay.self) { Detail(title: $0.title, openSources: $0.open, episodeID: $0.targetID) }
             .navigationDestination(for: Title.self) { Detail(title: $0) }
             .navigationDestination(for: HomeSeeAll.self) { HomeCatalogGrid(target: $0) }
             .refreshable {
@@ -590,6 +597,39 @@ struct HomeView: View {
     private var continuing: [HomeResume] { resume.filter { !$0.upNext && matches($0.title) } }
     private var upNext: [HomeResume] { resume.filter { $0.upNext && matches($0.title) } }
 
+    // Resolve only visible cards. Never turn a provider ID component into a season.
+    @MainActor private func resolveResume(_ item: HomeResume, token: Int) async {
+        guard item.title.type == "series", !item.checked,
+              let state = item.raw["state"] as? API.Object,
+              let id = state["video_id"] as? String else { return }
+        let list: [Episode]
+        if DemoCatalog.enabled {
+            list = (try? await DemoCatalog().metadata(item.title, manifest: DemoCatalog.manifest))?.episodes ?? []
+        } else {
+            list = (try? await API.episodes(item.title, addons: profile.installed)) ?? []
+        }
+        guard token == generation, !Task.isCancelled,
+              let index = resume.firstIndex(where: { $0.id == item.id && $0.watched == item.watched }),
+              let current = EpisodeIdentityResolver.match(parent: item.id, videoID: id,
+                explicit: EpisodeIdentityResolver.Coordinates(state["season"] as? Int, state["episode"] as? Int), episodes: list) else { return }
+        let candidate = item.upNext
+            ? EpisodeIdentityResolver.next(after: current, in: list, includeSpecials: current.season == 0)
+            : current
+        guard let candidate else {
+            resume.remove(at: index)
+            return
+        }
+        var result = item
+        result.checked = true
+        result.targetID = candidate.isAvailable ? candidate.id : nil
+        if let air = candidate.releaseDate, !candidate.isAvailable {
+            result.label = air.formatted(date: .abbreviated, time: .omitted)
+        } else {
+            result.label = EpisodeIdentityResolver.Coordinates(candidate.season, candidate.number)?.label ?? "Choose episode"
+        }
+        resume[index] = result
+    }
+
     private func resumeRow(_ heading: String, _ items: [HomeResume]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(heading).font(CinemaType.shelf).tracking(-0.3).padding(.horizontal, gutter)
@@ -597,7 +637,7 @@ struct HomeView: View {
                 LazyHStack(spacing: CinemaLayout.resumeGap) {
                     ForEach(items) { item in
                         VStack(spacing: 0) {
-                            TitleLink(title: item.title, openSources: true) {
+                            TitleLink(title: item.title, openSources: item.canOpen, episodeID: item.targetID) {
                                 HomeResumeCard(item: item)
                             }.buttonStyle(.plain)
                             HStack(spacing: 0) {
@@ -605,14 +645,17 @@ struct HomeView: View {
                                     Image(systemName: "info.circle").frame(width: 52, height: 44)
                                 }.accessibilityLabel("Details for " + item.title.name)
                                 Menu {
-                                    Button("View Sources") { path.append(HomePlay(title: item.title)) }
-                                    Button("Mark as Watched") { act(item, watched: true) }
+                                    Button(item.canOpen ? "View Sources" : "Choose episode") {
+                                        path.append(HomePlay(title: item.title, targetID: item.targetID, open: item.canOpen))
+                                    }
+                                    if !item.upNext { Button("Mark as Watched") { act(item, watched: true) } }
                                     Button("Remove from " + heading, role: .destructive) { act(item, watched: false) }
                                 } label: {
                                     Image(systemName: "ellipsis").frame(width: 58, height: 44)
                                 }.accessibilityLabel("More options for " + item.title.name)
                             }.foregroundColor(.white).background(NetflixTheme.sheet)
                         }.clipShape(RoundedRectangle(cornerRadius: CinemaLayout.poster))
+                        .task(id: generation) { await resolveResume(item, token: generation) }
                     }
                 }.padding(.horizontal, gutter)
             }
@@ -826,7 +869,7 @@ struct HomeView: View {
     }
 }
 
-fileprivate struct HomePlay: Hashable { let title: Title }
+fileprivate struct HomePlay: Hashable { let title: Title; let targetID: String?; let open: Bool }
 
 fileprivate struct HomeSeeAll: Hashable {
     let row: HomeRow

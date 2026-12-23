@@ -200,6 +200,7 @@ struct PlayerSettingsView: View {
     @AppStorage("player.defaultSpeed") private var defaultSpeed = 1.0
     @AppStorage("player.preferredAudioLang") private var audioLang = ""
     @AppStorage("player.preferredSubLang") private var subLang = "en"
+    @AppStorage("player.subtitlePolicy") private var subtitlePolicy = "full"
     @AppStorage("player.backgroundPlay") private var backgroundPlay = true
     @AppStorage("player.doubleTapCenter") private var doubleTapCenter = "playPause"
     @AppStorage("player.holdSpeed") private var holdSpeed = 2.0
@@ -207,7 +208,6 @@ struct PlayerSettingsView: View {
     @AppStorage("player.hdr") private var hdr = true
     @AppStorage("player.preferFFmpeg") private var preferFFmpeg = false
     @AppStorage("player.audioBoost") private var audioBoost = false
-    @AppStorage("player.matchFrameRate") private var matchFrameRate = false
 
     private static let speeds: [Double] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
     static let languages: [(code: String, name: String)] = [
@@ -251,12 +251,20 @@ struct PlayerSettingsView: View {
                 Toggle("HDR & Dolby Vision", isOn: $hdr)
                 Toggle("Always use FFmpeg engine", isOn: $preferFFmpeg)
                 Toggle("Volume boost", isOn: $audioBoost)
-                Toggle("Match frame rate", isOn: $matchFrameRate)
+                // Info.plist already opts into ProMotion. iOS schedules AVPlayer playback
+                // and may override display-link pacing. AVDisplayManager is unavailable here.
             }
             Section("Languages") {
                 Picker("Audio", selection: $audioLang) {
                     Text("Default").tag("")
                     ForEach(Self.languages, id: \.code) { Text($0.name).tag($0.code) }
+                }
+                if !subLang.isEmpty {
+                    Picker("Caption preference", selection: $subtitlePolicy) {
+                        Text("Full dialogue").tag("full")
+                        Text("Prefer SDH").tag("preferSDH")
+                        Text("Forced only for matching audio").tag("forcedOnly")
+                    }
                 }
                 Picker("Subtitles", selection: $subLang) {
                     Text("Off").tag("")

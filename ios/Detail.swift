@@ -142,6 +142,9 @@ struct Detail: View {
     @State private var season = 1
     @State private var selected: Episode?
     @State private var groups = [DetailStreamGroup]()
+    @State private var providers = [Addon]()
+    @State private var outcomes = [Int: ProviderOutcome]()
+    @State private var jobs = [Int]()
     @State private var playing: Source?
     @State private var finished: Source?
     @State private var preferred: Source?
@@ -198,9 +201,9 @@ struct Detail: View {
     /// The episode after the selected one in list order (what auto-next will play).
     private var nextEpisode: Episode? {
         guard isSeries, let current = selected,
-              let index = episodes.firstIndex(where: { $0.id == current.id }),
-              episodes.indices.contains(index + 1) else { return nil }
-        return episodes[index + 1]
+              let next = EpisodeIdentityResolver.next(after: current, in: episodes, includeSpecials: current.season == 0),
+              next.isAvailable else { return nil }
+        return next
     }
 
     private var nextEpisodeTitle: String? {
@@ -238,10 +241,18 @@ struct Detail: View {
         return urls
     }
 
+    private var requestedEpisode: Episode? {
+        guard let id = episodeID else { return nil }
+        return EpisodeIdentityResolver.match(parent: title.id, videoID: id,
+            explicit: release.flatMap { EpisodeIdentityResolver.Coordinates($0.season, $0.episode) }, episodes: episodes)
+    }
+
     private var suggested: Episode? {
         if !isSeries { return episodes.first }
-        let regular = episodes.filter { $0.season > 0 }
-        let list = regular.isEmpty ? episodes : regular
+        if episodeID != nil { return requestedEpisode }
+        let available = episodes.filter { $0.isAvailable }
+        let regular = available.filter { $0.season > 0 }
+        let list = regular.isEmpty ? available : regular
         return list.last { !DetailProgress.watched($0.id) && DetailProgress.fraction($0.id) != nil }
             ?? list.first { !DetailProgress.watched($0.id) } ?? list.first
     }
@@ -285,12 +296,17 @@ struct Detail: View {
             .task { if !metadataReady { await load() } }
             .task(id: request) { if request > 0 { await resolve() } }
             .sheet(isPresented: $showPicker, onDismiss: {
+                if resolving {
+                    resolving = false
+                    request += 1
+                }
                 if let pendingSource { playing = pendingSource; self.pendingSource = nil }
             }) {
                 if let selected {
-                    StreamPickerSheet(videoID: selected.id, title: presenceTitle, poster: meta.poster ?? title.poster,
+                    StreamPickerSheet(videoID: selected.id, parentID: title.id, mediaType: title.type, showName: title.name, title: presenceTitle, poster: meta.poster ?? title.poster,
                         signedIn: profile.signedIn && !DemoCatalog.enabled, resolving: resolving,
-                        groups: groups, retry: { begin(selected) }, choose: { source in
+                        groups: groups, providerNames: providers.map(\.name), outcomes: outcomes,
+                        retry: { retryFailed() }, choose: { source in
                             pendingSource = source
                             showPicker = false
                         })
@@ -305,7 +321,7 @@ struct Detail: View {
             if snapshot.phase == .stopped || snapshot.phase == .paused { progressTick += 1 }
         }
         .fullScreenCover(item: $playing, onDismiss: advance) { source in
-            Cinema(source: source, videoID: selected?.id, mediaTitle: presenceTitle, mediaType: title.type,
+            Cinema(source: source, videoID: selected?.id, parentID: title.id, mediaTitle: presenceTitle, mediaType: title.type,
                    showName: title.name, episodeTitle: selectedEpisodeTitle, poster: meta.poster ?? title.poster,
                    nextTitle: nextEpisodeTitle) {
                 if let id = selected?.id { DetailProgress.setWatched(id, true) }
@@ -330,7 +346,11 @@ struct Detail: View {
                     VStack(alignment: .leading, spacing: 14) {
                         Text(title.name).font(.title2.bold()).accessibilityAddTraits(.isHeader)
                         facts
-                        if let episode = suggested { primaryActions(episode) }
+                        if let episode = suggested {
+                            if let air = episode.releaseDate, !episode.isAvailable {
+                                Text("S\(episode.season) E\(episode.number) · \(air.formatted())")
+                            } else { primaryActions(episode) }
+                        }
                         else if loading { ProgressView().tint(detailAccent).frame(maxWidth: .infinity) }
                         else if failed || episodes.isEmpty {
                             Button("No episodes available. Retry") { Task { await load() } }
@@ -627,10 +647,14 @@ struct Detail: View {
 
     private func begin(_ episode: Episode, play: Bool = false, matching source: Source? = nil) {
         guard !blocked else { return }
+        guard episode.isAvailable else { unavailableEpisode = true; return }
         if isSeries { season = episode.season }
         selected = episode
         preferred = source
         groups = []
+        outcomes = [:]
+        providers = DemoCatalog.enabled ? [] : profile.addons.filter { $0.supports("stream", title.type, episode.id) }
+        jobs = Array(providers.indices)
         automatic = (play && autoBest) || source != nil
         if play, let url = downloads.localURL(for: episode.id) {
             playing = Source(name: "Downloaded", url: url)
@@ -642,22 +666,38 @@ struct Detail: View {
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
     }
 
+    private func retryFailed() {
+        guard !resolving else { return }
+        let failed = providers.indices.filter { outcomes[$0]?.retryable == true }
+        guard !failed.isEmpty else { return }
+        jobs = failed
+        for index in failed { outcomes[index] = nil }
+        automatic = false
+        resolving = true
+        request += 1
+    }
+
     @MainActor private func resolve() async {
         guard let current = selected, resolving else { return }
         let token = request
-        let addons = DemoCatalog.enabled ? [] : profile.addons
+        let addons = providers
         let type = title.type
-        var collected = [DetailStreamGroup]()
-        await withTaskGroup(of: (Int, [Source]).self) { group in
-            for (index, addon) in addons.enumerated() {
-                group.addTask { (index, await API.sources([addon], type, current.id)) }
+        await ProviderBatch.run(indices: jobs, fetch: { index in
+            await API.sources(addons[index], type, current.id)
+        }, receive: { index, outcome in
+            guard token == request, selected?.id == current.id else { return }
+            if case .playable(let raw) = outcome {
+                let found = StreamRank.sorted(raw)
+                if !found.isEmpty {
+                    groups.removeAll { $0.order == index }
+                    groups.append(DetailStreamGroup(order: index, addon: addons[index].name, sources: found))
+                    groups.sort { $0.order < $1.order }
+                }
+                outcomes[index] = found.isEmpty ? .filtered : .playable(found)
+            } else {
+                outcomes[index] = outcome
             }
-            for await (index, found) in group where !found.isEmpty {
-                guard !Task.isCancelled, token == request else { group.cancelAll(); return }
-                collected.append(DetailStreamGroup(order: index, addon: addons[index].name, sources: StreamRank.sorted(found)))
-                groups = collected.sorted { $0.order < $1.order }
-            }
-        }
+        })
         guard !Task.isCancelled, token == request, selected?.id == current.id else { return }
         resolving = false
         let results = StreamRank.sorted(groups.flatMap(\.sources))
@@ -724,9 +764,7 @@ struct Detail: View {
         }
         failed = episodes.isEmpty
         // A second provider can use a different ID for the same episode.
-        let target = episodes.first { $0.id == episodeID } ?? release.flatMap { item in
-            episodes.first { $0.season == item.season && $0.number == item.episode }
-        }
+        let target = requestedEpisode
         season = target?.season ?? suggested?.season ?? seasons.first ?? 1
         if openSources {
             if episodeID != nil {

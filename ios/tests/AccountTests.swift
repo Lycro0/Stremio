@@ -107,12 +107,15 @@ import Foundation
         let user = try JSONSerialization.data(withJSONObject: ["email":"a@b.c"])
         store.save(StoredSession(authKey: "k1", user: user))
         precondition(store.load() == StoredSession(authKey: "k1", user: user))
-        // Keychain lost (e.g. fresh device restore): restored from mirror and healed.
+        precondition(mirror.data("authKey") == nil && mirror.data("user") == nil)
         secure.values = [:]
-        precondition(store.load()?.authKey == "k1" && secure.data("authKey") == Data("k1".utf8))
-        // Defaults wiped by reinstall: Keychain copy survives and re-mirrors.
-        mirror.values = [:]
-        precondition(SessionStore(secure: secure, mirror: mirror).load()?.user == user && mirror.data("authKey") != nil)
+        precondition(store.load() == nil)
+        mirror.set(Data("k1".utf8),"authKey")
+        mirror.set(user,"user")
+        precondition(store.load()?.authKey == "k1" && mirror.data("authKey") == nil)
+        precondition(secure.data("authKey") == Data("k1".utf8))
+        precondition(AccountFailure.classify(URLError(.timedOut)).message.contains("timed out"))
+        precondition(!AccountFailure.classify(API.ServerError(code:101,message:"secret")).message.contains("secret"))
         // Offline caches.
         store.cache("library", [["_id":"tt1","type":"movie","name":"A"]])
         store.cache("addons", [["transportUrl":"https://a/manifest.json"]])

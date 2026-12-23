@@ -1,0 +1,91 @@
+import Foundation
+
+/// Normalises language codes/names ("eng", "en", "en-US", "English", "pob") to a 2-letter code when known.
+enum SubLang {
+    static let map: [String: String] = [
+        "eng": "en", "spa": "es", "fre": "fr", "fra": "fr", "ger": "de", "deu": "de", "ita": "it",
+        "por": "pt", "pob": "pt", "pb": "pt", "dut": "nl", "nld": "nl", "rus": "ru", "pol": "pl",
+        "tur": "tr", "ara": "ar", "heb": "he", "jpn": "ja", "kor": "ko", "chi": "zh", "zho": "zh",
+        "ze": "zh", "swe": "sv", "nor": "no", "nob": "no", "dan": "da", "fin": "fi", "gre": "el",
+        "ell": "el", "hun": "hu", "cze": "cs", "ces": "cs", "rum": "ro", "ron": "ro", "bul": "bg",
+        "hrv": "hr", "srp": "sr", "ukr": "uk", "vie": "vi", "tha": "th", "ind": "id", "may": "ms",
+        "msa": "ms", "hin": "hi", "per": "fa", "fas": "fa", "slv": "sl", "slo": "sk", "slk": "sk"
+    ]
+
+    static func normalize(_ value: String) -> String {
+        let lower = value.lowercased().trimmingCharacters(in: .whitespaces)
+        let base = String(lower.split(whereSeparator: { $0 == "-" || $0 == "_" }).first ?? "")
+        if let code = map[base] { return code }
+        if base.count == 2 { return base }
+        // Full names such as "English".
+        for code in Locale.isoLanguageCodes where
+            Locale(identifier: "en").localizedString(forLanguageCode: code)?.lowercased() == lower {
+            return code
+        }
+        return base
+    }
+
+    static func display(_ code: String) -> String {
+        Locale.current.localizedString(forLanguageCode: normalize(code)) ?? code
+    }
+}
+
+enum SubtitlePreference: String {
+    case full, preferSDH, forcedOnly, off
+}
+
+struct SubtitleCandidate {
+    let index: Int32
+    let language: String
+    let title: String
+    var forced: Bool? = nil
+    var isDefault = false
+    var hearingImpaired = false
+    var external = false
+
+    private static func canonical(_ value: String) -> String {
+        let pieces = value.lowercased().replacingOccurrences(of: "_", with: "-").split(separator: "-")
+        return ([SubLang.normalize(value)] + pieces.dropFirst().map(String.init)).joined(separator: "-")
+    }
+
+    func score(language wanted: String, audio: String, mode: SubtitlePreference) -> Int? {
+        guard mode != .off, !wanted.isEmpty, SubLang.normalize(language) == SubLang.normalize(wanted) else { return nil }
+        let lower = title.lowercased()
+        let words = Set(lower.split(whereSeparator: { !$0.isLetter }).map(String.init))
+        let namedForced = words.contains("forced") || words.contains("signs") || words.contains("foreign")
+        let forcedOnly = forced ?? (namedForced && !words.contains("full"))
+        if mode == .forcedOnly {
+            guard forcedOnly, SubLang.normalize(audio) == SubLang.normalize(wanted) else { return nil }
+        } else if forcedOnly { return nil }
+
+        var value = Self.canonical(language) == Self.canonical(wanted) ? 100 : 80
+        if words.contains("full") { value += 30 }
+        if isDefault { value += 15 }
+        let sdh = hearingImpaired || words.contains("sdh") || words.contains("cc") || lower.contains("hearing impaired")
+        if sdh { value += mode == .preferSDH ? 20 : -10 }
+        if !external { value += 5 }
+        return value
+    }
+
+    static func ranked(_ options: [Self], language: String, audio: String, mode: SubtitlePreference) -> [Int32] {
+        options.compactMap { option -> (Int32, Int)? in
+            guard let score = option.score(language: language, audio: audio, mode: mode) else { return nil }
+            return (option.index, score)
+        }.sorted { a, b in a.1 == b.1 ? a.0 < b.0 : a.1 > b.1 }.map { $0.0 }
+    }
+}
+
+/// A user selection is authoritative even if an earlier automatic load finishes late.
+struct CaptionCoordinator: Equatable {
+    enum Owner: Equatable { case off, embedded(Int32), external }
+    private(set) var owner = Owner.off
+    private(set) var manual = false
+
+    @discardableResult mutating func choose(_ next: Owner, user: Bool) -> Bool {
+        guard user || !manual else { return false }
+        if !user, owner != .off, next == .external { return false }
+        owner = next
+        manual = user
+        return true
+    }
+}
