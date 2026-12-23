@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 app=Payload/StremioOLED.app
+swiftc -swift-version 5 -parse-as-library ios/DownloadStorage.swift ios/tests/DownloadSafetyTests.swift -o download-tests
+./download-tests
 swiftc -swift-version 5 -parse-as-library ios/API.swift ios/LibrarySync.swift ios/Addon.swift ios/tests/SyncTests.swift -o sync-tests
 ./sync-tests
 swiftc -swift-version 5 -parse-as-library ios/API.swift ios/LibrarySync.swift ios/Addon.swift ios/tests/AccountTests.swift -o account-tests

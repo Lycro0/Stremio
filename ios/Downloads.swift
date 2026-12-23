@@ -1,32 +1,6 @@
 import SwiftUI
 import Foundation
 
-// Infuse-style offline downloads: background URLSession, resumable, files in Application Support/Downloads
-// (excluded from iCloud backup), metadata persisted as JSON next to them.
-
-enum DownloadState: Equatable { case none, downloading(Double), done, failed }
-
-struct DownloadItem: Identifiable, Codable, Equatable {
-    let id: String
-    var title: String
-    var poster: URL?
-    var remote: URL
-    var fileName: String?
-    var bytesWritten: Int64 = 0
-    var bytesExpected: Int64 = 0
-    var finished = false
-    var failed = false
-    var taskID: Int?
-    var added = Date()
-
-    var progress: Double { bytesExpected > 0 ? min(Double(bytesWritten) / Double(bytesExpected), 1) : 0 }
-    var state: DownloadState {
-        if finished { return .done }
-        if failed { return .failed }
-        return .downloading(progress)
-    }
-}
-
 @MainActor
 final class DownloadManager: ObservableObject {
     static let shared = DownloadManager()
@@ -56,12 +30,17 @@ final class DownloadManager: ObservableObject {
         try? dir.setResourceValues(values)
         return dir
     }()
-    private static var index: URL { folder.appendingPathComponent("downloads.json") }
+    nonisolated static let storage = DownloadStorage(root: folder)
+    @Published private(set) var storageError: String?
+    private var ready = false
 
     private init() {
-        if let data = try? Data(contentsOf: Self.index),
-           let saved = try? JSONDecoder().decode([DownloadItem].self, from: data) {
-            items = saved
+        do {
+            items = try Self.storage.restore()
+            ready = true
+        } catch {
+            storageError = "Cannot read the download index. Files have been preserved."
+            return
         }
         relay.owner = self
         reattach()
@@ -69,27 +48,40 @@ final class DownloadManager: ObservableObject {
 
     // MARK: Public API
 
-    func download(url: URL, id: String, title: String, poster: URL?) {
+    func download(url: URL, id: String, title: String, poster: URL?, parentID: String? = nil,
+                  mediaType: String? = nil, showName: String? = nil) {
+        guard ready else { return }
         if let i = items.firstIndex(where: { $0.id == id }) {
             if items[i].finished { return }
             if case .downloading = items[i].state, items[i].taskID != nil { return }
+            if items[i].remote != url { resumeData[id] = nil }
+            items[i].remote = url
+            items[i].parentID = parentID ?? items[i].parentID
+            items[i].mediaType = mediaType ?? items[i].mediaType
+            items[i].showName = showName ?? items[i].showName
             items[i].failed = false
             start(index: i)
             return
         }
-        items.append(DownloadItem(id: id, title: title, poster: poster, remote: url))
+        items.append(DownloadItem(id: id, title: title, poster: poster, remote: url, parentID: parentID, mediaType: mediaType, showName: showName))
         start(index: items.count - 1)
     }
 
     func cancel(id: String) {
         guard let i = items.firstIndex(where: { $0.id == id }), let tid = items[i].taskID else { return }
+        let uuid = items[i].downloadID
         items[i].taskID = nil
         items[i].failed = true // shows as paused/failed; download() again resumes from resumeData
         save()
         session.getAllTasks { tasks in
             guard let task = tasks.first(where: { $0.taskIdentifier == tid }) as? URLSessionDownloadTask else { return }
             task.cancel { data in
-                Task { @MainActor in DownloadManager.shared.resumeData[id] = data }
+                Task { @MainActor in
+                    let manager = DownloadManager.shared
+                    if manager.items.contains(where: { $0.downloadID == uuid && $0.failed }) {
+                        manager.resumeData[id] = data
+                    }
+                }
             }
         }
     }
@@ -99,16 +91,19 @@ final class DownloadManager: ObservableObject {
         if let tid = items[i].taskID {
             session.getAllTasks { tasks in tasks.first { $0.taskIdentifier == tid }?.cancel() }
         }
-        if let name = items[i].fileName { try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(name)) }
+        let old = items[i]
+        var next = items
+        next.remove(at: i)
+        guard persist(next) else { return }
+        items = next
         resumeData[id] = nil
-        items.remove(at: i)
-        save()
+        if let url = Self.storage.local(old), old.fileName?.hasPrefix("Media/") == true {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     func localURL(for id: String) -> URL? {
-        guard let item = items.first(where: { $0.id == id }), item.finished, let name = item.fileName else { return nil }
-        let url = Self.folder.appendingPathComponent(name)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        items.first(where: { $0.id == id }).flatMap { Self.storage.local($0) }
     }
 
     func state(for id: String) -> DownloadState { items.first { $0.id == id }?.state ?? .none }
@@ -116,8 +111,8 @@ final class DownloadManager: ObservableObject {
     /// Bytes on disk used by finished downloads.
     var storageUsed: Int64 {
         items.reduce(0) { sum, item in
-            guard let name = item.fileName,
-                  let size = try? Self.folder.appendingPathComponent(name).resourceValues(forKeys: [.fileSizeKey]).fileSize
+            guard let url = Self.storage.local(item),
+                  let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
             else { return sum }
             return sum + Int64(size)
         }
@@ -138,68 +133,78 @@ final class DownloadManager: ObservableObject {
         } else {
             task = session.downloadTask(with: items[i].remote)
         }
-        task.taskDescription = id
+        let uuid = UUID()
+        task.taskDescription = uuid.uuidString
+        items[i].downloadID = uuid
         items[i].taskID = task.taskIdentifier
-        save()
+        guard persist(items) else {
+            task.cancel()
+            items[i].taskID = nil
+            items[i].failed = true
+            return
+        }
         task.resume()
     }
 
     /// Relink tasks still running in the background session after a relaunch.
     private func reattach() {
+        let initial = items
         session.getAllTasks { tasks in
-            let live = tasks.compactMap { t -> (String, Int)? in t.taskDescription.map { ($0, t.taskIdentifier) } }
-            Task { @MainActor in
+            let live = Set(tasks.map { $0.taskIdentifier })
+            DispatchQueue.main.async {
                 let mgr = DownloadManager.shared
-                for i in mgr.items.indices where !mgr.items[i].finished {
-                    if let match = live.first(where: { $0.0 == mgr.items[i].id }) {
-                        mgr.items[i].taskID = match.1
-                    } else if mgr.items[i].taskID != nil {
-                        mgr.items[i].taskID = nil
-                        mgr.items[i].failed = true // task lost (app killed by user); tap retry restarts
-                    }
+                for row in initial where !row.finished {
+                    guard let tid = row.taskID, !live.contains(tid), let i = mgr.items.firstIndex(where: {
+                        $0.downloadID == row.downloadID && $0.taskID == tid
+                    }) else { continue }
+                    mgr.items[i].taskID = nil
+                    mgr.items[i].failed = true
                 }
                 mgr.save()
             }
         }
     }
 
-    private func save() {
-        guard let data = try? JSONEncoder().encode(items) else { return }
-        try? data.write(to: Self.index, options: .atomic)
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        var url = Self.index
-        try? url.setResourceValues(values)
+    private func persist(_ records: [DownloadItem]) -> Bool {
+        guard ready else { return false }
+        do {
+            try Self.storage.save(records)
+            storageError = nil
+            return true
+        } catch {
+            storageError = "Cannot save downloads. Check available storage."
+            return false
+        }
     }
 
-    fileprivate func progress(id: String, written: Int64, expected: Int64) {
-        guard let i = items.firstIndex(where: { $0.id == id }) else { return }
+    private func save() { _ = persist(items) }
+
+    fileprivate func progress(task: Int, written: Int64, expected: Int64) {
+        guard let i = items.firstIndex(where: { $0.taskID == task }) else { return }
         items[i].bytesWritten = written
         items[i].bytesExpected = expected
     }
 
-    fileprivate func finished(id: String, fileName: String?, size: Int64) {
-        guard let i = items.firstIndex(where: { $0.id == id }) else {
-            if let fileName { try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(fileName)) }
+    fileprivate func finished(task: Int, token: String?, staged: DownloadStorage.Staged?) {
+        guard let staged else { failed(task: task, resume: nil); return }
+        guard let i = items.firstIndex(where: { $0.taskID == task && ($0.downloadID?.uuidString == token || $0.id == token) }) else {
+            try? FileManager.default.removeItem(at: staged.url)
             return
         }
-        items[i].taskID = nil
-        if let fileName {
-            items[i].fileName = fileName
-            items[i].finished = true
-            items[i].failed = false
-            items[i].bytesWritten = size
-            items[i].bytesExpected = size
-        } else {
-            items[i].failed = true
+        // A background task created by an older build has the item ID as its task description.
+        // Its unique incoming UUID wins only for the original task identifier.
+        var next = items
+        next[i].downloadID = staged.uuid
+        do {
+            items = try Self.storage.commit(staged, taskID: task, rows: next)
+        } catch {
+            failed(task: task, resume: nil)
         }
-        save()
     }
 
-    fileprivate func failed(id: String, resume: Data?) {
-        guard let i = items.firstIndex(where: { $0.id == id }), !items[i].finished else { return }
-        if let resume { resumeData[id] = resume }
-        if items[i].taskID == nil && !items[i].failed { return }
+    fileprivate func failed(task: Int, resume: Data?) {
+        guard let i = items.firstIndex(where: { $0.taskID == task && !$0.finished }) else { return }
+        if let resume { resumeData[items[i].id] = resume }
         items[i].taskID = nil
         items[i].failed = true
         save()
@@ -208,23 +213,6 @@ final class DownloadManager: ObservableObject {
     fileprivate func sessionDone() {
         backgroundCompletion?()
         backgroundCompletion = nil
-    }
-
-    nonisolated fileprivate static func fileExtension(for response: URLResponse?, url: URL) -> String {
-        let ext = url.pathExtension.lowercased()
-        if ["mkv", "mp4", "m4v", "mov", "avi", "webm", "ts"].contains(ext) { return ext }
-        if let name = response?.suggestedFilename, case let e = (name as NSString).pathExtension.lowercased(), !e.isEmpty, e != "bin" {
-            return e
-        }
-        switch response?.mimeType?.lowercased() {
-        case "video/mp4": return "mp4"
-        case "video/x-m4v": return "m4v"
-        case "video/quicktime": return "mov"
-        case "video/webm": return "webm"
-        case "video/mp2t": return "ts"
-        case "video/x-msvideo": return "avi"
-        default: return "mkv"
-        }
     }
 }
 
@@ -236,52 +224,41 @@ private final class Relay: NSObject, URLSessionDownloadDelegate {
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData _: Int64,
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        guard let id = downloadTask.taskDescription else { return }
+        let task = downloadTask.taskIdentifier
         lock.lock()
         let now = Date()
         let throttle = lastTick[downloadTask.taskIdentifier].map { now.timeIntervalSince($0) < 0.5 } ?? false
         if !throttle { lastTick[downloadTask.taskIdentifier] = now }
         lock.unlock()
         if throttle { return }
-        Task { @MainActor in
-            DownloadManager.shared.progress(id: id, written: totalBytesWritten, expected: totalBytesExpectedToWrite)
+        DispatchQueue.main.async {
+            DownloadManager.shared.progress(task: task, written: totalBytesWritten, expected: totalBytesExpectedToWrite)
         }
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        guard let id = downloadTask.taskDescription else { return }
-        if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            Task { @MainActor in DownloadManager.shared.finished(id: id, fileName: nil, size: 0) }
-            return
-        }
-        let source = downloadTask.originalRequest?.url ?? location
-        let ext = DownloadManager.fileExtension(for: downloadTask.response, url: source)
-        let safe = id.replacingOccurrences(of: "[^A-Za-z0-9._-]", with: "_", options: .regularExpression)
-        let name = "\(safe).\(ext)"
-        var dest = DownloadManager.folder.appendingPathComponent(name)
-        let fm = FileManager.default
-        try? fm.removeItem(at: dest)
-        do {
-            try fm.moveItem(at: location, to: dest)
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            try? dest.setResourceValues(values)
-            let size = (try? fm.attributesOfItem(atPath: dest.path)[.size] as? NSNumber)?.int64Value ?? 0
-            Task { @MainActor in DownloadManager.shared.finished(id: id, fileName: name, size: size) }
-        } catch {
-            Task { @MainActor in DownloadManager.shared.finished(id: id, fileName: nil, size: 0) }
+        let task = downloadTask.taskIdentifier
+        let token = downloadTask.taskDescription
+        let uuid = UUID(uuidString: token ?? "") ?? UUID()
+        let response = downloadTask.response as? HTTPURLResponse
+        let staged = try? DownloadManager.storage.stage(location, uuid: uuid,
+            status: response?.statusCode ?? 0, mime: response?.mimeType,
+            expected: downloadTask.countOfBytesExpectedToReceive)
+        DispatchQueue.main.async {
+            DownloadManager.shared.finished(task: task, token: token, staged: staged)
         }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         lock.lock(); lastTick[task.taskIdentifier] = nil; lock.unlock()
-        guard let error, let id = task.taskDescription else { return }
+        guard let error else { return }
+        let tid = task.taskIdentifier
         let resume = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data
-        Task { @MainActor in DownloadManager.shared.failed(id: id, resume: resume) }
+        DispatchQueue.main.async { DownloadManager.shared.failed(task: tid, resume: resume) }
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
-        Task { @MainActor in DownloadManager.shared.sessionDone() }
+        DispatchQueue.main.async { DownloadManager.shared.sessionDone() }
     }
 }
 
@@ -293,6 +270,9 @@ private struct Playing: Identifiable {
     let id: String
     let source: Source
     let title: String
+    let parentID: String?
+    let mediaType: String?
+    let showName: String?
 }
 
 struct DownloadsView: View {
@@ -330,7 +310,7 @@ struct DownloadsView: View {
             if manager.items.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "arrow.down.circle").font(.system(size: 44)).foregroundColor(accent)
-                    Text("No downloads").foregroundColor(.white)
+                    Text(manager.storageError ?? "No downloads").foregroundColor(.white)
                     Text("Downloaded streams play offline.").font(.footnote).foregroundColor(.gray)
                 }
             }
@@ -352,7 +332,7 @@ struct DownloadsView: View {
         switch item.state {
         case .done:
             if let url = manager.localURL(for: item.id) {
-                playing = Playing(id: item.id, source: Source(name: item.title, url: url), title: item.title)
+                playing = Playing(id: item.id, source: Source(name: item.title, url: url), title: item.title, parentID: item.parentID, mediaType: item.mediaType, showName: item.showName)
             }
         case .failed:
             manager.download(url: item.remote, id: item.id, title: item.title, poster: item.poster)
@@ -383,7 +363,7 @@ struct DownloadsView: View {
                     Text("\(Int(p * 100))% · \(Self.bytes.string(fromByteCount: item.bytesWritten)) of \(item.bytesExpected > 0 ? Self.bytes.string(fromByteCount: item.bytesExpected) : "?")")
                         .font(.caption).foregroundColor(.gray)
                 case .failed:
-                    Text("Paused or failed · tap to resume").font(.caption).foregroundColor(accent)
+                    Text(item.needsRepair == true ? "Check file ownership · tap to download again" : "Paused or failed · tap to resume").font(.caption).foregroundColor(accent)
                 case .none:
                     EmptyView()
                 }
