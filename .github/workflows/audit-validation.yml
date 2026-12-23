@@ -1,0 +1,23 @@
+name: iPhone audit tests
+on:
+  workflow_dispatch:
+  push:
+    paths: ["ios/**"]
+    branches: [feat/audit-blueprint-validation]
+permissions:
+  contents: read
+jobs:
+  iphone:
+    # arm64 macOS runners are capacity-constrained; Intel builds iOS arm64 fine.
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: build/SourcePackages
+          key: spm-${{ runner.os }}-${{ hashFiles('ios/project.yml') }}
+      - run: xcodebuild -version
+      - run: echo "IOS_BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 18))" >> "$GITHUB_ENV"
+      - run: bash ios/build.sh
