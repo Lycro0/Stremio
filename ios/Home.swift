@@ -99,25 +99,12 @@ fileprivate enum HomeLoader {
 
     /// Mark the item's current video watched (same fields Player uses when flagging).
     static func markWatched(_ item: HomeResume, token: ViewerLibrary) async {
-        var obj = item.raw
-        var state = obj["state"] as? API.Object ?? [:]
-        state["flaggedWatched"] = Int64(1)
-        state["timesWatched"] = Int64(HomeResume.number(state["timesWatched"])) + 1
-        state["timeOffset"] = Int64(0)
-        obj["state"] = state
-        obj["_mtime"] = stamp()
-        _ = try? await token.put(obj)
+        try? await token.mutate(LibraryMutation(id:item.id,name:item.title.name,type:item.title.type,action:.watched(true)))
     }
 
     /// Drop from Continue Watching: reset the resume point (and the series cursor).
     static func dismiss(_ item: HomeResume, token: ViewerLibrary) async {
-        var obj = item.raw
-        var state = obj["state"] as? API.Object ?? [:]
-        state["timeOffset"] = Int64(0)
-        if item.title.type == "series" { state["video_id"] = NSNull() }
-        obj["state"] = state
-        obj["_mtime"] = stamp()
-        _ = try? await token.put(obj)
+        try? await token.mutate(LibraryMutation(id:item.id,name:item.title.name,type:item.title.type,action:.dismissResume))
     }
 
     static func rowID(_ key: String) -> String {

@@ -83,6 +83,9 @@ enum API {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         let (data,response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, [429,503].contains(http.statusCode) {
+            throw RetryDelay(http.value(forHTTPHeaderField:"Retry-After"))
+        }
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
               let json = try JSONSerialization.jsonObject(with: data) as? Object else { throw URLError(.badServerResponse) }
         if let failure = json["error"] { throw ServerError(failure) }
@@ -364,9 +367,14 @@ enum ViewerLibrary {
         switch self {
         case .account(let token):
             let ids = id.map { [$0] } ?? []
-            return try await API.account("datastoreGet", ["authKey": token, "collection": "libraryItem",
-                "ids": ids, "all": id == nil]) as? [API.Object] ?? []
+            guard let rows = try await API.account("datastoreGet", ["authKey": token, "collection": "libraryItem",
+                "ids": ids, "all": id == nil]) as? [API.Object], rows.allSatisfy({ row in
+                    guard let value = (row["_id"] ?? row["id"]) as? String else { return false }
+                    return !value.isEmpty && (id == nil || value == id)
+                }) else { throw URLError(.cannotParseResponse) }
+            return rows
         case .device(let store):
+            if store.mirror.data("cache.deviceList") != nil && store.cached("deviceList") == nil { throw URLError(.cannotParseResponse) }
             let rows = store.cached("deviceList") ?? []
             guard let id else { return rows }
             return rows.filter { ($0["_id"] ?? $0["id"]) as? String == id }
@@ -417,6 +425,10 @@ enum ViewerLibrary {
         self.deviceOnly = deviceOnly
         self.store = store
         if deviceOnly { readDeviceList() }
+        if deviceOnly {
+            let io = ViewerLibrary.device(store).transport()
+            Task { await LibrarySyncActor.shared.resume(io) }
+        }
         guard let session = store.load() else { return }
         key = session.authKey
         signedIn = true
@@ -500,8 +512,10 @@ enum ViewerLibrary {
             installed = records.map(Addon.init)
             store.cache("addons", records)
             if deviceOnly { error = ""; return }
-            let items = try await API.account("datastoreGet",["authKey":token,"collection":"libraryItem","ids":[],"all":true]) as? [API.Object] ?? []
+            let items = try await ViewerLibrary.account(token).items()
             guard token == key else { return }
+            let io = ViewerLibrary.account(token).transport()
+            Task { await LibrarySyncActor.shared.resume(io) }
             library = items.compactMap(Title.init).sorted { $0.name < $1.name }
             store.cache("library", items)
             error = ""
@@ -511,6 +525,10 @@ enum ViewerLibrary {
     }
     func logout() {
         let old = key
+        if let old, !deviceOnly {
+            let scope = ViewerLibrary.account(old).transport().scope
+            Task { await LibrarySyncActor.shared.suspend(scope) }
+        }
         key = nil
         store.clear()
         signedIn = false

@@ -105,22 +105,7 @@ enum DiscoverLibrary {
     }
 
     static func add(_ title: Title, key: ViewerLibrary, removing: Bool = false) async throws {
-        let now = stamp()
-        let found = try await key.items(id: title.id)
-        var item: API.Object = found.first ?? [
-            "_id": title.id, "name": title.name, "type": title.type,
-            "poster": (title.poster?.absoluteString as Any?) ?? NSNull(), "posterShape": "poster",
-            "_ctime": now, "behaviorHints": API.Object(),
-            "state": [
-                "lastWatched": NSNull(), "timeWatched": Int64(0), "timeOffset": Int64(0), "overallTimeWatched": Int64(0),
-                "timesWatched": Int64(0), "flaggedWatched": Int64(0), "duration": Int64(0), "watched": NSNull(),
-                "noNotif": false
-            ] as API.Object
-        ]
-        item["removed"] = removing
-        item["temp"] = false
-        item["_mtime"] = now
-        _ = try await key.put(item)
+        try await key.mutate(LibraryMutation(id:title.id,name:title.name,type:title.type,action:.membership(!removing)))
     }
 }
 

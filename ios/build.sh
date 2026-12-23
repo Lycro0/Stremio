@@ -1,17 +1,19 @@
 #!/bin/bash
 set -euo pipefail
 app=Payload/StremioOLED.app
-swiftc -swift-version 5 -parse-as-library ios/API.swift ios/Addon.swift ios/tests/AccountTests.swift -o account-tests
+swiftc -swift-version 5 -parse-as-library ios/API.swift ios/LibrarySync.swift ios/Addon.swift ios/tests/SyncTests.swift -o sync-tests
+./sync-tests
+swiftc -swift-version 5 -parse-as-library ios/API.swift ios/LibrarySync.swift ios/Addon.swift ios/tests/AccountTests.swift -o account-tests
 ./account-tests
 swiftc -swift-version 5 -parse-as-library ios/CaptionText.swift ios/tests/CaptionTests.swift -o caption-tests
 ./caption-tests
-swiftc -swift-version 5 -parse-as-library ios/API.swift ios/Addon.swift ios/tests/CatalogTests.swift -o catalog-tests
+swiftc -swift-version 5 -parse-as-library ios/API.swift ios/LibrarySync.swift ios/Addon.swift ios/tests/CatalogTests.swift -o catalog-tests
 ./catalog-tests
 swiftc -swift-version 5 -parse-as-library ios/ViewerIdentity.swift ios/tests/ViewerTests.swift -o viewer-tests
 ./viewer-tests
-swiftc -swift-version 5 -parse-as-library ios/API.swift ios/Addon.swift ios/StremioCore/*.swift ios/tests/CoreTests.swift -o core-tests
+swiftc -swift-version 5 -parse-as-library ios/API.swift ios/LibrarySync.swift ios/Addon.swift ios/StremioCore/*.swift ios/tests/CoreTests.swift -o core-tests
 ./core-tests
-swiftc -swift-version 5 -parse-as-library ios/API.swift ios/Addon.swift ios/ViewerIdentity.swift ios/StremioCore/*.swift ios/Features/Releases/LibraryReleaseTracker.swift ios/tests/ReleaseTests.swift -o release-tests
+swiftc -swift-version 5 -parse-as-library ios/API.swift ios/LibrarySync.swift ios/Addon.swift ios/ViewerIdentity.swift ios/StremioCore/*.swift ios/Features/Releases/LibraryReleaseTracker.swift ios/tests/ReleaseTests.swift -o release-tests
 ./release-tests
 # Some macOS runner images provide a metal stub without the compiler.
 if ! xcrun -sdk iphoneos metal --version >/dev/null 2>&1; then
