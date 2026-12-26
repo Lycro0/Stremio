@@ -208,7 +208,6 @@ struct PlayerSettingsView: View {
     @AppStorage("player.hdr") private var hdr = true
     @AppStorage("player.preferFFmpeg") private var preferFFmpeg = false
     @AppStorage("player.audioBoost") private var audioBoost = false
-    @AppStorage("player.matchFrameRate") private var matchFrameRate = false
 
     private static let speeds: [Double] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
     static let languages: [(code: String, name: String)] = [
@@ -252,7 +251,8 @@ struct PlayerSettingsView: View {
                 Toggle("HDR & Dolby Vision", isOn: $hdr)
                 Toggle("Always use FFmpeg engine", isOn: $preferFFmpeg)
                 Toggle("Volume boost", isOn: $audioBoost)
-                Toggle("Match frame rate", isOn: $matchFrameRate)
+                // Info.plist already opts into ProMotion. iOS schedules AVPlayer playback
+                // and may override display-link pacing. AVDisplayManager is unavailable here.
             }
             Section("Languages") {
                 Picker("Audio", selection: $audioLang) {
