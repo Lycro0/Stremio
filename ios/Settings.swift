@@ -208,6 +208,7 @@ struct PlayerSettingsView: View {
     @AppStorage("player.holdSpeed") private var holdSpeed = 2.0
     @AppStorage("player.bufferSeconds") private var bufferSeconds = 30.0
     @AppStorage("player.hdr") private var hdr = true
+    @AppStorage("player.remuxPlanning") private var remuxPlanning = false
     @AppStorage("player.nativeFirst") private var nativeFirst = false
     @AppStorage("player.preferFFmpeg") private var preferFFmpeg = false
     @AppStorage("player.audioBoost") private var audioBoost = false
@@ -262,6 +263,11 @@ struct PlayerSettingsView: View {
                 Toggle("Always use FFmpeg engine", isOn: $preferFFmpeg)
                 Toggle("Native compatibility routing (experimental)", isOn: $nativeFirst)
                     .disabled(preferFFmpeg)
+                Toggle("Local remux eligibility (diagnostics only)", isOn: $remuxPlanning)
+                if remuxPlanning {
+                    Text("Reports local MKV candidates in playback stats. No conversion or server is enabled.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 Toggle("Volume boost", isOn: $audioBoost)
                 // Info.plist already opts into ProMotion. iOS schedules AVPlayer playback
                 // and may override display-link pacing. AVDisplayManager is unavailable here.

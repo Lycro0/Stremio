@@ -31,6 +31,8 @@ swiftc -swift-version 5 -parse-as-library ios/TrackKey.swift ios/tests/TrackKeyT
 ./track-tests
 swiftc -swift-version 5 -parse-as-library ios/PlaybackRouting.swift ios/tests/RoutingTests.swift -o routing-tests
 ./routing-tests
+swiftc -swift-version 5 -parse-as-library ios/RemuxPlan.swift ios/tests/RemuxTests.swift -o remux-tests
+./remux-tests
 # Some macOS runner images provide a metal stub without the compiler.
 if ! xcrun -sdk iphoneos metal --version >/dev/null 2>&1; then
   xcodebuild -downloadComponent MetalToolchain

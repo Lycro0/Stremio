@@ -159,6 +159,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     private var layer: KSPlayerLayer? { (engine as? HybridPlaybackEngine)?.layer }
     private var probe: Task<Void,Never>?
     private var probeTimeout: Task<Void,Never>?
+    private var remuxPlan = RemuxPlan.disabled
     private var probeID: UUID?
     private var decoderID: ObjectIdentifier?
     private var userPaused = false
@@ -348,6 +349,8 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
             if seconds > 0 { pendingResume = seconds }
         }
         let defaults = ViewerPrefs.current
+        remuxPlan = RemuxPlan.evaluate(enabled: defaults.bool(forKey: "player.remuxPlanning"),
+                                       url: url, streams: nil)
         let route = PlaybackRoute.plan(url: url, enabled: defaults.bool(forKey: "player.nativeFirst"),
                                        forceFFmpeg: defaults.bool(forKey: "player.preferFFmpeg"),
                                        requiresFilter: defaults.bool(forKey: "player.audioBoost"))
@@ -513,6 +516,11 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
             return text.isEmpty ? "?" : text
         }
         var lines = ["Engine: " + (player is KSMEPlayer ? "FFmpeg (KSMEPlayer)" : "AVPlayer (KSAVPlayer)")]
+        if remuxPlan != .disabled {
+            lines.append(remuxPlan == .needsInspection
+                ? "Remux: local MKV needs track inspection (inactive)"
+                : "Remux: ineligible input (inactive)")
+        }
         let size = player.naturalSize
         if size.width > 0 { lines.append("Resolution: \(Int(size.width))x\(Int(size.height))") }
         let video = player.tracks(mediaType: .video).first { $0.isEnabled }
