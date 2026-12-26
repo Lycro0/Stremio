@@ -157,6 +157,9 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     private let url: URL
     private var engine: (any PlaybackEngine)?
     private var layer: KSPlayerLayer? { (engine as? HybridPlaybackEngine)?.layer }
+    private var probe: Task<Void,Never>?
+    private var probeTimeout: Task<Void,Never>?
+    private var probeID: UUID?
     private var decoderID: ObjectIdentifier?
     private var userPaused = false
 
@@ -345,7 +348,38 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
             if seconds > 0 { pendingResume = seconds }
         }
         let defaults = ViewerPrefs.current
-        if defaults.bool(forKey: "player.preferFFmpeg") {
+        let route = PlaybackRoute.plan(url: url, enabled: defaults.bool(forKey: "player.nativeFirst"),
+                                       forceFFmpeg: defaults.bool(forKey: "player.preferFFmpeg"),
+                                       requiresFilter: defaults.bool(forKey: "player.audioBoost"))
+        guard route == .probe else { open(route, defaults: defaults); return }
+        let id = UUID()
+        probeID = id
+        let asset = AVURLAsset(url: url)
+        probe = Task { @MainActor [weak self] in
+            let playable = try? await asset.load(.isPlayable)
+            guard !Task.isCancelled, let self, self.probeID == id else { return }
+            self.open(.resolve(playable: playable), defaults: defaults)
+        }
+        probeTimeout = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled, let self, self.probeID == id else { return }
+            asset.cancelLoading()
+            self.open(.hybrid, defaults: defaults)
+        }
+    }
+
+    private func cancelProbe() {
+        probeID = nil
+        probe?.cancel()
+        probeTimeout?.cancel()
+        probe = nil
+        probeTimeout = nil
+    }
+
+    private func open(_ route: PlaybackRoute, defaults: UserDefaults) {
+        guard running, engine == nil else { return }
+        cancelProbe()
+        if route == .ffmpeg {
             KSOptions.firstPlayerType = KSMEPlayer.self
             KSOptions.secondPlayerType = nil
         } else {
@@ -888,6 +922,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
 
     func stop(finished: Bool = false) {
         guard running else { return }
+        cancelProbe()
         firstDisplay = nil
         metrics.memory()
         metrics.record(.stop)

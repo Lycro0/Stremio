@@ -208,6 +208,7 @@ struct PlayerSettingsView: View {
     @AppStorage("player.holdSpeed") private var holdSpeed = 2.0
     @AppStorage("player.bufferSeconds") private var bufferSeconds = 30.0
     @AppStorage("player.hdr") private var hdr = true
+    @AppStorage("player.nativeFirst") private var nativeFirst = false
     @AppStorage("player.preferFFmpeg") private var preferFFmpeg = false
     @AppStorage("player.audioBoost") private var audioBoost = false
 
@@ -259,6 +260,8 @@ struct PlayerSettingsView: View {
                 }
                 Toggle("HDR & Dolby Vision", isOn: $hdr)
                 Toggle("Always use FFmpeg engine", isOn: $preferFFmpeg)
+                Toggle("Native compatibility routing (experimental)", isOn: $nativeFirst)
+                    .disabled(preferFFmpeg)
                 Toggle("Volume boost", isOn: $audioBoost)
                 // Info.plist already opts into ProMotion. iOS schedules AVPlayer playback
                 // and may override display-link pacing. AVDisplayManager is unavailable here.
