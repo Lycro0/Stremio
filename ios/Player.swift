@@ -155,7 +155,44 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     let mediaTitle: String
     let mediaType: String
     private let url: URL
-    private var layer: KSPlayerLayer?
+    private var engine: (any PlaybackEngine)?
+    private var layer: KSPlayerLayer? { (engine as? HybridPlaybackEngine)?.layer }
+    private var probe: Task<Void,Never>?
+    private var probeTimeout: Task<Void,Never>?
+    private var remuxPlan = RemuxPlan.disabled
+    private var probeID: UUID?
+    private var decoderID: ObjectIdentifier?
+    private var userPaused = false
+
+    private func checkpoint() -> PlaybackCheckpoint {
+        func track(_ choice: TrackChoice?) -> PlaybackCheckpoint.Track? {
+            choice.map { PlaybackCheckpoint.Track(name: $0.name, language: SubLang.normalize($0.code)) }
+        }
+        let audio = track(audioTracks.first { $0.index == currentAudio })
+        let sub = captions.manual ? track(subtitleTracks.first { $0.index == currentSubtitle }) : nil
+        return PlaybackCheckpoint(seconds: position, rate: speed, paused: userPaused,
+                                  audio: audio, manualSubtitle: sub, aspect: aspectMode, audioDelay: audioDelay)
+    }
+
+    private func restore(_ state: PlaybackCheckpoint) {
+        func match(_ wanted: PlaybackCheckpoint.Track, in choices: [TrackChoice]) -> Int32? {
+            let tracks = choices.map { TrackKey(name: $0.name, language: SubLang.normalize($0.code)) }
+            guard let slot = TrackKey(name: wanted.name, language: wanted.language).match(in: tracks) else { return nil }
+            return choices[slot].index
+        }
+        if let audio = state.audio, let index = match(audio, in: audioTracks) { selectAudio(index) }
+        if let sub = state.manualSubtitle {
+            // A decoder-specific index is meaningless after the backend changes.
+            selectSubtitle(match(sub, in: subtitleTracks) ?? -1)
+        }
+        applyAspect(state.aspect)
+        setAudioDelay(state.audioDelay)
+        lastTick = nil
+        if state.seconds > 0, pendingResume == nil {
+            engine?.seek(state.seconds, resume: !state.paused) { _ in }
+        }
+        if state.paused { engine?.pause() } else { engine?.setRate(state.rate) }
+    }
     private weak var surface: UIView?
     @Published private(set) var pictureRect: CGRect = .zero
     private let metrics = PlaybackMetrics.shared
@@ -250,12 +287,12 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
 
     // Seconds from the engine's clock, for the caption overlays.
     var currentSeconds: Double {
-        let time = layer?.player.currentPlaybackTime ?? 0
+        let time = engine?.position ?? 0
         return time.isFinite && time > 0 ? time : 0
     }
 
     private var totalSeconds: Double {
-        let total = layer?.player.duration ?? 0
+        let total = engine?.duration ?? 0
         return total.isFinite && total > 0 ? total : 0
     }
 
@@ -312,7 +349,40 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
             if seconds > 0 { pendingResume = seconds }
         }
         let defaults = ViewerPrefs.current
-        if defaults.bool(forKey: "player.preferFFmpeg") {
+        remuxPlan = RemuxPlan.evaluate(enabled: defaults.bool(forKey: "player.remuxPlanning"),
+                                       url: url, streams: nil)
+        let route = PlaybackRoute.plan(url: url, enabled: defaults.bool(forKey: "player.nativeFirst"),
+                                       forceFFmpeg: defaults.bool(forKey: "player.preferFFmpeg"),
+                                       requiresFilter: defaults.bool(forKey: "player.audioBoost"))
+        guard route == .probe else { open(route, defaults: defaults); return }
+        let id = UUID()
+        probeID = id
+        let asset = AVURLAsset(url: url)
+        probe = Task { @MainActor [weak self] in
+            let playable = try? await asset.load(.isPlayable)
+            guard !Task.isCancelled, let self, self.probeID == id else { return }
+            self.open(.resolve(playable: playable), defaults: defaults)
+        }
+        probeTimeout = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled, let self, self.probeID == id else { return }
+            asset.cancelLoading()
+            self.open(.hybrid, defaults: defaults)
+        }
+    }
+
+    private func cancelProbe() {
+        probeID = nil
+        probe?.cancel()
+        probeTimeout?.cancel()
+        probe = nil
+        probeTimeout = nil
+    }
+
+    private func open(_ route: PlaybackRoute, defaults: UserDefaults) {
+        guard running, engine == nil else { return }
+        cancelProbe()
+        if route == .ffmpeg {
             KSOptions.firstPlayerType = KSMEPlayer.self
             KSOptions.secondPlayerType = nil
         } else {
@@ -339,7 +409,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         }
         // "player.matchFrameRate": KSOptions.updateVideo only sets AVDisplayCriteria on tvOS/visionOS;
         // iOS has no display-mode switching API, so there is nothing to apply on iPhone.
-        layer = KSPlayerLayer(url: url, isAutoPlay: true, options: options, delegate: self)
+        engine = HybridPlaybackEngine(KSPlayerLayer(url: url, isAutoPlay: true, options: options, delegate: self))
         installView()
         setupNowPlaying()
         NotificationCenter.default.post(name: .oledPresenceMeta, object: presence)
@@ -353,10 +423,14 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         installView()
         switch state {
         case .readyToPlay:
-            layer.player.playbackRate = speed
+            let current = ObjectIdentifier(layer.player as AnyObject)
+            let saved = decoderID.flatMap { $0 == current ? nil : checkpoint() }
+            decoderID = current
+            engine?.setRate(speed)
             applyContentMode()
             loadTracks()
             applyAudioDelay()
+            if let saved { restore(saved) }
         case .error:
             if !failed { failed = true }
         case .playedToTheEnd:
@@ -373,6 +447,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
 
     func player(layer: KSPlayerLayer, currentTime: TimeInterval, totalTime: TimeInterval) {
         guard running else { return }
+        if let decoderID, decoderID != ObjectIdentifier(layer.player as AnyObject) { return }
         let time = currentTime.isFinite && currentTime > 0 ? currentTime : 0
         let total = totalTime.isFinite && totalTime > 0 ? totalTime : 0
         if let start = startedAt, layer.player is KSMEPlayer, let info = layer.player.dynamicInfo, info.displayFPS > 0 {
@@ -441,6 +516,11 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
             return text.isEmpty ? "?" : text
         }
         var lines = ["Engine: " + (player is KSMEPlayer ? "FFmpeg (KSMEPlayer)" : "AVPlayer (KSAVPlayer)")]
+        if remuxPlan != .disabled {
+            lines.append(remuxPlan == .needsInspection
+                ? "Remux: local MKV needs track inspection (inactive)"
+                : "Remux: ineligible input (inactive)")
+        }
         let size = player.naturalSize
         if size.width > 0 { lines.append("Resolution: \(Int(size.width))x\(Int(size.height))") }
         let video = player.tracks(mediaType: .video).first { $0.isEnabled }
@@ -640,12 +720,12 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
 
     func togglePlay() {
         guard let layer else { return }
-        if layer.state.isPlaying {
-            layer.pause()
+        userPaused = layer.state.isPlaying
+        if userPaused {
+            engine?.pause()
         } else {
             if duration > 0, position >= duration - 0.5 { seek(to: 0) }
-            layer.play()
-            layer.player.playbackRate = speed
+            engine?.play(at: speed)
         }
         let isPlaying = layer.state.isPlaying
         if playing != isPlaying { playing = isPlaying }
@@ -661,7 +741,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         clock.position = target
         lastTick = nil
         let start = ProcessInfo.processInfo.systemUptime
-        layer.seek(time: target, autoPlay: layer.state.isPlaying || layer.state == .readyToPlay) { ok in
+        engine?.seek(target, resume: !userPaused && (layer.state.isPlaying || layer.state == .readyToPlay)) { ok in
             Task { @MainActor in
                 PlaybackMetrics.shared.record(ok ? .seekCompletionMs : .seekCancelled, PlaybackMetrics.elapsed(start))
             }
@@ -677,7 +757,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     // Press-and-hold speed: changes the engine rate only; `speed` stays the rate to return to.
     func setTemporaryRate(_ rate: Float?) {
         guard let layer, layer.state.isPlaying else { return }
-        layer.player.playbackRate = rate ?? speed
+        engine?.setRate(rate ?? speed)
         updateNowPlaying(time: currentSeconds, total: totalSeconds, rate: rate ?? speed)
     }
 
@@ -747,7 +827,8 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     // Sleep timer: pause and push progress (publish saves resume + Trakt pause/progress).
     func pauseForSleep() {
         guard let layer, layer.state.isPlaying else { return }
-        layer.pause()
+        userPaused = true
+        engine?.pause()
         if playing { playing = false }
         lastTick = nil
         publish()
@@ -755,7 +836,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
 
     func setSpeed(_ value: Float) {
         if speed != value { speed = value }
-        if layer?.state.isPlaying == true { layer?.player.playbackRate = value }
+        if engine?.playing == true { engine?.setRate(value) }
         publish()
     }
 
@@ -849,21 +930,19 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
 
     func stop(finished: Bool = false) {
         guard running else { return }
+        cancelProbe()
         firstDisplay = nil
         metrics.memory()
         metrics.record(.stop)
         completed = finished
         if finished, let key = resumeKey { resumeStore.removeObject(forKey: key) }
-        if !finished { layer?.pause() }
+        if !finished { engine?.pause() }
         publish(stopping: true)
         running = false
-        if let layer {
-            if layer.isPipActive { layer.isPipActive = false }
-            layer.delegate = nil
-            layer.player.view?.removeFromSuperview()
-            layer.stop()
-        }
-        layer = nil
+        engine?.stop()
+        engine = nil
+        decoderID = nil
+        userPaused = false
         subtitleSource = [:]
         avSubtitleSource = []
         audioSource = []
