@@ -16,10 +16,26 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: 6965b5196c5433cc58595449331856dad4a09b05
       - run: xcodebuild -version
-      - run: echo "IOS_BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 18))" >> "$GITHUB_ENV"
+      - run: echo "IOS_BUILD_NUMBER=33" >> "$GITHUB_ENV"
       - name: Build and test
         run: |
           set -o pipefail
           bash ios/build.sh 2>&1 | tee "$RUNNER_TEMP/build.log" | grep -Ev '^    (/|cd |export )|^(SwiftCompile|SwiftDriver|CompileC|Copy|Process|Extract|Ld |Touch|Register|    cd )' || { tail -50 "$RUNNER_TEMP/build.log"; exit 1; }
           grep -Ei 'warning:|error:|passed| PASS|BUILD SUCCEEDED' "$RUNNER_TEMP/build.log" || true
+      - name: Verify test package
+        run: |
+          test "$(git rev-parse HEAD)" = "6965b5196c5433cc58595449331856dad4a09b05"
+          plutil -extract CFBundleVersion raw Payload/StremioOLED.app/Info.plist
+          mv stremio.ipa Stremio-0.7.0-33.ipa
+          shasum -a 256 Stremio-0.7.0-33.ipa | tee SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Stremio-iPhone-33
+          path: |
+            Stremio-0.7.0-33.ipa
+            SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
