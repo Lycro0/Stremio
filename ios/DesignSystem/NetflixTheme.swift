@@ -10,7 +10,7 @@ enum NetflixTheme {
     static let hairline = Color.white.opacity(0.12)
     static let primary = Color.white
     static let secondary = Color(white: 179/255)
-    static let muted = Color(white: 115/255)
+    static let muted = Color(white: 148/255)
     static let disabled = Color(white: 77/255)
     static let accent = Color(red: 229/255, green: 9/255, blue: 20/255)
     static let positive = Color(red: 70/255, green: 211/255, blue: 105/255)

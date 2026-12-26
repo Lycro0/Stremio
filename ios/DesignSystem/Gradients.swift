@@ -14,12 +14,26 @@ enum CinemaGradient {
     }
 }
 
+struct NavigationSurface: ViewModifier {
+    let opaque: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
+    @ViewBuilder func body(content: Content) -> some View {
+        if opaque || contrast == .increased {
+            content.background(.black, in: Capsule())
+        } else if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.tint(.black.opacity(0.65)), in: Capsule())
+        } else {
+            content.background(.black.opacity(0.72), in: Capsule()).background(.thinMaterial, in: Capsule())
+        }
+    }
+}
+
 struct PosterSkeleton: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var animate = false
     var body: some View {
         NetflixTheme.card.overlay {
-            if !reduce {
+            if !reduce && !ProcessInfo.processInfo.isLowPowerModeEnabled {
                 GeometryReader { geo in
                     LinearGradient(colors: [.clear, .white.opacity(0.09), .clear],
                                    startPoint: .leading, endPoint: .trailing)

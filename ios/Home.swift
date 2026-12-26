@@ -451,7 +451,7 @@ struct HomeView: View {
         } label: {
             Text(label).font(CinemaType.chip).foregroundColor(.white)
                 .padding(.horizontal, 14).frame(height: CinemaLayout.chipHeight)
-                .background(.ultraThinMaterial, in: Capsule())
+                .background(NetflixTheme.input.opacity(0.94), in: Capsule())
                 .overlay(Capsule().strokeBorder(active ? homeAccent : NetflixTheme.hairline, lineWidth: 1))
                 .frame(height: 44)
         }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
@@ -541,7 +541,13 @@ struct HomeView: View {
 
     @ViewBuilder private func section(_ id: String) -> some View {
         switch id {
-        case HomeSection.hero: if !heroItems.isEmpty { heroCarousel }
+        case HomeSection.hero:
+            if !heroItems.isEmpty { heroCarousel.transition(.opacity) }
+            else if currentRows.contains(where: { !$0.loaded && matchesRow($0) }) {
+                PosterSkeleton().aspectRatio(0.8, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: CinemaLayout.hero))
+                    .frame(maxWidth: 430).frame(maxWidth: .infinity).padding(.horizontal, gutter)
+            }
         case HomeSection.continuing: if !continuing.isEmpty { resumeRow("Continue Watching", continuing) }
         case HomeSection.upNext: if !upNext.isEmpty { resumeRow("Up Next", upNext) }
         case HomeSection.downloads: if !downloads.items.isEmpty { downloadedRow }
@@ -555,8 +561,10 @@ struct HomeView: View {
 
     private var heroItems: [Title] {
         let hidden = Set(layout.hidden)
-        for row in currentRows where row.loaded && !hidden.contains(row.id) && matchesRow(row) {
-            let titles = row.titles.filter(matches)
+        for row in currentRows where !hidden.contains(row.id) && matchesRow(row) {
+            guard row.loaded else { return [] }
+            var seen = Set<String>()
+            let titles = row.titles.filter { matches($0) && seen.insert($0.id).inserted }
             if !titles.isEmpty { return Array(titles.prefix(5)) }
         }
         return []
@@ -578,6 +586,8 @@ struct HomeView: View {
             .frame(maxWidth: 430).frame(maxWidth: .infinity)
             .billboardStretch(reduceMotion: reduceMotion)
             .padding(.horizontal, gutter)
+            .onChange(of: items.map(\.id)) { _ in heroIndex = 0 }
+            .onAppear { if !items.indices.contains(heroIndex) { heroIndex = 0 } }
             .onChange(of: heroIndex) { _ in heroTouched = Date() }
     }
 
@@ -1022,7 +1032,10 @@ fileprivate struct HomeHeroCard: View {
                 if attempt == index { attempt += 1 }
             })
         } else if let background = meta?.background {
-            CachedArtwork(url: background, name: "")
+            ZStack {
+                CachedArtwork(url: background, name: "").blur(radius: 24).opacity(0.45)
+                CachedArtwork(url: background, name: "", fit: true).padding(.bottom, 100)
+            }
         } else {
             LinearGradient(colors: [Color(hue: Double(title.name.utf8.count % 10) / 10,
                                            saturation: 0.65, brightness: 0.52), .black],
@@ -1033,7 +1046,11 @@ fileprivate struct HomeHeroCard: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             TitleLink(title: title) {
-                NetflixTheme.surface.overlay { artwork }.clipped().contentShape(Rectangle())
+                NetflixTheme.surface.overlay { artwork }
+                    .onChange(of: posters) { _ in attempt = 0 }
+                    .onChange(of: meta?.logo) { _ in logoFailed = false }
+                    .animation(reduced ? nil : .easeOut(duration: 0.22), value: attempt)
+                    .clipped().contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel(Text(title.name))
             CinemaGradient.scrim.allowsHitTesting(false)
             VStack(spacing: 11) {

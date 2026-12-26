@@ -66,8 +66,7 @@ struct AppShell: View {
             }
             .padding(4)
             .frame(maxWidth: 350)
-            .background(.black.opacity(opaque ? 1 : 0.89), in: Capsule())
-            .background(.ultraThinMaterial, in: Capsule())
+            .modifier(NavigationSurface(opaque: opaque))
             .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.75))
             .padding(.horizontal, 16).padding(.vertical, 4)
             .frame(maxWidth: .infinity)
