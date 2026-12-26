@@ -142,6 +142,9 @@ struct Detail: View {
     @State private var season = 1
     @State private var selected: Episode?
     @State private var groups = [DetailStreamGroup]()
+    @State private var providers = [Addon]()
+    @State private var outcomes = [Int: ProviderOutcome]()
+    @State private var jobs = [Int]()
     @State private var playing: Source?
     @State private var finished: Source?
     @State private var preferred: Source?
@@ -293,12 +296,17 @@ struct Detail: View {
             .task { if !metadataReady { await load() } }
             .task(id: request) { if request > 0 { await resolve() } }
             .sheet(isPresented: $showPicker, onDismiss: {
+                if resolving {
+                    resolving = false
+                    request += 1
+                }
                 if let pendingSource { playing = pendingSource; self.pendingSource = nil }
             }) {
                 if let selected {
                     StreamPickerSheet(videoID: selected.id, parentID: title.id, mediaType: title.type, showName: title.name, title: presenceTitle, poster: meta.poster ?? title.poster,
                         signedIn: profile.signedIn && !DemoCatalog.enabled, resolving: resolving,
-                        groups: groups, retry: { begin(selected) }, choose: { source in
+                        groups: groups, providerNames: providers.map(\.name), outcomes: outcomes,
+                        retry: { retryFailed() }, choose: { source in
                             pendingSource = source
                             showPicker = false
                         })
@@ -644,6 +652,9 @@ struct Detail: View {
         selected = episode
         preferred = source
         groups = []
+        outcomes = [:]
+        providers = DemoCatalog.enabled ? [] : profile.addons.filter { $0.supports("stream", title.type, episode.id) }
+        jobs = Array(providers.indices)
         automatic = (play && autoBest) || source != nil
         if play, let url = downloads.localURL(for: episode.id) {
             playing = Source(name: "Downloaded", url: url)
@@ -655,22 +666,38 @@ struct Detail: View {
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
     }
 
+    private func retryFailed() {
+        guard !resolving else { return }
+        let failed = providers.indices.filter { outcomes[$0]?.retryable == true }
+        guard !failed.isEmpty else { return }
+        jobs = failed
+        for index in failed { outcomes[index] = nil }
+        automatic = false
+        resolving = true
+        request += 1
+    }
+
     @MainActor private func resolve() async {
         guard let current = selected, resolving else { return }
         let token = request
-        let addons = DemoCatalog.enabled ? [] : profile.addons
+        let addons = providers
         let type = title.type
-        var collected = [DetailStreamGroup]()
-        await withTaskGroup(of: (Int, [Source]).self) { group in
-            for (index, addon) in addons.enumerated() {
-                group.addTask { (index, await API.sources([addon], type, current.id)) }
+        await ProviderBatch.run(indices: jobs, fetch: { index in
+            await API.sources(addons[index], type, current.id)
+        }, receive: { index, outcome in
+            guard token == request, selected?.id == current.id else { return }
+            if case .playable(let raw) = outcome {
+                let found = StreamRank.sorted(raw)
+                if !found.isEmpty {
+                    groups.removeAll { $0.order == index }
+                    groups.append(DetailStreamGroup(order: index, addon: addons[index].name, sources: found))
+                    groups.sort { $0.order < $1.order }
+                }
+                outcomes[index] = found.isEmpty ? .filtered : .playable(found)
+            } else {
+                outcomes[index] = outcome
             }
-            for await (index, found) in group where !found.isEmpty {
-                guard !Task.isCancelled, token == request else { group.cancelAll(); return }
-                collected.append(DetailStreamGroup(order: index, addon: addons[index].name, sources: StreamRank.sorted(found)))
-                groups = collected.sorted { $0.order < $1.order }
-            }
-        }
+        })
         guard !Task.isCancelled, token == request, selected?.id == current.id else { return }
         resolving = false
         let results = StreamRank.sorted(groups.flatMap(\.sources))

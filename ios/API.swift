@@ -186,26 +186,18 @@ enum API {
         }.sorted { ($0.season,$0.number) < ($1.season,$1.number) }
     }
 
-    static func sources(_ addons: [Addon], _ type: String, _ video: String) async -> [Source] {
-        await withTaskGroup(of: [Source].self) { group in
-            for addon in addons {
-                guard addon.supports("stream",type,video), let manifest = addon.manifest,
-                      let endpoint = try? Addon.endpoint(manifest,"stream",type,video) else { continue }
-                group.addTask {
-                    guard let obj = try? await fetch(endpoint), let streams = obj["streams"] as? [Object] else { return [] }
-                    return streams.compactMap { stream -> Source? in
-                        guard let raw = stream["url"] as? String, let url = URL(string:raw),
-                              url.scheme == "https", url.host != nil else { return nil }
-                        let name = stream["name"] as? String ?? manifest.host ?? "Stream"
-                        let detail = stream["title"] as? String ?? stream["description"] as? String ?? ""
-                        return Source(name: name + (detail.isEmpty ? "" : " · " + detail), url:url)
-                    }
-                }
-            }
-            var result = [Source]()
-            for await batch in group { result += batch }
-            return result
-        }
+    static func sources(_ addon: Addon, _ type: String, _ video: String) async -> ProviderOutcome {
+        guard addon.supports("stream", type, video), let manifest = addon.manifest,
+              let url = try? Addon.endpoint(manifest, "stream", type, video),
+              url.scheme == "https" else { return .malformed }
+        do {
+            try Task.checkCancellation()
+            let request = URLRequest(url: url, timeoutInterval: 18)
+            let (bytes, response) = try await session.data(for: request)
+            try Task.checkCancellation()
+            guard let http = response as? HTTPURLResponse, http.url?.scheme == "https" else { return .malformed }
+            return ProviderOutcome.decode(bytes, status: http.statusCode, provider: addon.name)
+        } catch { return .failure(error) }
     }
 }
 
@@ -687,5 +679,104 @@ extension API {
             for sub in batches[index] ?? [] where seen.insert(sub.url).inserted { result.append(sub) }
         }
         return result
+    }
+}
+
+/// User-facing diagnostics never expose provider response bodies, signed
+/// links, configured manifest paths or NSError descriptions.
+enum ProviderOutcome {
+    case playable([Source])
+    case empty, timeout, offline, authenticationRequired, rateLimited, malformed, cancelled, filtered, providerError
+    case unsupported(Int)
+    case httpError(Int)
+
+    var retryable: Bool {
+        switch self {
+        case .playable, .empty, .unsupported, .filtered, .cancelled: return false
+        default: return true
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .playable(let sources): return "\(sources.count) playable"
+        case .empty: return "No links returned"
+        case .unsupported(let count): return "\(count) unsupported · direct HTTPS required"
+        case .filtered: return "Blocked by source safety filter"
+        case .timeout: return "Request timed out"
+        case .offline: return "Network unavailable"
+        case .authenticationRequired: return "Access denied · check add-on configuration"
+        case .rateLimited: return "Request limit reached · retry later"
+        case .httpError(let code): return "HTTP \(code)"
+        case .malformed: return "Unreadable response"
+        case .cancelled: return "Cancelled"
+        case .providerError: return "Provider error"
+        }
+    }
+
+    static func failure(_ error: Error) -> Self {
+        if error is CancellationError { return .cancelled }
+        switch (error as? URLError)?.code {
+        case .timedOut: return .timeout
+        case .cancelled: return .cancelled
+        case .notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost: return .offline
+        default: return .providerError
+        }
+    }
+
+    static func decode(_ data: Data, status: Int, provider: String) -> Self {
+        switch status {
+        case 401, 403: return .authenticationRequired
+        case 429: return .rateLimited
+        case 200..<300: break
+        default: return .httpError(status)
+        }
+        guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? API.Object else { return .malformed }
+        if obj["error"] != nil { return .providerError }
+        guard let streams = obj["streams"] as? [API.Object] else { return .malformed }
+        guard !streams.isEmpty else { return .empty }
+        var unsupported = 0
+        let valid = streams.compactMap { stream -> Source? in
+            guard let raw = stream["url"] as? String, let url = URL(string: raw),
+                  url.scheme?.lowercased() == "https", url.host != nil,
+                  url.user == nil, url.password == nil,
+                  (stream["behaviorHints"] as? API.Object)?["proxyHeaders"] == nil else {
+                if ["url", "infoHash", "ytId", "externalUrl", "rarUrls", "zipUrls"].contains(where: { stream[$0] is String || stream[$0] is [String] }) {
+                    unsupported += 1
+                }
+                return nil
+            }
+            let name = stream["name"] as? String ?? provider
+            let detail = stream["title"] as? String ?? stream["description"] as? String ?? ""
+            let description = name + (detail.isEmpty ? "" : " · " + detail)
+            let safe = description.replacingOccurrences(of: #"(?i)(?:\w+://|(?:authKey|token|api_key|realdebrid)=)\S+"#,
+                                                        with: "…", options: .regularExpression)
+            return Source(name: safe, url: url)
+        }
+        if !valid.isEmpty { return .playable(valid) }
+        return unsupported == streams.count ? .unsupported(unsupported) : .malformed
+    }
+}
+
+enum ProviderBatch {
+    /// Schedule replacement work only after one active request completes.
+    /// Progressive delivery is backpressured by the main-actor consumer.
+    @MainActor static func run(indices: [Int],
+            fetch: @escaping @Sendable (Int) async -> ProviderOutcome,
+            receive: @MainActor (Int, ProviderOutcome) -> Void) async {
+        await withTaskGroup(of: (Int, ProviderOutcome).self) { group in
+            var pending = indices.makeIterator()
+            for _ in 0..<6 {
+                guard !Task.isCancelled, let index = pending.next() else { break }
+                group.addTask { (index, await fetch(index)) }
+            }
+            while let (index, result) = await group.next() {
+                guard !Task.isCancelled else { group.cancelAll(); break }
+                receive(index, result)
+                if let next = pending.next() {
+                    group.addTask { (next, await fetch(next)) }
+                }
+            }
+        }
     }
 }
