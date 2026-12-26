@@ -76,8 +76,7 @@ struct UpNextCard: View {
         .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.85)))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.12)))
         .frame(maxWidth: 380)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-        .padding(20)
+        .padding(8)
         .onReceive(ticker) { _ in
             guard !fired else { return }
             if remaining > 1 { remaining -= 1 } else { play() }
@@ -200,8 +199,7 @@ struct StatsOverlay: View {
         .foregroundColor(.white.opacity(0.9))
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.6)))
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .allowsHitTesting(false)
     }
 }

@@ -858,6 +858,9 @@ struct Cinema: View {
     @State private var showStats = false
     @State private var showSubtitleStyle = false
     @State private var upNextDismissed = false
+    @State private var layout = PlayerLayoutCoordinator()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalClass
     @State private var toast: String?
     @State private var toastToken = 0
     private let poster: URL?
@@ -908,33 +911,26 @@ struct Cinema: View {
                               onTogglePlay: { session.togglePlay(); scheduleHide() },
                               onHoldSpeed: { session.setTemporaryRate($0) })
                 .ignoresSafeArea()
-            EmbeddedCaptions(session: session, lifted: controls && !locked)
-            if let id = session.videoID {
-                ExternalCaptions(time: { session.currentSeconds }, videoID: id, mediaType: mediaType,
-                                 showing: $addonSubtitles, lifted: controls && !locked)
+            if controls && !locked {
+                LinearGradient(colors: [.black.opacity(0.75), .clear, .clear, .black.opacity(0.8)],
+                               startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea().allowsHitTesting(false)
             }
+            captionPlane
             if session.buffering {
-                ProgressView().progressViewStyle(.circular).tint(.white).scaleEffect(1.6).allowsHitTesting(false)
+                ProgressView().tint(.white).scaleEffect(1.6).allowsHitTesting(false)
             }
-            if showStats {
-                TimelineView(.periodic(from: .now, by: 1)) { _ in StatsOverlay(lines: session.statsLines()) }
-                    .padding(.top, controls ? 56 : 0)
-            }
-            if controls && !locked { overlay.transition(.opacity) }
-            cornerCards
-            if let toast {
-                PlayerToast(text: toast)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .padding(.top, 70)
-            }
+            overlay
             if locked { LockedOverlay { withAnimation { locked = false }; controls = true; scheduleHide() } }
         }
-        .animation(.easeInOut(duration: 0.2), value: toast)
+        .coordinateSpace(name: "Cinema.safe")
+        .onPreferenceChange(PlayerLayoutCoordinator.Frames.self) { layout.frames = $0 }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: toast)
         .animation(.easeInOut(duration: 0.25), value: session.activeSegment)
         .sheet(isPresented: $showSubtitleStyle, onDismiss: { scheduleHide() }) {
             NavigationStack { SubtitleSettingsPanel() }
         }
-        .animation(.easeInOut(duration: 0.25), value: controls)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: controls)
         .statusBarHidden(!controls)
         .persistentSystemOverlays(.hidden)
         .preferredColorScheme(.dark)
@@ -989,7 +985,7 @@ struct Cinema: View {
     private func scheduleHide() {
         hideToken += 1
         let token = hideToken
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
             guard token == hideToken, session.playing, !scrubbing, !addonSubtitles, !showSubtitleStyle,
                   openMenus == 0 else { return }
             controls = false
@@ -1022,9 +1018,8 @@ struct Cinema: View {
                     .transition(.opacity)
             }
         }
-        .padding(.trailing, 24)
-        .padding(.bottom, controls && !locked ? 110 : 28)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .playerRegion(.cards)
         .animation(.easeInOut(duration: 0.25), value: showUpNext)
     }
 
@@ -1033,26 +1028,54 @@ struct Cinema: View {
 
     // MARK: Overlay
 
-    private var overlay: some View {
-        ZStack {
-            LinearGradient(colors: [.black.opacity(0.75), .clear, .clear, .black.opacity(0.8)],
-                           startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea().allowsHitTesting(false)
-            VStack(spacing: 0) {
-                header
-                Spacer(minLength: 0)
-                transport
-                Spacer(minLength: 0)
-                footer
+    private var captionPlane: some View {
+        GeometryReader { proxy in
+            let visible = controls && !locked
+            let rect = layout.available(in: proxy.size, controls: visible)
+            ZStack {
+                EmbeddedCaptions(session: session, lifted: visible)
+                if let id = session.videoID {
+                    ExternalCaptions(time: { session.currentSeconds }, videoID: id, mediaType: mediaType,
+                                     showing: $addonSubtitles, lifted: visible)
+                }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
+            .frame(width: rect.width, height: rect.height)
+            .clipped()
+            .position(x: rect.midX, y: rect.midY)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: rect)
         }
+        .allowsHitTesting(false)
+    }
+
+    private var overlay: some View {
+        let visible = controls && !locked
+        return VStack(spacing: 0) {
+            VStack(spacing: 8) {
+                if visible { header }
+                if !locked, let toast {
+                    PlayerToast(text: toast).lineLimit(1)
+                } else if showStats && !locked && (verticalClass != .compact || !visible) {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        StatsOverlay(lines: session.statsLines())
+                    }
+                }
+            }.playerRegion(.header)
+            Spacer(minLength: 0)
+            if visible && !(showUpNext && verticalClass == .compact) {
+                transport.playerRegion(.transport)
+            }
+            Spacer(minLength: 0)
+            cornerCards
+            if visible { footer.playerRegion(.footer) }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .foregroundColor(.white)
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 14) {
+        HStack(alignment: .center, spacing: 2) {
             Button { dismiss() } label: {
                 Image(systemName: "chevron.backward").font(.title2.weight(.semibold)).frame(width: 44, height: 44)
             }.accessibilityLabel("Close video")
@@ -1062,14 +1085,13 @@ struct Cinema: View {
                     Text(verbatim: episode).font(.subheadline).foregroundColor(.white.opacity(0.7)).lineLimit(1)
                 }
             }
-            ForEach(session.videoBadges, id: \.self) { badge in
-                Text(verbatim: badge).font(.caption2.weight(.bold)).padding(.horizontal, 6).padding(.vertical, 2)
-                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.white.opacity(0.8), lineWidth: 1))
-                    .fixedSize()
-            }
+            .minimumScaleFactor(0.75)
             Spacer()
             CinemaSleepMenu(timer: sleep, opened: menuOpened, closed: menuClosed).frame(height: 44).accessibilityLabel("Sleep timer")
             Menu {
+                ForEach(session.videoBadges, id: \.self) { badge in
+                    Text("Source: \(badge)")
+                }
                 Toggle(isOn: $showStats) { Label("Stats for nerds", systemImage: "chart.bar.doc.horizontal") }
                     .onAppear(perform: menuOpened).onDisappear(perform: menuClosed)
             } label: {
@@ -1089,9 +1111,9 @@ struct Cinema: View {
     }
 
     private var transport: some View {
-        HStack(spacing: 56) {
+        HStack(spacing: 36) {
             Button { session.skip(-10); scheduleHide() } label: {
-                Image(systemName: "gobackward.10").font(.system(size: 34, weight: .medium))
+                Image(systemName: "gobackward.10").font(.system(size: 30, weight: .medium)).frame(width: 48, height: 48)
             }.accessibilityLabel("Back 10 seconds")
             Button { session.togglePlay(); scheduleHide() } label: {
                 Image(systemName: session.playing ? "pause.fill" : "play.fill")
@@ -1099,7 +1121,7 @@ struct Cinema: View {
             }.accessibilityLabel(session.playing ? "Pause" : "Play")
             .disabled(endedWithoutAdvance)
             Button { session.skip(10); scheduleHide() } label: {
-                Image(systemName: "goforward.10").font(.system(size: 34, weight: .medium))
+                Image(systemName: "goforward.10").font(.system(size: 30, weight: .medium)).frame(width: 48, height: 48)
             }.accessibilityLabel("Forward 10 seconds")
         }
         .opacity(session.buffering || endedWithoutAdvance ? 0 : 1)
@@ -1109,8 +1131,8 @@ struct Cinema: View {
         VStack(spacing: 6) {
             PlayerTimeline(clock: session.clock, scrubbing: $scrubbing,
                            seek: { session.seek(to: $0) }, done: { scheduleHide() })
-            HStack(spacing: 22) {
-                Spacer()
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
                 // Extension point: footer buttons (subtitle style, downloads).
                 speedMenu
                 aspectMenu
@@ -1119,7 +1141,7 @@ struct Cinema: View {
                 subtitlesMenu
                 if mediaType == "series" {
                     Button { finish() } label: {
-                        Label("Next", systemImage: "forward.end.fill").font(.subheadline.weight(.semibold))
+                        Image(systemName: "forward.end.fill").frame(width: 44, height: 44)
                     }.accessibilityLabel("Next episode")
                 }
             }
@@ -1141,7 +1163,7 @@ struct Cinema: View {
             .pickerStyle(.inline)
             .onAppear(perform: menuOpened).onDisappear(perform: menuClosed)
         } label: {
-            Image(systemName: "gauge.with.dots.needle.67percent").frame(width: 40, height: 40)
+            Image(systemName: "gauge.with.dots.needle.67percent").frame(width: 44, height: 44)
         }.accessibilityLabel("Playback speed")
     }
 
@@ -1157,7 +1179,7 @@ struct Cinema: View {
             .pickerStyle(.inline)
             .onAppear(perform: menuOpened).onDisappear(perform: menuClosed)
         } label: {
-            Image(systemName: "aspectratio").frame(width: 40, height: 40)
+            Image(systemName: "aspectratio").frame(width: 44, height: 44)
         }.accessibilityLabel("Aspect ratio")
     }
 
@@ -1170,7 +1192,7 @@ struct Cinema: View {
             }
             .onAppear(perform: menuOpened).onDisappear(perform: menuClosed)
         } label: {
-            Image(systemName: "waveform.badge.plus").frame(width: 40, height: 40)
+            Image(systemName: "waveform.badge.plus").frame(width: 44, height: 44)
         }.accessibilityLabel("Audio delay")
     }
 
@@ -1199,7 +1221,7 @@ struct Cinema: View {
             .pickerStyle(.inline)
             .onAppear(perform: menuOpened).onDisappear(perform: menuClosed)
         } label: {
-            Image(systemName: "waveform").frame(width: 40, height: 40)
+            Image(systemName: "waveform").frame(width: 44, height: 44)
         }
         .accessibilityLabel("Audio track")
     }
@@ -1236,7 +1258,7 @@ struct Cinema: View {
             }
             .onAppear(perform: menuOpened).onDisappear(perform: menuClosed)
         } label: {
-            Image(systemName: "captions.bubble").frame(width: 40, height: 40)
+            Image(systemName: "captions.bubble").frame(width: 44, height: 44)
         }
         .accessibilityLabel("Subtitles")
     }
@@ -1313,6 +1335,7 @@ private struct PlayerTimeline: View {
                     done()
                 }
             })
+            .frame(minHeight: 44)
             .tint(Cinema.accent)
             .disabled(clock.duration <= 0)
             Text(clock.duration > 0 ? clockText(clock.duration) : "--:--").font(.caption.monospacedDigit())
