@@ -200,6 +200,7 @@ struct PlayerSettingsView: View {
     @AppStorage("player.defaultSpeed") private var defaultSpeed = 1.0
     @AppStorage("player.preferredAudioLang") private var audioLang = ""
     @AppStorage("player.preferredSubLang") private var subLang = "en"
+    @AppStorage("player.subtitlePolicy") private var subtitlePolicy = "full"
     @AppStorage("player.backgroundPlay") private var backgroundPlay = true
     @AppStorage("player.doubleTapCenter") private var doubleTapCenter = "playPause"
     @AppStorage("player.holdSpeed") private var holdSpeed = 2.0
@@ -257,6 +258,13 @@ struct PlayerSettingsView: View {
                 Picker("Audio", selection: $audioLang) {
                     Text("Default").tag("")
                     ForEach(Self.languages, id: \.code) { Text($0.name).tag($0.code) }
+                }
+                if !subLang.isEmpty {
+                    Picker("Caption preference", selection: $subtitlePolicy) {
+                        Text("Full dialogue").tag("full")
+                        Text("Prefer SDH").tag("preferSDH")
+                        Text("Forced only for matching audio").tag("forcedOnly")
+                    }
                 }
                 Picker("Subtitles", selection: $subLang) {
                     Text("Off").tag("")

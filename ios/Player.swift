@@ -181,7 +181,15 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     private var avSubtitleSource: [MediaPlayerTrack] = []
     private var aspectMode = AspectMode.fit
     private var audioPrefApplied = false
-    private var subtitlePrefApplied = false
+    private var candidates: [SubtitleCandidate] = []
+    private var dispositions: [Int32: LocalTrackFlags] = [:]
+    private var avLegible: AVMediaSelectionGroup?
+    @Published private(set) var captions = CaptionCoordinator()
+    @Published private(set) var tracksReady = false
+    var audioLanguage: String { audioTracks.first(where: { $0.index == currentAudio })?.code ?? "" }
+    var subtitlePolicy: SubtitlePreference {
+        SubtitlePreference(rawValue: resumeStore.string(forKey: "player.subtitlePolicy") ?? "full") ?? .full
+    }
     let presence: PresenceMeta
     let clock = PlaybackClock()
     private(set) var position = 0.0
@@ -260,6 +268,15 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     func start() {
         guard !running else { return }
         running = true
+        if url.isFileURL {
+            let file = url
+            Task { @MainActor [weak self] in
+                let flags = await Task.detached(priority: .utility) { LocalTrackFlags.read(file) }.value
+                guard let self, self.running, !flags.isEmpty else { return }
+                self.dispositions = flags
+                if self.tracksReady { self.loadTracks() }
+            }
+        }
         let audio = AVAudioSession.sharedInstance()
         try? audio.setCategory(.playback, mode: .moviePlayback)
         try? audio.setActive(true)
@@ -442,6 +459,8 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         if enabledAudio != currentAudio { currentAudio = enabledAudio }
 
         var subtitles: [TrackChoice] = []
+        candidates.removeAll()
+        avLegible = nil
         subtitleSource = [:]
         avSubtitleSource = []
         if let infos = player.subtitleDataSouce?.infos {
@@ -451,21 +470,43 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
                 subtitleSource[index] = info
                 let track = info as? MediaPlayerTrack
                 let name = track.map { label($0, offset + 1) } ?? info.name
+                let flags = track.flatMap { dispositions[$0.trackID] }
+                candidates.append(SubtitleCandidate(index: index, language: track.map(code) ?? "", title: name,
+                                                    forced: flags?.forced, isDefault: flags?.isDefault ?? false,
+                                                    hearingImpaired: flags?.hearingImpaired ?? false))
                 subtitles.append(TrackChoice(index: index, name: name.isEmpty ? "Track \(offset + 1)" : name,
                                              code: track.map(code) ?? ""))
             }
         } else {
             // KSAVPlayer: AVPlayer renders enabled legible tracks itself.
-            avSubtitleSource = player.tracks(mediaType: .subtitle)
-            for (offset, track) in avSubtitleSource.enumerated() {
-                subtitles.append(TrackChoice(index: Int32(offset), name: label(track, offset + 1), code: code(track)))
+            let item = (player as? KSAVPlayer)?.player.currentItem
+            if let group = item?.asset.mediaSelectionGroup(forMediaCharacteristic: .legible), !group.options.isEmpty {
+                avLegible = group
+                for (i, option) in group.options.enumerated() {
+                    let language = option.extendedLanguageTag ?? option.locale?.identifier ?? ""
+                    let forced = option.hasMediaCharacteristic(.containsOnlyForcedSubtitles)
+                    let name = option.displayName + (forced ? " · Forced" : "")
+                    subtitles.append(TrackChoice(index: Int32(i), name: name, code: language))
+                    candidates.append(SubtitleCandidate(index: Int32(i), language: language, title: name,
+                                                        forced: forced ? true : nil, isDefault: group.defaultOption == option,
+                                                        hearingImpaired: option.hasMediaCharacteristic(.transcribesSpokenDialogForAccessibility)))
+                }
+            } else {
+                avSubtitleSource = player.tracks(mediaType: .subtitle)
+                for (offset, track) in avSubtitleSource.enumerated() {
+                    let name = label(track, offset + 1)
+                    let assetTrack = item?.tracks.first { $0.assetTrack?.trackID == track.trackID }?.assetTrack
+                    let forced = assetTrack?.hasMediaCharacteristic(.containsOnlyForcedSubtitles) == true
+                    subtitles.append(TrackChoice(index: Int32(offset), name: name, code: code(track)))
+                    candidates.append(SubtitleCandidate(index: Int32(offset), language: code(track), title: name,
+                                                        forced: forced ? true : nil))
+                }
             }
-            if currentSubtitle >= 0, Int(currentSubtitle) >= avSubtitleSource.count { currentSubtitle = -1 }
         }
         if subtitles != subtitleTracks { subtitleTracks = subtitles }
         updateVideoBadges(player.tracks(mediaType: .video).first { $0.isEnabled })
-        if currentSubtitle >= 0, subtitleSource[currentSubtitle] == nil, avSubtitleSource.isEmpty { currentSubtitle = -1 }
         applyPreferences()
+        if !tracksReady { tracksReady = true }
     }
 
     private func updateVideoBadges(_ track: MediaPlayerTrack?) {
@@ -492,13 +533,22 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
                 selectAudio(match.index)
             }
         }
-        if !subtitlePrefApplied, !subtitleTracks.isEmpty {
-            subtitlePrefApplied = true
-            let lang = PlayerPrefs.subLang
-            if currentSubtitle < 0, let match = subtitleTracks.first(where: { PlayerPrefs.matches(lang, code: $0.code) }) {
-                selectSubtitle(match.index)
-            }
+        applyCaptionPolicy()
+    }
+
+    private func applyCaptionPolicy() {
+        if captions.manual {
+            applyRenderer()
+            return
         }
+        let index = SubtitleCandidate.ranked(candidates, language: PlayerPrefs.subLang,
+                                             audio: audioLanguage, mode: subtitlePolicy).first
+        if let index {
+            captions.choose(.embedded(index), user: false)
+        } else if captions.owner != .external {
+            captions.choose(.off, user: false)
+        }
+        applyRenderer()
     }
 
     func selectAudio(_ index: Int32) {
@@ -507,12 +557,32 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         func pick<T: MediaPlayerTrack>(_ track: T) { player.select(track: track) }
         _openExistential(audioSource[Int(index)], do: pick)
         if currentAudio != index { currentAudio = index }
+        applyCaptionPolicy()
     }
 
     func selectSubtitle(_ index: Int32) {
-        if !avSubtitleSource.isEmpty {
+        captions.choose(index < 0 ? .off : .embedded(index), user: true)
+        applyRenderer()
+    }
+
+    func requestExternal(_ user: Bool) -> Bool {
+        guard running, captions.choose(.external, user: user) else { return false }
+        applyRenderer()
+        return true
+    }
+
+    private func applyRenderer() {
+        var index: Int32 = -1
+        if case .embedded(let selected) = captions.owner, candidates.contains(where: { $0.index == selected }) {
+            index = selected
+        }
+        if let group = avLegible, let item = (layer?.player as? KSAVPlayer)?.player.currentItem {
+            item.select(index >= 0 ? group.options[Int(index)] : nil, in: group)
+        } else if !avSubtitleSource.isEmpty {
             for (offset, track) in avSubtitleSource.enumerated() { track.isEnabled = Int32(offset) == index }
         } else {
+            // Text tracks need to continue decoding in KSPlayer for instant switching.
+            // Only the selected track is ever read by EmbeddedCaptions.
             if let old = subtitleSource[currentSubtitle], currentSubtitle != index { old.isEnabled = false }
             subtitleSource[index]?.isEnabled = true
         }
@@ -1070,7 +1140,11 @@ struct Cinema: View {
                 EmbeddedCaptions(session: session, lifted: visible)
                 if let id = session.videoID {
                     ExternalCaptions(time: { session.currentSeconds }, videoID: id, mediaType: mediaType,
-                                     showing: $addonSubtitles, lifted: visible)
+                                     showing: $addonSubtitles, lifted: visible,
+                                     enabled: session.captions.owner == .external,
+                                     autoSelect: session.tracksReady && session.captions.owner == .off && !session.captions.manual,
+                                     policy: session.subtitlePolicy, audio: session.audioLanguage,
+                                     claim: { session.requestExternal($0) }, disable: { session.selectSubtitle(-1) })
                 }
             }
             .environment(\.useHDRCaptionWhite, hdr)
@@ -1265,12 +1339,14 @@ struct Cinema: View {
         Menu {
             Group {
                 if !session.subtitleTracks.isEmpty {
-                    Picker("Embedded", selection: Binding(get: { session.currentSubtitle },
+                    Picker("Embedded", selection: Binding(get: { session.captions.owner == .external ? Int32(-2) : session.currentSubtitle },
                                                           set: { value in
+                        guard value != -2 else { return }
                         session.selectSubtitle(value)
                         showToast("Subtitles: " + (session.subtitleTracks.first { $0.index == value }?.name ?? "Off"))
                         scheduleHide()
                     })) {
+                        if session.captions.owner == .external { Text("Add-on").tag(Int32(-2)) }
                         Text("Off").tag(Int32(-1))
                         ForEach(session.subtitleTracks, id: \.self) { track in
                             Text(verbatim: track.name).tag(track.index)

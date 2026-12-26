@@ -315,37 +315,8 @@ private struct CaptionFile: Identifiable {
     let id = UUID()
     let label: String
     let lang: String
+    let originalLanguage: String
     let url: URL
-}
-
-/// Normalises language codes/names ("eng", "en", "en-US", "English", "pob") to a 2-letter code when known.
-private enum SubLang {
-    static let map: [String: String] = [
-        "eng": "en", "spa": "es", "fre": "fr", "fra": "fr", "ger": "de", "deu": "de", "ita": "it",
-        "por": "pt", "pob": "pt", "pb": "pt", "dut": "nl", "nld": "nl", "rus": "ru", "pol": "pl",
-        "tur": "tr", "ara": "ar", "heb": "he", "jpn": "ja", "kor": "ko", "chi": "zh", "zho": "zh",
-        "ze": "zh", "swe": "sv", "nor": "no", "nob": "no", "dan": "da", "fin": "fi", "gre": "el",
-        "ell": "el", "hun": "hu", "cze": "cs", "ces": "cs", "rum": "ro", "ron": "ro", "bul": "bg",
-        "hrv": "hr", "srp": "sr", "ukr": "uk", "vie": "vi", "tha": "th", "ind": "id", "may": "ms",
-        "msa": "ms", "hin": "hi", "per": "fa", "fas": "fa", "slv": "sl", "slo": "sk", "slk": "sk"
-    ]
-
-    static func normalize(_ value: String) -> String {
-        let lower = value.lowercased().trimmingCharacters(in: .whitespaces)
-        let base = String(lower.split(whereSeparator: { $0 == "-" || $0 == "_" }).first ?? "")
-        if let code = map[base] { return code }
-        if base.count == 2 { return base }
-        // Full names such as "English".
-        for code in Locale.isoLanguageCodes where
-            Locale(identifier: "en").localizedString(forLanguageCode: code)?.lowercased() == lower {
-            return code
-        }
-        return base
-    }
-
-    static func display(_ code: String) -> String {
-        Locale.current.localizedString(forLanguageCode: normalize(code)) ?? code
-    }
 }
 
 struct ExternalCaptions: View {
@@ -355,8 +326,12 @@ struct ExternalCaptions: View {
     // The player's own controls open the picker; captions sit higher while the controls are visible.
     @Binding var showing: Bool
     var lifted = false
-    /// Automatically load the first add-on subtitle in `player.preferredSubLang`.
-    var autoSelect = true
+    let enabled: Bool
+    let autoSelect: Bool
+    let policy: SubtitlePreference
+    let audio: String
+    let claim: (Bool) -> Bool
+    let disable: () -> Void
     /// Optional hints forwarded to subtitle add-ons (OpenSubtitles matches by hash/size/filename).
     var videoHash: String? = nil
     var videoSize: Int64? = nil
@@ -373,7 +348,6 @@ struct ExternalCaptions: View {
     @State private var loading = false
     @State private var message = ""
     @State private var userChose = false
-    @State private var toast = ""
 
     private var providers: [Addon] {
         profile.installed.filter { $0.supports("subtitles",mediaType,videoID) && ($0.legacyTransport != nil || $0.subtitleManifest != nil) }
@@ -406,7 +380,7 @@ struct ExternalCaptions: View {
             let extra = sub.label.flatMap { $0.isEmpty ? nil : $0 }
             var label = "\(SubLang.display(code)) · \(extra ?? "#\(index + 1)")"
             if !addon.isEmpty { label += " · \(addon)" }
-            return CaptionFile(label: label, lang: SubLang.normalize(code), url: sub.url)
+            return CaptionFile(label: label, lang: SubLang.normalize(code), originalLanguage: code, url: sub.url)
         }
     }
 
@@ -416,25 +390,19 @@ struct ExternalCaptions: View {
         return Self.files(from: subs, addon: name)
     }
 
-    private func flash(_ text: String) {
-        toast = text
-        let shown = text
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            if toast == shown { toast = "" }
-        }
-    }
-
     private func autoPick() async {
-        guard autoSelect, cues.isEmpty, !preferredLang.isEmpty else { return }
-        let want = SubLang.normalize(preferredLang)
+        guard autoSelect, policy != .off, !preferredLang.isEmpty else { return }
         guard !providers.isEmpty else { return }
-        for file in await fetch(providers) where file.lang == want {
+        let files = await fetch(providers)
+        let candidates = files.enumerated().map { i, file in
+            SubtitleCandidate(index: Int32(i), language: file.originalLanguage, title: file.label, external: true)
+        }
+        for index in SubtitleCandidate.ranked(candidates, language: preferredLang, audio: audio, mode: policy) {
+            let file = files[Int(index)]
             guard !Task.isCancelled, !userChose, cues.isEmpty else { return }
-            if let parsed = try? await Cue.load(file.url, lang: file.lang), !parsed.isEmpty, !userChose {
+            if let parsed = try? await Cue.load(file.url, lang: file.lang), !parsed.isEmpty, !userChose, !Task.isCancelled, claim(false) {
                 cues = parsed
                 activeURL = file.url
-                flash("Subtitles: loaded \(parsed.count) lines")
                 return
             }
         }
@@ -442,37 +410,27 @@ struct ExternalCaptions: View {
 
     var body: some View {
         ZStack {
-            if !cues.isEmpty {
+            if enabled && !cues.isEmpty {
                 TimelineView(.periodic(from: .now, by: 0.1)) { _ in
                     if let line = caption(at: time() - delay) {
                         SubtitleText(line, lifted: lifted)
                     }
                 }
             }
-            if !toast.isEmpty {
-                VStack {
-                    Text(toast)
-                        .font(.footnote.weight(.semibold)).foregroundColor(.white)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(Capsule().fill(Color.black.opacity(0.75)))
-                        .padding(.top, 12)
-                    Spacer()
-                }
-                .transition(.opacity)
-            }
         }
         .allowsHitTesting(false)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: videoID) {
-            cues = []; activeURL = nil; userChose = false; toast = ""
+        .task(id: autoSelect ? videoID + "|" + audio : nil) {
+            guard autoSelect else { return }
+            cues = []; activeURL = nil; userChose = false
             await autoPick()
         }
         .sheet(isPresented: $showing, onDismiss: { selected = nil; provider = nil; tracks = []; message = ""; loading = false }) {
             NavigationStack {
                 List {
                     Section {
-                        Button("Turn off add-on subtitles") { userChose = true; cues = []; activeURL = nil; showing = false }
-                            .disabled(cues.isEmpty)
+                        Button("Turn off add-on subtitles") { userChose = true; disable(); cues = []; activeURL = nil; showing = false }
+                            .disabled(!enabled || cues.isEmpty)
                         NavigationLink("Style & delay") { SubtitleSettingsPanel() }
                     }
                     Section("Choose a provider") {
@@ -496,7 +454,7 @@ struct ExternalCaptions: View {
                                     HStack {
                                         Text(file.label)
                                         Spacer()
-                                        if file.url == activeURL { Image(systemName: "checkmark") }
+                                        if enabled && file.url == activeURL { Image(systemName: "checkmark") }
                                     }
                                 }
                             }
@@ -542,10 +500,10 @@ struct ExternalCaptions: View {
                     }
                     guard !Task.isCancelled else { return }
                     loading = false
+                    guard !parsed.isEmpty, claim(true) else { message = "No usable captions found."; return }
                     cues = parsed
                     activeURL = file.url
                     message = "Loaded \(parsed.count) lines."
-                    flash("Subtitles: loaded \(parsed.count) lines")
                     showing = false
                 }
             }
