@@ -267,7 +267,7 @@ struct LibraryView: View {
         .refreshable { await profile.refresh(); await load() }
     }
 
-    @ViewBuilder private func selectionLink<Content: View>(_ entry: LibEntry, @ViewBuilder label: () -> Content) -> some View {
+    @ViewBuilder private func selectionLink<Content: View>(_ entry: LibEntry, @ViewBuilder label: @escaping () -> Content) -> some View {
         if selecting {
             Button {
                 if !selected.insert(entry.id).inserted { selected.remove(entry.id) }
