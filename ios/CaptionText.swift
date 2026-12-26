@@ -10,6 +10,12 @@ enum CaptionText {
             let bytes = Data(good.utf8)
             for encoding in [String.Encoding.windowsCP1252, .isoLatin1] {
                 if let bad = String(data: bytes, encoding: encoding), bad != good {
+                    // Some providers have passed a CP-1252 line through UTF-8 twice.
+                    for next in [String.Encoding.windowsCP1252, .isoLatin1] {
+                        if let twice = String(data: Data(bad.utf8), encoding: next) {
+                            pairs.append((twice, good))
+                        }
+                    }
                     pairs.append((bad, good))
                 }
             }
@@ -18,7 +24,7 @@ enum CaptionText {
     }()
 
     static func repair(_ line: String) -> String {
-        guard line.contains("â") || line.contains("Â") else { return line }
+        guard line.contains("â") || line.contains("Â") || line.contains("Ã") else { return line }
         var result = line
         if line.contains("Â") {
             // A UTF-8 nonbreaking space (C2 A0) can survive as two characters.
@@ -31,7 +37,7 @@ enum CaptionText {
             result = result.replacingOccurrences(
                 of: #"(?<=[\p{Ll}\p{Nd}])Â(?= )"#, with: "", options: .regularExpression)
         }
-        guard result.contains("â") else { return result }
+        guard result.contains("â") || result.contains("Ã") else { return result }
         for (bad, good) in replacements {
             result = result.replacingOccurrences(of: bad, with: good, options: .literal)
         }

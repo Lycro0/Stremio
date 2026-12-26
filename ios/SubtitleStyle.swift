@@ -15,6 +15,18 @@ private enum CaptionPalette {
         }
     }
 
+    // Scale the linear-light foreground only. Keep the box and its alpha independent.
+    static func foreground(_ value: String, scale: Double) -> Color {
+        guard scale < 1 else { return color(value) }
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard UIColor(color(value)).getRed(&r, green: &g, blue: &b, alpha: &a) else { return color(value) }
+        func channel(_ v: CGFloat) -> Double {
+            let x = Double(v)
+            return (x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)) * max(0.4, scale)
+        }
+        return Color(.sRGBLinear, red: channel(r), green: channel(g), blue: channel(b), opacity: Double(a))
+    }
+
     static func binding(_ key: Binding<String>) -> Binding<Color> {
         Binding(get: { color(key.wrappedValue) }, set: { chosen in
             var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
@@ -41,6 +53,19 @@ private struct CaptionOptions: DynamicProperty {
     @AppStorage("sub.tracking") var tracking = 0.0
     @AppStorage("sub.align") var align = "Centre"
     @AppStorage("sub.top") var top = false
+    @AppStorage("sub.placement") var placement = "Inside"
+    @AppStorage("sub.adjustment") var adjustment = 0.0
+    @AppStorage("sub.hdrWhite") var hdrWhite = 0.75
+    @AppStorage("sub.weight") var weight = "Regular"
+
+    var font: Font {
+        let pointSize = CGFloat(20 * size)
+        let fontWeight: Font.Weight = bold ? .bold : (weight == "Medium" ? .medium : weight == "Semibold" ? .semibold : .regular)
+        if !["System", "Rounded", "Serif", "Mono"].contains(face), UIFont(name: face, size: pointSize) != nil {
+            return Font.custom(face, fixedSize: pointSize).weight(fontWeight)
+        }
+        return .system(size: pointSize, weight: fontWeight, design: design)
+    }
 
     var design: Font.Design {
         switch face {
@@ -56,6 +81,10 @@ private struct CaptionOptions: DynamicProperty {
         ink = name == "Yellow" ? "yellow" : "white"
         opacity = name == "Large print" ? 0.85 : (name == "Default" ? 0.35 : 0)
         offset = 0
+        adjustment = 0
+        placement = "Inside"
+        hdrWhite = 0.75
+        weight = "Regular"
         bold = true
         italic = false
         face = name == "Cinema" ? "Rounded" : "System"
@@ -74,6 +103,7 @@ struct SubtitleText: View {
     let text: String
     let lifted: Bool
     private var style = CaptionOptions()
+    @Environment(\.useHDRCaptionWhite) private var hdr
 
     init(_ text: String, lifted: Bool = false) {
         self.text = CaptionText.repair(text)
@@ -84,13 +114,13 @@ struct SubtitleText: View {
         let s = style
         let edge = CaptionPalette.color(s.edge).opacity(s.outline > 0 ? 1 : 0)
         let w = CGFloat(s.outline)
-        let font = Font.system(size: CGFloat(20 * s.size), weight: s.bold ? .semibold : .regular, design: s.design)
+        let font = s.font
         return Text(verbatim: text)
             .font(s.italic ? font.italic() : font)
             .tracking(CGFloat(s.tracking))
             .lineSpacing(CGFloat(s.spacing))
             .multilineTextAlignment(s.align == "Left" ? .leading : (s.align == "Right" ? .trailing : .center))
-            .foregroundColor(CaptionPalette.color(s.ink))
+            .foregroundColor(CaptionPalette.foreground(s.ink, scale: hdr ? s.hdrWhite : 1))
             .shadow(color: edge, radius: 0, x: w, y: 0)
             .shadow(color: edge, radius: 0, x: -w, y: 0)
             .shadow(color: edge, radius: 0, x: 0, y: w)
@@ -104,7 +134,7 @@ struct SubtitleText: View {
     var body: some View {
         GeometryReader { proxy in
             let h = proxy.size.height
-            let inset = min(h * 0.45, CGFloat(style.offset) + (lifted && !style.top ? 120 : min(28, h * 0.1)))
+            let inset = min(8, h * 0.1)
             lettering
                 .padding(.horizontal, 20)
                 .padding(style.top ? .top : .bottom, inset)
@@ -117,6 +147,7 @@ struct SubtitleText: View {
 
 struct SubtitleSettingsPanel: View {
     private var s = CaptionOptions()
+    private static let faces = UIFont.familyNames.flatMap { UIFont.fontNames(forFamilyName: $0) }.sorted()
     @AppStorage("sub.delay") private var delay = 0.0
     @Environment(\.dismiss) private var dismiss
     @Environment(\.verticalSizeClass) private var vertical
@@ -139,8 +170,9 @@ struct SubtitleSettingsPanel: View {
         Section("Text") {
             Picker("Font", selection: s.$face) {
                 ForEach(["System", "Rounded", "Serif", "Mono"], id: \.self) { Text($0) }
+                ForEach(Self.faces, id: \.self) { name in Text(verbatim: name).tag(name) }
             }
-            slider("Size", s.$size, 0.4...2, 0.05, percent: true)
+            slider("Size", s.$size, 0.5...2, 0.05, percent: true)
             ColorPicker("Text colour", selection: CaptionPalette.binding(s.$ink), supportsOpacity: false)
             HStack(spacing: 16) {
                 ForEach(["white","yellow","cyan","green"], id: \.self) { key in
@@ -151,9 +183,14 @@ struct SubtitleSettingsPanel: View {
                 }
             }
             Toggle("Bold", isOn: s.$bold)
+            if !s.bold {
+                Picker("Weight", selection: s.$weight) {
+                    ForEach(["Regular", "Medium", "Semibold"], id: \.self) { Text($0) }
+                }
+            }
             Toggle("Italic", isOn: s.$italic)
-            slider("Letter spacing", s.$tracking, 0...3, 0.25)
-            slider("Line spacing", s.$spacing, 0...12, 1)
+            slider("Letter spacing", s.$tracking, -2...6, 0.25)
+            slider("Line spacing", s.$spacing, 0...16, 1)
             Picker("Line alignment", selection: s.$align) {
                 ForEach(["Left", "Centre", "Right"], id: \.self) { Text($0) }
             }.pickerStyle(.segmented)
@@ -162,7 +199,7 @@ struct SubtitleSettingsPanel: View {
 
     @ViewBuilder private var contrast: some View {
         Section("Outline & shadow") {
-            slider("Outline width", s.$outline, 0...3, 0.5)
+            slider("Outline width", s.$outline, 0...4, 0.5)
             ColorPicker("Outline colour", selection: CaptionPalette.binding(s.$edge), supportsOpacity: false)
             slider("Shadow", s.$shadow, 0...1, 0.05, percent: true)
         }
@@ -173,7 +210,18 @@ struct SubtitleSettingsPanel: View {
                 Text("Bottom").tag(false)
                 Text("Top").tag(true)
             }.pickerStyle(.segmented)
-            slider("Extra inset", s.$offset, 0...200, 4)
+            Picker("Anchor", selection: s.$placement) {
+                Text("Inside picture").tag("Inside")
+                Text("Below picture").tag("Below").disabled(s.top)
+                Text("Custom").tag("Custom")
+            }
+            .onChange(of: s.top) { if $0 && s.placement == "Below" { s.placement = "Inside" } }
+            if s.placement == "Custom" {
+                slider("Adjustment", s.$adjustment, -100...100, 1)
+            } else if s.placement == "Inside" {
+                slider("Extra inset", s.$offset, 0...200, 4)
+            }
+            slider("HDR caption brightness", s.$hdrWhite, 0.4...1, 0.05, percent: true)
         }
     }
 
@@ -201,11 +249,11 @@ struct SubtitleSettingsPanel: View {
             typography
             contrast
             Section {
-                Text(String(format: "%+.1f s", delay)).monospacedDigit()
+                Text(String(format: "%+.2f s", delay)).monospacedDigit()
                 HStack {
-                    ForEach([-1.0, -0.1, 0.1, 1.0], id: \.self) { delta in
+                    ForEach([-1.0, -0.05, 0.05, 1.0], id: \.self) { delta in
                         Button(String(format: "%+g", delta)) {
-                            delay = ((delay + delta) * 10).rounded() / 10
+                            delay = ((delay + delta) * 20).rounded() / 20
                         }.buttonStyle(.bordered).frame(maxWidth: .infinity)
                     }
                 }

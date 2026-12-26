@@ -146,6 +146,25 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     private let url: URL
     private var layer: KSPlayerLayer?
     private weak var surface: UIView?
+    @Published private(set) var pictureRect: CGRect = .zero
+    private var videoRectObservation: NSKeyValueObservation?
+
+    private func measurePicture() {
+        guard let surface, !surface.bounds.isEmpty, let player = layer?.player,
+              let view = player.view, view.superview === surface else { return }
+        var frame = view.frame
+        if let av = player as? KSAVPlayer, !av.playerLayer.videoRect.isEmpty {
+            frame = av.playerLayer.convert(av.playerLayer.videoRect, to: surface.layer)
+        } else if aspectMode == .fit, player.naturalSize.width > 0, player.naturalSize.height > 0 {
+            frame = AVMakeRect(aspectRatio: player.naturalSize, insideRect: view.frame)
+        }
+        frame = frame.intersection(surface.bounds)
+        guard !frame.isEmpty else { return }
+        // Surface extends behind system chrome. Convert into the safe content origin.
+        frame = frame.offsetBy(dx: -surface.safeAreaInsets.left, dy: -surface.safeAreaInsets.top)
+        if pictureRect != frame { pictureRect = frame }
+    }
+
     private let resumeStore = ViewerPrefs.current
     private var resumeKey: String? { videoID.map { "resume." + $0 } }
     private var running = false
@@ -232,6 +251,9 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.translatesAutoresizingMaskIntoConstraints = true
         surface.addSubview(view)
+        videoRectObservation = (layer?.player as? KSAVPlayer)?.playerLayer.observe(\.videoRect, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in self?.measurePicture() }
+        }
         applyContentMode()
     }
 
@@ -662,6 +684,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         }
         if player.contentMode != mode { player.contentMode = mode }
         view.clipsToBounds = true
+        Task { @MainActor [weak self] in self?.measurePicture() }
     }
 
     func togglePip() {
@@ -802,7 +825,7 @@ private struct EmbeddedCaptions: View {
                                     Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 160)
                                 }
                             }
-                            .padding(.horizontal, 24).padding(.bottom, lifted ? 120 : 28)
+                            .padding(.horizontal, 24).padding(.bottom, 8)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         }
                         if !text.isEmpty { SubtitleText(text, lifted: lifted) }
@@ -858,6 +881,13 @@ struct Cinema: View {
     @State private var showStats = false
     @State private var showSubtitleStyle = false
     @State private var upNextDismissed = false
+    @AppStorage("sub.placement") private var placement = "Inside"
+    @AppStorage("sub.bottomOffset") private var inset = 0.0
+    @AppStorage("sub.adjustment") private var adjustment = 0.0
+    @AppStorage("sub.top") private var atTop = false
+    @AppStorage("sub.size") private var captionScale = 1.0
+    @AppStorage("sub.spacing") private var lineSpacing = 0.0
+    @AppStorage("player.hdr") private var hdrEnabled = true
     @State private var layout = PlayerLayoutCoordinator()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalClass
@@ -1031,7 +1061,11 @@ struct Cinema: View {
     private var captionPlane: some View {
         GeometryReader { proxy in
             let visible = controls && !locked
-            let rect = layout.available(in: proxy.size, controls: visible)
+            let offset = placement == "Custom" ? adjustment : inset
+            let rect = layout.captions(in: proxy.size, picture: session.pictureRect, controls: visible,
+                                       top: atTop, placement: placement, offset: CGFloat(offset),
+                                       lineBlock: CGFloat(50 * captionScale + lineSpacing + 24))
+            let hdr = hdrEnabled && session.videoBadges.contains { $0 == "Dolby Vision" || $0 == "HDR10" || $0 == "HLG" }
             ZStack {
                 EmbeddedCaptions(session: session, lifted: visible)
                 if let id = session.videoID {
@@ -1039,6 +1073,7 @@ struct Cinema: View {
                                      showing: $addonSubtitles, lifted: visible)
                 }
             }
+            .environment(\.useHDRCaptionWhite, hdr)
             .frame(width: rect.width, height: rect.height)
             .clipped()
             .position(x: rect.midX, y: rect.midY)
