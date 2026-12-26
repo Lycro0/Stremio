@@ -318,7 +318,7 @@ struct DownloadsView: View {
         .navigationTitle("Downloads")
         .preferredColorScheme(.dark)
         .fullScreenCover(item: $playing) { p in
-            Cinema(source: p.source, videoID: p.id, mediaTitle: p.title) {}
+            Cinema(source: p.source, videoID: p.id, parentID: p.parentID, mediaTitle: p.title, mediaType: p.mediaType ?? "movie", showName: p.showName) {}
         }
     }
 

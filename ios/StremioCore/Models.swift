@@ -25,7 +25,11 @@ struct MetaItem {
     let raw: API.Object
 
     var overview: String { raw["description"] as? String ?? "" }
-    var episodes: [VideoEpisode] { API.parseEpisodes(["meta": raw]) }
+    var episodes: [VideoEpisode] {
+        let all = API.parseEpisodes(["meta": raw])
+        let grouped = Dictionary(grouping: all, by: { $0.id })
+        return all.filter { grouped[$0.id]?.count == 1 }
+    }
     var genres: [String] {
         let direct = raw["genres"] as? [String] ?? raw["genre"] as? [String] ?? []
         if !direct.isEmpty { return direct }
@@ -45,7 +49,7 @@ struct MetaItem {
                       let season = video["season"] as? Int, season >= 0,
                       let episode = video["episode"] as? Int, episode >= 0 else { return video }
                 var copy = video
-                copy["id"] = "\(title.id):\(season):\(episode)"
+                copy["id"] = EpisodeIdentityResolver.canonicalID(parent: title.id, season: season, number: episode)
                 return copy
             }
         }

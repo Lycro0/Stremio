@@ -41,11 +41,11 @@ fileprivate final class StremioSync {
     }()
     private static let visitID = UUID().uuidString.lowercased()
 
-    init(destination: ViewerLibrary, videoID: String, mediaType: String, mediaTitle: String) {
+    init(destination: ViewerLibrary, videoID: String, parentID: String, mediaType: String, mediaTitle: String) {
         self.destination = destination
         self.videoID = videoID
-        // Series video ids are "<metaId>:<season>:<episode>"; the library item is the meta.
-        libItemID = mediaType == "series" ? (videoID.components(separatedBy: ":").first ?? videoID) : videoID
+        // Trakt events and progress use the full parent ID, including provider prefixes.
+        libItemID = parentID
         libItemType = mediaType
         libItemName = mediaTitle.components(separatedBy: " · ").first ?? mediaTitle
     }
@@ -861,17 +861,19 @@ struct Cinema: View {
     @State private var toast: String?
     @State private var toastToken = 0
     private let poster: URL?
+    private let parentID: String?
 
     fileprivate static let accent = Color(red: 207.0/255, green: 16.0/255, blue: 43.0/255)
     private static let speeds: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
-    init(source: Source, videoID: String?, mediaTitle: String = "Video", mediaType: String = "movie",
+    init(source: Source, videoID: String?, parentID: String? = nil, mediaTitle: String = "Video", mediaType: String = "movie",
          showName: String? = nil, episodeTitle: String? = nil, poster: URL? = nil,
          nextTitle: String? = nil, onEnd: @escaping () -> Void) {
         let meta = PresenceMeta(showName: showName ?? mediaTitle, episodeLine: episodeTitle, poster: poster)
         _session = StateObject(wrappedValue: PlaybackSession(source: source, videoID: videoID, mediaTitle: mediaTitle,
                                                              mediaType: mediaType, presence: meta))
         self.mediaType = mediaType
+        self.parentID = parentID
         self.showName = showName
         self.episodeTitle = episodeTitle
         self.poster = poster
@@ -937,9 +939,9 @@ struct Cinema: View {
         .persistentSystemOverlays(.hidden)
         .preferredColorScheme(.dark)
         .onAppear {
-            if let id = session.videoID,
+            if let id = session.videoID, let parentID, !parentID.isEmpty,
                let key = profile.viewerLibrary {
-                session.sync = StremioSync(destination: key, videoID: id, mediaType: mediaType, mediaTitle: session.mediaTitle)
+                session.sync = StremioSync(destination: key, videoID: id, parentID: parentID, mediaType: mediaType, mediaTitle: showName ?? session.mediaTitle)
             }
             Orientation.request(.landscape)
             sleep.onFire = { [weak session] in Task { @MainActor [weak session] in session?.pauseForSleep() } }

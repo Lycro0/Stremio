@@ -91,6 +91,8 @@ struct LibraryEntry: Identifiable, Hashable {
 struct Episode: Identifiable {
     let id: String, name: String
     let season: Int, number: Int
+    var releaseDate: Date? = nil
+    var isAvailable: Bool { releaseDate.map { $0 <= Date() } ?? true }
 }
 struct Source: Identifiable {
     let id = UUID()
@@ -176,8 +178,11 @@ enum API {
         let videos = meta?["videos"] as? [Object] ?? []
         return videos.compactMap { item -> Episode? in
             guard let id = item["id"] as? String, let s = item["season"] as? Int,
-                  let e = item["episode"] as? Int else { return nil }
-            return Episode(id:id, name:item["title"] as? String ?? "Episode \(e)", season:s, number:e)
+                  let e = item["episode"] as? Int, !id.isEmpty, s >= 0, e >= 0 else { return nil }
+            let date = (item["released"] as? String).flatMap { raw in
+                LibraryEntry.parseDate(raw.count == 10 ? raw + "T00:00:00Z" : raw)
+            }
+            return Episode(id:id, name:item["title"] as? String ?? "Episode \(e)", season:s, number:e, releaseDate:date)
         }.sorted { ($0.season,$0.number) < ($1.season,$1.number) }
     }
 

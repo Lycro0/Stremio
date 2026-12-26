@@ -58,7 +58,7 @@ struct DemoCatalog: AddonClient {
         let state: API.Object = [
             "timeOffset": index == 4 ? 0 : (index + 1) * 310_000,
             "duration": title.type == "movie" ? 6_420_000 : 2_520_000,
-            "video_id": videoID, "lastWatched": stamp
+            "video_id": videoID, "lastWatched": stamp, "flaggedWatched": index == 4 ? 1 : 0
         ]
         return ["_id": title.id, "type": title.type, "name": title.name,
                 "_ctime": stamp, "_mtime": stamp, "state": state]

@@ -10,6 +10,9 @@ struct DetailStreamGroup: Identifiable {
 /// Only the caller owns playback. Wait for this sheet to finish dismissing before presenting Cinema.
 struct StreamPickerSheet: View {
     let videoID: String
+    let parentID: String
+    let mediaType: String
+    let showName: String
     let title: String
     let poster: URL?
     let signedIn: Bool
@@ -124,7 +127,7 @@ struct StreamPickerSheet: View {
     private func downloadButton(_ source: Source) -> some View {
         let state = downloads.state(for: videoID)
         return Button {
-            downloads.download(url: source.url, id: videoID, title: title, poster: poster)
+            downloads.download(url: source.url, id: videoID, title: title, poster: poster, parentID: parentID, mediaType: mediaType, showName: showName)
         } label: {
             Group {
                 switch state {

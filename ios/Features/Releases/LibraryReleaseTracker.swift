@@ -60,7 +60,11 @@ enum ReleaseSource {
             let rawID = item["id"] as? String ?? ""
             let name = (item["title"] as? String ?? item["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let image = (item["thumbnail"] as? String).flatMap { URL(string: $0) }
-            return Video(key: rawID.isEmpty ? "\(show.id):\(season):\(number)" : rawID,
+            let fallback = EpisodeIdentityResolver.canonicalID(parent: show.id, season: season, number: number)
+            // Opaque providers may supply metadata-only releases. Use a local
+            // identity for reminders, then match coordinates in Detail.
+            let key = rawID.isEmpty ? (fallback ?? "release:\(show.id):\(season):\(number)") : rawID
+            return Video(key: key,
                          name: name.isEmpty ? "Episode \(number)" : name, season: season,
                          episode: number, released: date, thumbnail: image?.scheme == "https" ? image : nil)
         }
