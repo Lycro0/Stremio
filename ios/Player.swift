@@ -30,6 +30,8 @@ fileprivate final class StremioSync {
     let libItemName: String
     let videoID: String
     private var eventNumber = 0
+    private var lastEvent: String?
+    private var delivery: Task<Void,Never>?
     private var flagged = false
 
     private static let installationID: String = {
@@ -66,6 +68,8 @@ fileprivate final class StremioSync {
 
     func event(_ name: String, time: Double, duration: Double) {
         guard case .account(let authKey) = destination else { return }
+        guard name != lastEvent else { return }
+        lastEvent = name
         eventNumber += 1
         // Same shape as stremio-core-web: {eventName,eventTime,eventNumber,app,player:{AnalyticsContext}}.
         let app: API.Object = [
@@ -84,7 +88,14 @@ fileprivate final class StremioSync {
             "app": app, "player": player
         ]
         let body: API.Object = ["authKey": authKey, "events": [payload]]
-        Task.detached { _ = try? await API.account("events", body) }
+        let prior = delivery
+        delivery = Task {
+            await prior?.value
+            do { _ = try await API.account("events", body) }
+            catch let issue as API.ServerError where issue.isInvalidSession {
+                await MainActor.run { NotificationCenter.default.post(name:.playbackSessionExpired,object:nil) }
+            } catch { /* Avoid resending events with ambiguous receipts. */ }
+        }
     }
 
     func saveProgress(time: Double, duration: Double, watchedDelta: Double, finished: Bool) {

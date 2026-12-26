@@ -4,6 +4,10 @@ import SwiftUI
 import Security
 #endif
 
+extension Notification.Name {
+    static let playbackSessionExpired = Notification.Name("stremio.playback.sessionExpired")
+}
+
 enum AccountFailure: Error {
     case sessionExpired, offline, timeout, malformedResponse, partialLibrary, unknown
     case rateLimited(Double), http(Int)
@@ -550,6 +554,9 @@ enum ViewerLibrary {
     }
     private var refreshID = UUID()
     @Published private(set) var lastSuccess = [String:Date]()
+    func revalidatePlayback() async {
+        if let token = authKey { await validate(token) }
+    }
     private func expire() {
         logout()
         error = AccountFailure.sessionExpired.message

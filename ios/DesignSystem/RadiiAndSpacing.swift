@@ -6,7 +6,7 @@ enum CinemaLayout {
     static let posterGap: CGFloat = 8
     static let resumeGap: CGFloat = 10
     static let hero: CGFloat = 16
-    static let poster: CGFloat = 6
+    static let poster: CGFloat = 8
     static let action: CGFloat = 6
     static let sheet: CGFloat = 16
     static let avatar: CGFloat = 8
