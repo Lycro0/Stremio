@@ -158,6 +158,10 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     private var layer: KSPlayerLayer?
     private weak var surface: UIView?
     @Published private(set) var pictureRect: CGRect = .zero
+    private let metrics = PlaybackMetrics.shared
+    private var startedAt: TimeInterval?
+    private var lastSample = 0.0
+    private var firstDisplay: NSKeyValueObservation?
     private var videoRectObservation: NSKeyValueObservation?
 
     private func measurePicture() {
@@ -270,6 +274,15 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.translatesAutoresizingMaskIntoConstraints = true
         surface.addSubview(view)
+        firstDisplay = (layer?.player as? KSAVPlayer)?.playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] observed, _ in
+            guard observed.isReadyForDisplay else { return }
+            Task { @MainActor in
+                guard let self, self.running, let start = self.startedAt,
+                      (self.layer?.player as? KSAVPlayer)?.playerLayer === observed else { return }
+                self.metrics.record(.avReadyForDisplayMs, PlaybackMetrics.elapsed(start))
+                self.startedAt = nil
+            }
+        }
         videoRectObservation = (layer?.player as? KSAVPlayer)?.playerLayer.observe(\.videoRect, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in self?.measurePicture() }
         }
@@ -279,6 +292,9 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     func start() {
         guard !running else { return }
         running = true
+        startedAt = ProcessInfo.processInfo.systemUptime
+        metrics.record(.start)
+        metrics.memory()
         if url.isFileURL {
             let file = url
             Task { @MainActor [weak self] in
@@ -359,6 +375,18 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         guard running else { return }
         let time = currentTime.isFinite && currentTime > 0 ? currentTime : 0
         let total = totalTime.isFinite && totalTime > 0 ? totalTime : 0
+        if let start = startedAt, layer.player is KSMEPlayer, let info = layer.player.dynamicInfo, info.displayFPS > 0 {
+            metrics.record(.ffmpegFirstDisplaySampleMs, PlaybackMetrics.elapsed(start))
+            startedAt = nil
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastSample >= 15 {
+            lastSample = now
+            metrics.memory()
+            if let info = layer.player.dynamicInfo {
+                metrics.record(.droppedFrames, Int(clamping: info.droppedVideoFrameCount))
+            }
+        }
         position = time
         duration = total
         if clock.position != time { clock.position = time }
@@ -632,7 +660,12 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         position = target
         clock.position = target
         lastTick = nil
-        layer.seek(time: target, autoPlay: layer.state.isPlaying || layer.state == .readyToPlay) { _ in }
+        let start = ProcessInfo.processInfo.systemUptime
+        layer.seek(time: target, autoPlay: layer.state.isPlaying || layer.state == .readyToPlay) { ok in
+            Task { @MainActor in
+                PlaybackMetrics.shared.record(ok ? .seekCompletionMs : .seekCancelled, PlaybackMetrics.elapsed(start))
+            }
+        }
         publish()
     }
 
@@ -816,6 +849,9 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
 
     func stop(finished: Bool = false) {
         guard running else { return }
+        firstDisplay = nil
+        metrics.memory()
+        metrics.record(.stop)
         completed = finished
         if finished, let key = resumeKey { resumeStore.removeObject(forKey: key) }
         if !finished { layer?.pause() }
@@ -1162,6 +1198,11 @@ struct Cinema: View {
             .frame(width: rect.width, height: rect.height)
             .clipped()
             .position(x: rect.midX, y: rect.midY)
+            .task(id: layout.frames) {
+                guard session.captions.owner != .off else { return }
+                let collision = rect.isEmpty || layout.frames.values.contains { $0.intersects(rect) }
+                PlaybackMetrics.shared.record(.captionRegionCollision, collision ? 1 : 0)
+            }
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: rect)
         }
         .allowsHitTesting(false)

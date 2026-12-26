@@ -243,6 +243,13 @@ struct PlayerSettingsView: View {
                     Text("3x").tag(3.0)
                 }
             }
+            Section("Playback diagnostics") {
+                ShareLink(item: PlaybackMetrics.shared.export) {
+                    Label("Share playback measurements", systemImage: "square.and.arrow.up")
+                }
+                Text("Last 256 samples in memory. No titles, links or account identifiers.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             Section("Video & audio") {
                 Picker("Buffer", selection: $bufferSeconds) {
                     Text("10 s").tag(10.0)
