@@ -81,6 +81,7 @@ struct MSItem: Identifiable, Hashable {
     let name: String
     let type: String
     let overview: String?
+    let imageTag: String?
     let aspect: Double?
     let seriesName: String?
     let seriesID: String?
@@ -96,6 +97,7 @@ struct MSItem: Identifiable, Hashable {
         name = o["Name"] as? String ?? "Untitled"
         type = o["Type"] as? String ?? (o["CollectionType"] as? String ?? "")
         overview = o["Overview"] as? String
+        imageTag = (o["ImageTags"] as? [String:String])?["Primary"]
         aspect = (o["PrimaryImageAspectRatio"] as? NSNumber)?.doubleValue
         seriesName = o["SeriesName"] as? String
         seriesID = o["SeriesId"] as? String
@@ -191,8 +193,29 @@ struct MSClient {
 
     func libraryItems(_ parent: String) async throws -> [MSItem] {
         try await items("Users/\(userID)/Items", ["ParentId": parent, "Recursive": "true",
-            "IncludeItemTypes": "Movie,Series", "Fields": "Overview,PrimaryImageAspectRatio",
+            "IncludeItemTypes": "Movie,Series,Playlist", "Fields": "Overview,PrimaryImageAspectRatio",
             "SortBy": "SortName", "SortOrder": "Ascending"])
+    }
+
+    func playlist(_ id: String) async throws -> [MSItem] {
+        var result = [MSItem]()
+        var seenPages = Set<String>()
+        while true {
+            try Task.checkCancellation()
+            let parameters = ["UserId":userID,"StartIndex":String(result.count),"Limit":"100"]
+            let raw = try await Self.request(url("Playlists/\(id)/Items",parameters),token:token)
+            guard let json = raw as? [String:Any], let page = json["Items"] as? [Any] else { throw URLError(.cannotParseResponse) }
+            let parsed = page.compactMap(MSItem.init)
+            guard parsed.count == page.count else { throw URLError(.cannotParseResponse) }
+            if parsed.isEmpty {
+                if let count = json["TotalRecordCount"] as? Int, result.count < count { throw URLError(.badServerResponse) }
+                break
+            }
+            guard seenPages.insert(parsed.map { $0.id }.joined(separator:",")).inserted else { throw URLError(.badServerResponse) }
+            result += parsed
+            if let count = json["TotalRecordCount"] as? Int, result.count >= count { break }
+        }
+        return result.filter { $0.type == "Movie" || $0.type == "Episode" || $0.type == "Video" }
     }
 
     func resume() async throws -> [MSItem] {
@@ -208,8 +231,10 @@ struct MSClient {
         try await items("Shows/\(series)/Episodes", ["userId": userID, "seasonId": season, "Fields": "Overview"])
     }
 
-    func image(_ id: String, height: Int = 450) -> URL {
-        url("Items/\(id)/Images/Primary", ["maxHeight": String(height), "quality": "90", "api_key": token])
+    func image(_ id: String, height: Int = 450, tag: String? = nil) -> URL {
+        var query = ["maxHeight": String(height), "quality": "90", "api_key": token]
+        query["tag"] = tag
+        return url("Items/\(id)/Images/Primary",query)
     }
 
     func streamURL(_ id: String) -> URL {
@@ -502,7 +527,7 @@ private struct MSPosterCell: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            AsyncImage(url: client.image(item.id)) { $0.resizable().scaledToFill() } placeholder: {
+            AsyncImage(url: client.image(item.id,tag:item.imageTag)) { $0.resizable().scaledToFill() } placeholder: {
                 ZStack { Color(white: 0.1); Text(item.name).font(.caption2).foregroundColor(.gray).padding(4) }
             }
             .aspectRatio(2.0 / 3.0, contentMode: .fit)
@@ -530,6 +555,14 @@ private struct MSLibraryView: View {
     @State private var query = ""
     @State private var playing: MSPlayback?
 
+    private func fetchLibrary() async {
+        do {
+            if library.type == "Playlist" { items = try await client.playlist(library.id) }
+            else { items = try await client.libraryItems(library.id) }
+            error = nil
+        } catch { self.error = "Could not load this collection. Pull to retry." }
+        loading = false
+    }
     private var shown: [MSItem] {
         query.isEmpty ? items : items.filter { $0.name.localizedCaseInsensitiveContains(query) }
     }
@@ -539,8 +572,12 @@ private struct MSLibraryView: View {
             if loading { ProgressView().padding(.top, 40) }
             if let error { Text(error).foregroundColor(msAccent).padding() }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 12)], spacing: 16) {
-                ForEach(shown) { item in
-                    if item.type == "Series" {
+                ForEach(Array(shown.enumerated()), id: \.offset) { _, item in
+                    if item.type == "Playlist" {
+                        NavigationLink { MSLibraryView(library:item,client:client) } label: {
+                            MSPosterCell(item:item,client:client)
+                        }.buttonStyle(.plain)
+                    } else if item.type == "Series" {
                         NavigationLink { MSSeriesView(series: item, client: client) } label: {
                             MSPosterCell(item: item, client: client)
                         }
@@ -560,8 +597,13 @@ private struct MSLibraryView: View {
         .searchable(text: $query)
         .task {
             guard items.isEmpty else { return }
-            do { items = try await client.libraryItems(library.id) } catch { self.error = error.localizedDescription }
-            loading = false
+            await fetchLibrary()
+        }
+        .refreshable { await fetchLibrary() }
+        .toolbar {
+            if library.type == "Playlist" && !items.isEmpty {
+                Button { items.shuffle() } label: { Label("Shuffle playlist",systemImage:"shuffle") }
+            }
         }
         .fullScreenCover(item: $playing) { MSPlayerHost(playback: $0) }
     }

@@ -4,6 +4,7 @@ import SwiftUI
 /// integrations, add-ons and about. Only options that change behaviour are shown.
 struct SettingsView: View {
     @EnvironmentObject private var viewers: ViewerDirectory
+    @AppStorage("home.hideServerIcons") private var hideServers = false
     @State private var choosingViewer = false
     @State private var signingOut = false
     @EnvironmentObject var discord: DiscordPresence
@@ -62,6 +63,7 @@ struct SettingsView: View {
                     }
                 }
                 Section("Sources") {
+                    Toggle("Hide media server icons on Home",isOn:$hideServers)
                     NavigationLink { MediaServersView() } label: {
                         Label("Media servers (Jellyfin/Emby)", systemImage: "server.rack")
                     }

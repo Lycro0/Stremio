@@ -27,6 +27,9 @@ struct AppShell: View {
         }
         .environmentObject(shell)
         .environmentObject(tracker)
+        .onReceive(NotificationCenter.default.publisher(for:.playbackSessionExpired)) { _ in
+            Task { await profile.revalidatePlayback() }
+        }
         .task(id: ReleaseSyncKey(token: profile.authKey, library: profile.library, phase: phase, providers: profile.installed.map(\.transportUrl))) {
             guard phase == .active else { return }
             await tracker.refresh(profile: profile)

@@ -457,6 +457,8 @@ struct HomeView: View {
         }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
     }
 
+    @AppStorage("home.hideServerIcons") private var hideServers = false
+    @ObservedObject private var mediaServers = MediaServerStore.shared
     private var categories: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
@@ -476,6 +478,11 @@ struct HomeView: View {
                         genre = nil
                         selection = selection == "Trakt" ? "All" : "Trakt"
                     }
+                }
+                if !hideServers && !mediaServers.servers.isEmpty {
+                    NavigationLink { MediaServersView() } label: {
+                        Image(systemName:"server.rack").frame(width:44,height:44)
+                    }.accessibilityLabel("Media servers").tint(.white)
                 }
                 chip("Edit Home", active: false) { genre = nil; editing = true }
             }.padding(.horizontal, gutter)

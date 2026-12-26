@@ -86,6 +86,10 @@ fileprivate enum LibStore {
 struct LibraryView: View {
     @EnvironmentObject private var profile: Profile
     @State private var entries = [LibEntry]()
+    @State private var selecting = false
+    @State private var selected = Set<String>()
+    @State private var batch: Task<Void,Never>?
+    @State private var batchMessage = ""
     @State private var type = "all"
     @State private var sort = LibSort.lastWatched
     @State private var loading = false
@@ -156,6 +160,11 @@ struct LibraryView: View {
                     }
                     ToolbarItem(placement: .navigationBarTrailing) {
                         Menu {
+                            Button(selecting ? "Finish selection" : "Select titles") {
+                                selecting.toggle()
+                                selected.removeAll()
+                                batchMessage = ""
+                            }.disabled(batch != nil)
                             Picker("Sort", selection: $sort) {
                                 ForEach(LibSort.allCases) { Text($0.rawValue).tag($0) }
                             }
@@ -170,6 +179,7 @@ struct LibraryView: View {
         .tint(libAccent)
         .preferredColorScheme(.dark)
         .task(id: profile.signedIn) { await load() }
+        .onDisappear { batch?.cancel() }
         .onChange(of: profile.library) { _ in Task { await load() } }
     }
 
@@ -215,13 +225,27 @@ struct LibraryView: View {
                     }
                     .padding(.horizontal)
                 }
+                if selecting {
+                    HStack {
+                        Text("\(selected.count) selected")
+                        Spacer()
+                        if batch != nil {
+                            Button("Stop remaining") { batch?.cancel() }
+                        } else {
+                            Button("Watched") { beginBatch(true) }.disabled(selected.isEmpty)
+                            Button("Unwatched") { beginBatch(false) }.disabled(selected.isEmpty)
+                            Button("Done") { selecting = false; selected.removeAll() }
+                        }
+                    }.font(.footnote).padding(.horizontal)
+                }
+                if !batchMessage.isEmpty { Text(batchMessage).font(.footnote).padding(.horizontal) }
                 if shown.isEmpty {
                     Text(loading ? "Loading…" : failed ? "Couldn’t load your library. Pull to retry." : "Nothing here yet.")
                         .foregroundColor(.gray).frame(maxWidth: .infinity).padding(.top, 60)
                 } else if layout == "list" {
                     LazyVStack(spacing: 10) {
                         ForEach(shown) { entry in
-                            TitleLink(title: entry.title) { listRow(entry) }
+                            selectionLink(entry) { listRow(entry) }
                                 .buttonStyle(.plain)
                                 .contextMenu { menu(entry) }
                         }
@@ -230,7 +254,7 @@ struct LibraryView: View {
                 } else {
                     LazyVGrid(columns: columns, spacing: 8) {
                         ForEach(shown) { entry in
-                            TitleLink(title: entry.title) { poster(entry) }
+                            selectionLink(entry) { poster(entry) }
                                 .buttonStyle(.plain)
                                 .contextMenu { menu(entry) }
                         }
@@ -241,6 +265,37 @@ struct LibraryView: View {
             .padding(.vertical, 8)
         }
         .refreshable { await profile.refresh(); await load() }
+    }
+
+    @ViewBuilder private func selectionLink<Content: View>(_ entry: LibEntry, @ViewBuilder label: @escaping () -> Content) -> some View {
+        if selecting {
+            Button {
+                if !selected.insert(entry.id).inserted { selected.remove(entry.id) }
+            } label: {
+                label().overlay(alignment:.topTrailing) {
+                    Image(systemName:selected.contains(entry.id) ? "checkmark.circle.fill" : "circle")
+                        .padding(6).background(.black,in:Circle())
+                }
+            }.disabled(batch != nil || entry.raw.isEmpty)
+        } else { TitleLink(title:entry.title) { label() } }
+    }
+
+    private func beginBatch(_ watched: Bool) {
+        guard batch == nil, let key = profile.viewerLibrary else { return }
+        let targets = entries.filter { selected.contains($0.id) }
+        batch = Task { @MainActor in
+            var completed = 0
+            for target in targets {
+                if Task.isCancelled { break }
+                let transaction = Task { try await LibStore.setWatched(target,watched,key:key) }
+                do { try await transaction.value } catch { break }
+                completed += 1
+                selected.remove(target.id)
+            }
+            batchMessage = "\(completed) of \(targets.count) confirmed."
+            batch = nil
+            Task { await load() }
+        }
     }
 
     @ViewBuilder private func menu(_ entry: LibEntry) -> some View {
