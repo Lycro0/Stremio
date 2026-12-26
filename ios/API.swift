@@ -4,6 +4,34 @@ import SwiftUI
 import Security
 #endif
 
+enum AccountFailure: Error {
+    case sessionExpired, offline, timeout, malformedResponse, partialLibrary, unknown
+    case rateLimited(Double), http(Int)
+    static func classify(_ error: Error) -> Self {
+        if let failure = error as? Self { return failure }
+        if let limit = error as? RetryDelay { return .rateLimited(limit.seconds) }
+        if (error as? API.ServerError)?.isInvalidSession == true { return .sessionExpired }
+        switch (error as? URLError)?.code {
+        case .timedOut: return .timeout
+        case .notConnectedToInternet, .networkConnectionLost: return .offline
+        case .cannotParseResponse, .badServerResponse: return .malformedResponse
+        default: return .unknown
+        }
+    }
+    var message: String {
+        switch self {
+        case .sessionExpired: return "Session expired. Sign in again."
+        case .offline: return "Offline. Showing saved data."
+        case .timeout: return "Request timed out. Retry."
+        case .malformedResponse: return "Unreadable response. Saved data retained."
+        case .partialLibrary: return "Incomplete response. Sync again."
+        case .rateLimited(let seconds): return seconds > 0 ? "Rate limited. Retry in \(Int(min(seconds,86400))) s." : "Rate limited. Retry later."
+        case .http(let status): return "Server returned HTTP \(status). Retry later."
+        case .unknown: return "Request failed. Retry."
+        }
+    }
+}
+
 struct Title: Identifiable, Hashable {
     let id: String, type: String, name: String
     let poster: URL?
@@ -86,9 +114,11 @@ enum API {
         if let http = response as? HTTPURLResponse, [429,503].contains(http.statusCode) {
             throw RetryDelay(http.value(forHTTPHeaderField:"Retry-After"))
         }
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
-              let json = try JSONSerialization.jsonObject(with: data) as? Object else { throw URLError(.badServerResponse) }
-        if let failure = json["error"] { throw ServerError(failure) }
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        let json = (try? JSONSerialization.jsonObject(with:data)) as? Object
+        if let failure = json?["error"], !(failure is NSNull) { throw ServerError(failure) }
+        guard (200...299).contains(http.statusCode) else { throw AccountFailure.http(http.statusCode) }
+        guard let json else { throw URLError(.cannotParseResponse) }
         return json
     }
 
@@ -302,8 +332,7 @@ struct StoredSession: Equatable {
     var user: Data?
 }
 
-/// Keeps the auth key + user JSON in a secure store (Keychain) mirrored in a plain store
-/// (UserDefaults), plus last-known library/add-on JSON for offline launch.
+/// Read legacy mirrors only for verified migration into secure storage.
 final class SessionStore {
     let secure: SessionStorage
     let mirror: SessionStorage
@@ -324,36 +353,50 @@ final class SessionStore {
 
     private func read(_ key: String) -> Data? { secure.data(key) ?? mirror.data(key) }
 
-    /// Loads from either store (or legacy defaults) and heals whichever copy is missing.
+    /// Never erase the last copy when the Keychain is locked.
     func load() -> StoredSession? {
         var key = read("authKey").flatMap { String(data: $0, encoding: .utf8) }
         if key == nil, let legacy {
-            for name in Self.legacyKeys { if let old = legacy.string(forKey: name), !old.isEmpty { key = old; legacy.removeObject(forKey: name); break } }
+            for name in Self.legacyKeys { if let old = legacy.string(forKey: name), !old.isEmpty { key = old; break } }
         }
         guard let key, !key.isEmpty else { return nil }
         let session = StoredSession(authKey: key, user: read("user"))
-        if secure.data("authKey") == nil || mirror.data("authKey") == nil { save(session) }
+        guard save(session) else { return nil }
         return session
     }
 
-    func save(_ session: StoredSession) {
+    @discardableResult func save(_ session: StoredSession) -> Bool {
         let key = Data(session.authKey.utf8)
-        for store in [secure, mirror] { store.set(key, "authKey"); store.set(session.user, "user") }
+        secure.set(key, "authKey")
+        guard secure.data("authKey") == key else { return false }
+        mirror.set(nil,"authKey")
+        if let legacy { Self.legacyKeys.forEach { legacy.removeObject(forKey:$0) } }
+        secure.set(session.user,"user")
+        if secure.data("user") == session.user { mirror.set(nil,"user") }
+        return true
     }
 
     func clear() {
         for store in [secure, mirror] { store.set(nil, "authKey"); store.set(nil, "user") }
-        mirror.set(nil, "cache.library"); mirror.set(nil, "cache.addons")
+        secure.set(nil,"cache.addons"); mirror.set(nil, "cache.library"); mirror.set(nil, "cache.addons")
         if let legacy { Self.legacyKeys.forEach { legacy.removeObject(forKey: $0) } }
     }
 
     func cache(_ name: String, _ json: Any) {
         guard JSONSerialization.isValidJSONObject(json), let data = try? JSONSerialization.data(withJSONObject: json) else { return }
+        if name == "addons" {
+            secure.set(data,"cache.addons")
+            if secure.data("cache.addons") == data { mirror.set(nil,"cache.addons") }
+            return
+        }
         mirror.set(data, "cache." + name)
     }
 
     func cached(_ name: String) -> [API.Object]? {
-        mirror.data("cache." + name).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [API.Object] }
+        let data = name == "addons" ? read("cache.addons") : mirror.data("cache." + name)
+        let rows = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [API.Object] }
+        if name == "addons", let rows, mirror.data("cache.addons") != nil { cache(name,rows) }
+        return rows
     }
 }
 
@@ -449,9 +492,13 @@ enum ViewerLibrary {
             }
             await refresh()
         } catch let failure as API.ServerError where failure.isInvalidSession {
-            if token == key { logout() }
+            if token == key { expire() }
         } catch {
-            if token == key { await refresh() }
+            if token == key {
+                let reason = AccountFailure.classify(error).message
+                await refresh()
+                if token == key { self.error = "Account · " + reason + " " + self.error }
+            }
         }
     }
 
@@ -493,37 +540,71 @@ enum ViewerLibrary {
         do {
             let result = try await API.account("login", ["type":"Login","email":email,"password":password,"facebook":false]) as? API.Object
             guard let token = result?["authKey"] as? String else { throw URLError(.userAuthenticationRequired) }
-            key = token
             var user: Data?
             if let raw = result?["user"], JSONSerialization.isValidJSONObject(raw) { user = try? JSONSerialization.data(withJSONObject: raw) }
-            store.save(StoredSession(authKey: token, user: user))
+            guard store.save(StoredSession(authKey: token, user: user)) else {
+                self.error = "Unlock your device and retry secure sign-in."
+                return
+            }
+            key = token
             signedIn = true
             await refresh()
         } catch { self.error = "Couldn’t sign in. Check your email, password and connection." }
     }
+    private var refreshID = UUID()
+    @Published private(set) var lastSuccess = [String:Date]()
+    private func expire() {
+        logout()
+        error = AccountFailure.sessionExpired.message
+    }
+
     func refresh() async {
         if deviceOnly { readDeviceList() }
         guard let token = key else { return }
+        let id = UUID()
+        refreshID = id
+        var messages = [String]()
+        func report(_ service: String, _ failure: Error) -> Bool {
+            let issue = AccountFailure.classify(failure)
+            if case .sessionExpired = issue { expire(); return true }
+            messages.append(service + " · " + issue.message)
+            return false
+        }
         do {
             let collection = try await API.account("addonCollectionGet",["type":"AddonCollectionGet","authKey":token,"update":true]) as? API.Object
-            guard token == key else { return }
-            guard let records = collection?["addons"] as? [API.Object] else { throw URLError(.cannotParseResponse) }
+            guard token == key, id == refreshID else { return }
+            guard let records = collection?["addons"] as? [API.Object],
+                  records.allSatisfy({ $0["transportUrl"] is String }) else { throw URLError(.cannotParseResponse) }
             self.records = records
             installed = records.map(Addon.init)
-            store.cache("addons", records)
-            if deviceOnly { error = ""; return }
-            let items = try await ViewerLibrary.account(token).items()
-            guard token == key else { return }
-            let io = ViewerLibrary.account(token).transport()
-            Task { await LibrarySyncActor.shared.resume(io) }
-            library = items.compactMap(Title.init).sorted { $0.name < $1.name }
-            store.cache("library", items)
-            error = ""
-        } catch let failure as API.ServerError where failure.isInvalidSession {
-            if token == key { logout() }
-        } catch { if token == key { self.error = "Couldn’t refresh your account. Try again." } }
+            store.cache("addons",records)
+            lastSuccess["Add-ons"] = Date()
+        } catch {
+            guard token == key, id == refreshID else { return }
+            if report("Add-ons",error) { return }
+        }
+        if !deviceOnly {
+            do {
+                let items = try await ViewerLibrary.account(token).items()
+                guard token == key, id == refreshID else { return }
+                let ids = items.compactMap { ($0["_id"] ?? $0["id"]) as? String }
+                guard Set(ids).count == items.count, items.allSatisfy({ row in
+                    row["removed"] as? Bool == true || (row["name"] is String && row["type"] is String)
+                }) else { throw AccountFailure.partialLibrary }
+                library = items.compactMap(Title.init).sorted { $0.name < $1.name }
+                store.cache("library",items)
+                lastSuccess["Library"] = Date()
+                let io = ViewerLibrary.account(token).transport()
+                Task { await LibrarySyncActor.shared.resume(io) }
+            } catch {
+                guard token == key, id == refreshID else { return }
+                if report("Library",error) { return }
+            }
+        }
+        self.error = messages.joined(separator:"\n")
     }
     func logout() {
+        lastSuccess.removeAll()
         let old = key
         if let old, !deviceOnly {
             let scope = ViewerLibrary.account(old).transport().scope
