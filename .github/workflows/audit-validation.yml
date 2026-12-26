@@ -19,6 +19,15 @@ jobs:
           ref: 6965b5196c5433cc58595449331856dad4a09b05
       - run: xcodebuild -version
       - run: echo "IOS_BUILD_NUMBER=33" >> "$GITHUB_ENV"
+      - name: Stage and verify embedded runtime
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fLsS --retry 10 --retry-all-errors --retry-delay 10 --max-time 180 https://github.com/Lycro0/Stremio/releases/download/ios-preview-2-1/StremioOLED.ipa -o runtime.ipa
+          echo "6d2d432d5cb760ad12ae26beacf78cdc2f11b99668b8db54e83c9713bfd4d935  runtime.ipa" | shasum -a 256 -c -
+          framework="Payload/StremioOLED.app/Frameworks/discord_partner_sdk.framework"
+          unzip -oq runtime.ipa "$framework/*"
+          echo "DISCORD_IOS_FRAMEWORK=$RUNNER_TEMP/$framework" >> "$GITHUB_ENV"
       - name: Build and test
         run: |
           set -o pipefail
