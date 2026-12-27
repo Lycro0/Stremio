@@ -1,0 +1,110 @@
+name: Windows artwork audit
+
+on:
+  push:
+    branches: [feat/audit-blueprint-validation]
+    paths: ["app/**", ".github/workflows/windows-validation.yml"]
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: 10
+  CARGO_HTTP_MULTIPLEXING: false
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-2022
+    permissions:
+      contents: read
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-07-31
+          targets: x86_64-pc-windows-msvc
+      - name: Provide libclang for autocxx bindings
+        shell: pwsh
+        run: |
+          $url = "https://api.nuget.org/v3-flatcontainer/libclang.runtime.win-x64/20.1.2/libclang.runtime.win-x64.20.1.2.nupkg"
+          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP/clang.zip"
+          Expand-Archive "$env:RUNNER_TEMP/clang.zip" "$env:RUNNER_TEMP/clang"
+          "LIBCLANG_PATH=$env:RUNNER_TEMP/clang/runtimes/win-x64/native" >> $env:GITHUB_ENV
+      - name: Restore vcpkg cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            vcpkg_installed
+            !vcpkg_installed/vcpkg/blds
+            !vcpkg_installed/vcpkg/pkgs
+          key: Windows-vcpkg-x86-64-v3-static-md-release-v1-${{ hashFiles('vcpkg.json', 'triplets/**', 'vcpkg-overlays/**') }}
+      - name: Install optimized static libtorrent
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          vcpkg install --triplet=x64-windows-v3-static-md-release --overlay-triplets="$PWD/triplets" --overlay-ports="$PWD/vcpkg-overlays" --x-install-root="$PWD/vcpkg_installed"
+      - name: Save vcpkg cache
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            vcpkg_installed
+            !vcpkg_installed/vcpkg/blds
+            !vcpkg_installed/vcpkg/pkgs
+          key: Windows-vcpkg-x86-64-v3-static-md-release-v1-${{ hashFiles('vcpkg.json', 'triplets/**', 'vcpkg-overlays/**') }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release
+        run: cargo build --locked --release --package stremio-native
+        env:
+          VCPKG_INSTALLED_DIR: ${{ github.workspace }}/vcpkg_installed
+          VCPKGRS_TRIPLET: x64-windows-v3-static-md-release
+          PKG_CONFIG_PATH: ${{ github.workspace }}/vcpkg_installed/x64-windows-v3-static-md-release/lib/pkgconfig
+      - name: Stage app-local MSVC runtime
+        shell: pwsh
+        run: ./scripts/stage_windows_msvc_runtime.ps1 -BuildRoot ./target/release
+      - name: Verify runtime bundle
+        shell: pwsh
+        run: |
+          $root = "target/release"
+          @("stremio-native.exe", "libmpv-2.dll", "licenses/mpv/LICENSE.GPL", "licenses/mpv/LICENSE.LGPL") | ForEach-Object {
+            if (-not (Test-Path (Join-Path $root $_))) { throw "Missing release artifact: $_" }
+          }
+      - name: Test release image cache
+        shell: pwsh
+        env:
+          VCPKG_INSTALLED_DIR: ${{ github.workspace }}/vcpkg_installed
+          VCPKGRS_TRIPLET: x64-windows-v3-static-md-release
+          PKG_CONFIG_PATH: ${{ github.workspace }}/vcpkg_installed/x64-windows-v3-static-md-release/lib/pkgconfig
+        run: |
+          $env:PATH = "$PWD/target/release;$PWD/target/release/msvc-runtime;$env:PATH"
+          cargo test --locked --release -p stremio-native image_cache
+      - name: Stage portable test package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = "target/release"
+          New-Item -ItemType Directory -Path package/licenses/mpv -Force | Out-Null
+          Copy-Item "$root/stremio-native.exe","$root/libmpv-2.dll" -Destination package
+          $runtime = @(Get-ChildItem "$root/msvc-runtime/*.dll")
+          if (!$runtime.Count) { throw "Missing MSVC runtime" }
+          $runtime | Copy-Item -Destination package
+          Copy-Item "$root/licenses/mpv/LICENSE.GPL","$root/licenses/mpv/LICENSE.LGPL" -Destination package/licenses/mpv
+          Copy-Item LICENSE -Destination package
+          $env:GITHUB_SHA | Set-Content package/COMMIT.txt
+          Push-Location package
+          Get-ChildItem -File -Recurse | Get-FileHash -Algorithm SHA256 | ForEach-Object {
+            "$($_.Hash.ToLowerInvariant())  $([IO.Path]::GetRelativePath($PWD.Path, $_.Path))"
+          } | Set-Content SHA256SUMS.txt
+          Pop-Location
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Stremio-Windows-x64-test
+          if-no-files-found: error
+          path: package/
+          retention-days: 14

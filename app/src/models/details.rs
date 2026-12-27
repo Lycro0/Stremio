@@ -883,39 +883,16 @@ pub fn sync(
     ui.set_detail_year(detail_released_date.as_ref().into());
     ui.set_detail_runtime(detail_runtime.into());
     ui.set_detail_rating(detail_rating.into());
-    ui.set_detail_poster_url(
-        meta_item
-            .preview
-            .poster
-            .as_ref()
-            .map(url::Url::as_str)
-            .unwrap_or_default()
-            .into(),
-    );
-    ui.set_detail_poster(crate::image_cache::get_poster_image(
-        &meta_item.preview.poster,
-        ui_weak,
-    ));
-    let logo_url = meta_item
-        .preview
-        .logo
-        .as_ref()
-        .map(url::Url::as_str)
-        .unwrap_or_default();
-    ui.set_detail_logo_url(logo_url.into());
-    ui.set_detail_logo(crate::image_cache::get_poster_image(
-        &meta_item.preview.logo,
-        ui_weak,
-    ));
-    let background = meta_item
-        .preview
-        .background
-        .as_ref()
-        .or(meta_item.preview.poster.as_ref());
-    ui.set_detail_background_url(background.map(url::Url::as_str).unwrap_or_default().into());
-    ui.set_detail_background(crate::image_cache::get_poster_image_ref(
-        background, ui_weak,
-    ));
+    use crate::image_cache::{ArtworkSlot, slot_image};
+    let (poster_url, poster) = slot_image(meta_item.preview.poster.as_ref(), ArtworkSlot::Detail);
+    ui.set_detail_poster_url(poster_url);
+    ui.set_detail_poster(poster);
+    let (logo_url, logo) = slot_image(meta_item.preview.logo.as_ref(), ArtworkSlot::Logo);
+    ui.set_detail_logo_url(logo_url.clone());
+    ui.set_detail_logo(logo.clone());
+    let (backdrop_url, backdrop) = slot_image(meta_item.preview.background.as_ref(), ArtworkSlot::Backdrop);
+    ui.set_detail_background_url(backdrop_url);
+    ui.set_detail_background(backdrop);
     ui.set_detail_has_trailer(!meta_item.preview.trailer_streams.is_empty());
 
     if presentation == DetailsPresentation::Preview {
@@ -940,8 +917,8 @@ pub fn sync(
         );
         let poster = crate::image_cache::get_poster_image(&meta_item.preview.poster, ui_weak);
         ui.set_discover_preview_poster(poster);
-        ui.set_discover_preview_logo_url(logo_url.into());
-        let logo = crate::image_cache::get_poster_image(&meta_item.preview.logo, ui_weak);
+        ui.set_discover_preview_logo_url(logo_url.clone());
+        let logo = logo.clone();
         ui.set_discover_preview_logo(logo);
 
         // Sync genres from links
@@ -1163,7 +1140,7 @@ pub fn sync(
                     .thumbnail
                     .as_ref()
                     .and_then(|url_str| url::Url::parse(url_str).ok());
-                let thumb_img = crate::image_cache::get_poster_image(&thumb_url, ui_weak);
+                let (thumb_key, thumb_img) = slot_image(thumb_url.as_ref(), ArtworkSlot::Episode);
 
                 episode_fingerprint.str(&video.id);
                 episode_fingerprint.str(&video.title);
@@ -1180,11 +1157,7 @@ pub fn sync(
                     id: video.id.as_str().into(),
                     title: video.title.as_str().into(),
                     released: released_str.into(),
-                    thumbnail_url: thumb_url
-                        .as_ref()
-                        .map(url::Url::as_str)
-                        .unwrap_or_default()
-                        .into(),
+                    thumbnail_url: thumb_key,
                     thumbnail: thumb_img,
                     season: active_season,
                     episode_num: ep_num as i32,
