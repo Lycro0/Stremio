@@ -130,9 +130,7 @@ fileprivate struct ColPoster: View {
         Color.white.opacity(0.06)
             .aspectRatio(2/3, contentMode: .fit)
             .overlay(
-                AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: {
-                    Image(systemName: "film").foregroundColor(.gray)
-                }
+                CachedArtwork(url: url, name: "", slot: .poster)
             )
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
     }

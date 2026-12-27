@@ -1017,13 +1017,6 @@ fileprivate struct HomeHeroCard: View {
     private var posters: [URL] {
         var choices: [URL] = []
         for case let url? in [meta?.poster, title.poster] where url.scheme == "https" {
-            if url.host == "image.tmdb.org", var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-                let path = parts.path
-                for small in ["/w92/", "/w154/", "/w185/", "/w342/", "/w500/"] where path.contains(small) {
-                    parts.path = path.replacingOccurrences(of: small, with: "/w780/")
-                    if let large = parts.url, !choices.contains(large) { choices.append(large) }
-                }
-            }
             if !choices.contains(url) { choices.append(url) }
         }
         return choices
@@ -1035,13 +1028,13 @@ fileprivate struct HomeHeroCard: View {
         let choices = posters
         if choices.indices.contains(attempt) {
             let index = attempt
-            CachedArtwork(url: choices[index], name: "", onFailure: {
+            CachedArtwork(url: choices[index], name: "", slot: .billboard, mediaID: title.id, onFailure: {
                 if attempt == index { attempt += 1 }
             })
         } else if let background = meta?.background {
             ZStack {
-                CachedArtwork(url: background, name: "").blur(radius: 24).opacity(0.45)
-                CachedArtwork(url: background, name: "", fit: true).padding(.bottom, 100)
+                CachedArtwork(url: background, name: "", slot: .backdrop, mediaID: title.id).blur(radius: 24).opacity(0.45)
+                CachedArtwork(url: background, name: "", slot: .backdrop, mediaID: title.id, fit: true).padding(.bottom, 100)
             }
         } else {
             LinearGradient(colors: [Color(hue: Double(title.name.utf8.count % 10) / 10,
@@ -1063,7 +1056,7 @@ fileprivate struct HomeHeroCard: View {
             VStack(spacing: 11) {
                 Group {
                     if let logo = meta?.logo, !logoFailed {
-                        CachedArtwork(url: logo, name: "", fit: true, onFailure: { logoFailed = true })
+                        CachedArtwork(url: logo, name: "", slot: .logo, mediaID: title.id, fit: true, onFailure: { logoFailed = true })
                             .frame(height: 92)
                     } else {
                         Text(title.name.uppercased()).font(CinemaType.wordmark).tracking(-0.5)

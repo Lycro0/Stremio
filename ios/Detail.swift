@@ -103,7 +103,7 @@ private struct FallbackImage: View {
     @State private var index = 0
     var body: some View {
         if urls.indices.contains(index) {
-            CachedArtwork(url: urls[index], name: "", onFailure: { index += 1 })
+            CachedArtwork(url: urls[index], name: "", slot: .episode, onFailure: { index += 1 })
         } else {
             NetflixTheme.card.overlay { Image(systemName: "film").foregroundStyle(.secondary) }
         }
@@ -380,9 +380,9 @@ struct Detail: View {
         NetflixTheme.card.aspectRatio(16.0 / 9.0, contentMode: .fit)
             .overlay {
                 if let background = meta.background {
-                    CachedArtwork(url: background, name: title.name)
+                    CachedArtwork(url: background, name: title.name, slot: .backdrop, mediaID: title.id)
                 } else {
-                    CachedArtwork(url: meta.poster ?? title.poster, name: title.name, fit: true)
+                    CachedArtwork(url: meta.poster ?? title.poster, name: title.name, slot: .detailPoster, mediaID: title.id, fit: true)
                 }
             }
             .overlay {
@@ -390,7 +390,7 @@ struct Detail: View {
             }
             .overlay(alignment: .bottomLeading) {
                 if let logo = meta.logo, meta.background != nil {
-                    CachedArtwork(url: logo, name: "", fit: true).frame(width: 170, height: 64).padding(16)
+                    CachedArtwork(url: logo, name: "", slot: .logo, mediaID: title.id, fit: true).frame(width: 170, height: 64).padding(16)
                 }
             }
             .clipped().accessibilityHidden(true)
@@ -523,7 +523,7 @@ struct Detail: View {
                 Button { trailerItem = DetailTrailer(id: id) } label: {
                     VStack(alignment: .leading) {
                         NetflixTheme.card.aspectRatio(16.0 / 9, contentMode: .fit)
-                            .overlay { CachedArtwork(url: URL(string: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg"), name: title.name) }
+                            .overlay { CachedArtwork(url: URL(string: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg"), name: title.name, slot: .episode) }
                             .overlay { Image(systemName: "play.circle.fill").font(.largeTitle).shadow(radius: 3) }
                             .clipShape(RoundedRectangle(cornerRadius: 6))
                         Text("Trailer \(index + 1) · " + title.name).font(.subheadline.bold())

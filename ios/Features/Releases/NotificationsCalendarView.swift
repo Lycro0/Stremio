@@ -200,7 +200,7 @@ private struct ReleaseRow: View {
                       onPresentation: { showing in if !showing { tracker.tick() } }) {
                 let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 12))
                 layout {
-                    CachedArtwork(url: item.thumbnail ?? item.show.poster, name: item.show.name)
+                    CachedArtwork(url: item.thumbnail ?? item.show.poster, name: item.show.name, slot: item.thumbnail == nil ? .poster : .episode)
                         .frame(width: item.thumbnail == nil ? 64 : 104, height: item.thumbnail == nil ? 96 : 64)
                         .clipShape(RoundedRectangle(cornerRadius: CinemaLayout.poster))
                         .accessibilityHidden(true)
