@@ -32,11 +32,7 @@ struct UpNextCard: View {
     var body: some View {
         HStack(spacing: 12) {
             ZStack {
-                AsyncImage(url: thumbnail) { img in
-                    img.resizable().aspectRatio(contentMode: .fill)
-                } placeholder: {
-                    Color.white.opacity(0.08)
-                }
+                CachedArtwork(url: thumbnail, name: title, slot: .episode)
                 .frame(width: 120, height: 68)
                 .clipped()
                 .cornerRadius(6)

@@ -503,7 +503,7 @@ private struct MSResumeCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            AsyncImage(url: client.image(item.id, height: 300)) { $0.resizable().scaledToFill() } placeholder: { Color(white: 0.1) }
+            CachedArtwork(url: client.image(item.id, height: 720, tag: item.imageTag), name: item.name, slot: .episode)
                 .frame(width: 200, height: 112).clipped()
                 .overlay(alignment: .bottomLeading) {
                     if let p = item.progress {
@@ -527,9 +527,7 @@ private struct MSPosterCell: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            AsyncImage(url: client.image(item.id,tag:item.imageTag)) { $0.resizable().scaledToFill() } placeholder: {
-                ZStack { Color(white: 0.1); Text(item.name).font(.caption2).foregroundColor(.gray).padding(4) }
-            }
+            CachedArtwork(url: client.image(item.id,height: 900,tag:item.imageTag), name: item.name)
             .aspectRatio(2.0 / 3.0, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(alignment: .bottom) {
@@ -622,7 +620,7 @@ private struct MSSeriesView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .top, spacing: 14) {
-                    AsyncImage(url: client.image(series.id)) { $0.resizable().scaledToFill() } placeholder: { Color(white: 0.1) }
+                    CachedArtwork(url: client.image(series.id, height: 1200, tag: series.imageTag), name: series.name, slot: .detailPoster)
                         .frame(width: 110, height: 165).clipShape(RoundedRectangle(cornerRadius: 8))
                     VStack(alignment: .leading, spacing: 6) {
                         Text(series.name).font(.title3.bold()).foregroundColor(.white)
@@ -670,7 +668,7 @@ private struct MSSeriesView: View {
 
     private func episodeRow(_ ep: MSItem) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            AsyncImage(url: client.image(ep.id, height: 240)) { $0.resizable().scaledToFill() } placeholder: { Color(white: 0.1) }
+            CachedArtwork(url: client.image(ep.id, height: 720, tag: ep.imageTag), name: ep.name, slot: .episode)
                 .frame(width: 140, height: 79).clipped()
                 .overlay(alignment: .bottomLeading) {
                     if let p = ep.progress {

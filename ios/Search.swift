@@ -149,7 +149,7 @@ struct SearchView: View {
                         ForEach(suggestions) { title in
                             TitleLink(title: title) {
                                 HStack(spacing: 14) {
-                                    CachedArtwork(url: title.poster, name: title.name)
+                                    CachedArtwork(url: title.poster, name: title.name, slot: .poster, mediaID: title.id, fit: true)
                                     .frame(width: 52, height: 74)
                                     .clipShape(RoundedRectangle(cornerRadius: 6))
                                     VStack(alignment: .leading, spacing: 4) {

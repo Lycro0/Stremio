@@ -345,11 +345,7 @@ struct DownloadsView: View {
 
     @ViewBuilder private func row(_ item: DownloadItem) -> some View {
         HStack(spacing: 12) {
-            AsyncImage(url: item.poster) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                Color(white: 0.1)
-            }
+            CachedArtwork(url: item.poster, name: item.title, slot: .poster)
             .frame(width: 50, height: 75)
             .clipShape(RoundedRectangle(cornerRadius: 6))
 

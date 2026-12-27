@@ -775,8 +775,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         nowPlayingBase = base
         if let poster = presence.poster {
             Task { [weak self] in
-                guard let result = try? await URLSession.shared.data(from: poster),
-                      let image = UIImage(data: result.0) else { return }
+                guard let image = await CachedArtwork.nowPlaying(poster) else { return }
                 guard let self, self.running else { return }
                 self.nowPlayingBase[MPMediaItemPropertyArtwork] =
                     MPMediaItemArtwork(boundsSize: image.size) { _ in image }

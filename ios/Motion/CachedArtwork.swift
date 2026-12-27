@@ -1,57 +1,45 @@
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 import CoreImage
 import ImageIO
 import CryptoKit
 
-private struct ArtworkKey: Hashable {
-    let url: URL
-    let width: Int
-    let height: Int
-    let fit: Bool
-
-    init?(_ url: URL?, _ size: CGSize, _ scale: CGFloat, fit: Bool = false) {
-        guard let url, ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
-              size.width > 0, size.height > 0, size.width.isFinite, size.height.isFinite else { return nil }
-        self.url = url
-        width = Int(min(4096, ceil(size.width * scale)))
-        height = Int(min(4096, ceil(size.height * scale)))
-        self.fit = fit
-    }
-
-    var cacheKey: NSString { "\(width)x\(height)-\(fit)-\(url.absoluteString)" as NSString }
-}
+private typealias ArtworkKey = ArtworkURLResolver
 
 // NSCache is thread safe. The view can paint a hot poster during its first layout pass.
 private final class ArtworkMemory: @unchecked Sendable {
     static let shared = ArtworkMemory()
-    let images = NSCache<NSString, UIImage>()
+    let images = NSCache<NSString, CGImage>()
     private var observer: NSObjectProtocol?
 
     private init() {
         images.totalCostLimit = 72 * 1024 * 1024
         images.countLimit = 180
+        #if os(iOS)
         observer = NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil
         ) { [weak self] _ in self?.images.removeAllObjects() }
+        #endif
     }
 
-    func image(_ key: ArtworkKey) -> UIImage? { images.object(forKey: key.cacheKey) }
+    func image(_ key: ArtworkKey) -> CGImage? { images.object(forKey: key.cacheKey) }
 }
 
-// Keep original encoded bytes once, even when the billboard and shelf need different sizes.
+// Persist encoded data separately per slot, pixel dimensions and candidate.
 // Index on first access and update modification dates on hits for LRU across launches.
 private actor ArtworkDisk {
     static let shared = ArtworkDisk()
     private let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("PosterCache-v1", isDirectory: true)
+        .appendingPathComponent("PosterCache-v2", isDirectory: true)
     private let limit = 180 * 1024 * 1024
     private var entries: [URL: (size: Int, last: Date)] = [:]
     private var total = 0
     private var indexed = false
 
-    private func file(_ url: URL) -> URL {
-        let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
+    private func file(_ url: String) -> URL {
+        let digest = SHA256.hash(data: Data(url.utf8))
         return directory.appendingPathComponent(digest.map { String(format: "%02x", $0) }.joined())
     }
 
@@ -82,7 +70,7 @@ private actor ArtworkDisk {
         }
     }
 
-    func read(_ url: URL) -> Data? {
+    func read(_ url: String) -> Data? {
         index()
         let path = file(url)
         guard let entry = entries[path], let data = try? Data(contentsOf: path) else { return nil }
@@ -94,7 +82,7 @@ private actor ArtworkDisk {
         return data
     }
 
-    func write(_ data: Data, for url: URL) {
+    func write(_ data: Data, for url: String) {
         index()
         let path = file(url)
         do {
@@ -119,16 +107,17 @@ private actor ArtworkLoader {
         return URLSession(configuration: config)
     }()
     private let context = CIContext(options: [.cacheIntermediates: false])
-    private var pending: [URL: Task<Bytes?, Never>] = [:]
+    private var pending: [String: Task<Bytes?, Never>] = [:]
     private struct Bytes {
         let data: Data
         let cached: Bool
     }
 
-    private func bytes(_ url: URL) async -> Bytes? {
-        if let existing = pending[url] { return await existing.value }
+    private func bytes(_ url: URL, _ key: ArtworkKey) async -> Bytes? {
+        let token = (key.cacheKey as String) + "|" + url.absoluteString
+        if let existing = pending[token] { return await existing.value }
         let task = Task<Bytes?, Never> { [session] in
-            if let data = await ArtworkDisk.shared.read(url) { return Bytes(data: data, cached: true) }
+            if let data = await ArtworkDisk.shared.read(token) { return Bytes(data: data, cached: true) }
             guard let (data, response) = try? await session.data(from: url),
                   let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   data.count <= 16 * 1024 * 1024,
@@ -136,20 +125,27 @@ private actor ArtworkLoader {
                   CGImageSourceGetCount(source) > 0 else { return nil }
             let policy = http.value(forHTTPHeaderField: "Cache-Control")?.lowercased() ?? ""
             if !policy.contains("no-store") && !policy.contains("no-cache") {
-                await ArtworkDisk.shared.write(data, for: url)
+                await ArtworkDisk.shared.write(data, for: token)
             }
             return Bytes(data: data, cached: false)
         }
-        pending[url] = task
-        defer { pending[url] = nil }
+        pending[token] = task
+        defer { pending[token] = nil }
         return await task.value
     }
 
     // Actor isolation serialises expensive thumbnail decoding off the main thread.
-    func image(_ key: ArtworkKey) async -> (UIImage, Bool)? {
+    func image(_ key: ArtworkKey) async -> (CGImage, Bool)? {
         let memory = ArtworkMemory.shared
         if let hit = memory.image(key) { return (hit, true) }
-        guard !Task.isCancelled, let bytes = await bytes(key.url), !Task.isCancelled else { return nil }
+        return await key.firstAvailable { candidate in
+            await self.decode(key, candidate)
+        }
+    }
+
+    private func decode(_ key: ArtworkKey, _ url: URL) async -> (CGImage, Bool)? {
+        let memory = ArtworkMemory.shared
+        guard let bytes = await bytes(url, key), !Task.isCancelled else { return nil }
         if let hit = memory.image(key) { return (hit, true) }
         return autoreleasepool {
             let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
@@ -160,7 +156,7 @@ private actor ArtworkLoader {
             if (info[kCGImagePropertyOrientation] as? Int ?? 1) >= 5 { swap(&w, &h) }
             let x = Double(key.width) / Double(w), y = Double(key.height) / Double(h)
             let factor = key.fit ? min(x, y) : max(x, y)
-            let longest = min(4096, ceil(Double(max(w, h)) * min(1, factor)))
+            let longest = min(8192, ceil(Double(max(w, h)) * min(1, factor)))
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
@@ -168,15 +164,22 @@ private actor ArtworkLoader {
                 kCGImageSourceThumbnailMaxPixelSize: Int(longest)
             ]
             guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-            let image = UIImage(cgImage: cg)
+            let image = cg
+            #if DEBUG
+            if UserDefaults.standard.bool(forKey: "artwork.debug") {
+                let known = ["image.tmdb.org","images.metahub.space","episodes.metahub.space","i.ytimg.com"]
+                let origin = known.contains(url.host ?? "") ? "https://\(url.host ?? "")\(url.path)" : "private provider"
+                print("Artwork \(origin) \(key.slot) \(w)x\(h)px -> \(CGFloat(key.width)/key.scale)x\(CGFloat(key.height)/key.scale)pt ratio \(factor)")
+            }
+            #endif
             memory.images.setObject(image, forKey: key.cacheKey, cost: cg.bytesPerRow * cg.height)
             return (image, bytes.cached)
         }
     }
 
     func ambient(_ url: URL?) async -> Color {
-        guard let key = ArtworkKey(url, CGSize(width: 48, height: 48), 1, fit: true),
-              let (image, _) = await image(key), let cg = image.cgImage else { return .black }
+        guard let key = ArtworkKey(url, CGSize(width: 48, height: 48), 1, fit: true, slot: .ambient),
+              let (cg, _) = await image(key) else { return .black }
         let input = CIImage(cgImage: cg)
         let average = input.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: input.extent)])
         var pixel = [UInt8](repeating: 0, count: 4)
@@ -192,22 +195,27 @@ private actor ArtworkLoader {
 struct CachedArtwork: View {
     let url: URL?
     let name: String
+    var slot: ArtworkSlot = .poster
+    var mediaID: String? = nil
     var fit = false
     var onFailure: (() -> Void)? = nil
     @Environment(\.displayScale) private var scale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var displayed: ArtworkKey?
-    @State private var image: UIImage?
+    @State private var image: CGImage?
     @State private var failed: ArtworkKey?
 
     var body: some View {
         GeometryReader { geo in
-            let key = ArtworkKey(url, geo.size, scale, fit: fit)
+            let key = ArtworkKey(url, geo.size, scale, fit: fit, slot: slot, mediaID: mediaID)
             ZStack {
                 if let key, let cover = displayed == key ? image : ArtworkMemory.shared.image(key) {
-                    Image(uiImage: cover)
+                    let portraitInWideSlot = geo.size.width > geo.size.height && cover.height > cover.width
+                    let contain = fit || portraitInWideSlot
+                    Image(decorative: cover, scale: scale)
                         .resizable()
-                        .aspectRatio(contentMode: fit ? .fit : .fill)
+                        .aspectRatio(contentMode: contain ? .fit : .fill)
+                        .frame(maxWidth: CGFloat(cover.width) / scale * 1.3, maxHeight: CGFloat(cover.height) / scale * 1.3)
                         .frame(width: geo.size.width, height: geo.size.height)
                         .transition(.opacity)
                 } else if key == nil || key == failed {
@@ -268,6 +276,14 @@ struct CachedArtwork: View {
             }
         }
     }
+
+    #if os(iOS)
+    static func nowPlaying(_ url: URL) async -> UIImage? {
+        guard let key = ArtworkKey(url, CGSize(width: 500, height: 750), 1),
+              let (cg, _) = await ArtworkLoader.shared.image(key) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+    #endif
 
     static func ambient(_ url: URL?) async -> Color {
         await ArtworkLoader.shared.ambient(url)

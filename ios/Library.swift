@@ -320,9 +320,7 @@ struct LibraryView: View {
             Color.white.opacity(0.06)
                 .frame(width: 56, height: 84)
                 .overlay(
-                    AsyncImage(url: entry.title.poster) { $0.resizable().scaledToFill() } placeholder: {
-                        Image(systemName: "film").foregroundColor(.gray)
-                    }
+                    CachedArtwork(url: entry.title.poster, name: entry.title.name, slot: .poster)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             VStack(alignment: .leading, spacing: 4) {

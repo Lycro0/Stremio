@@ -168,10 +168,10 @@ private struct ClipArtwork: View {
     var body: some View {
         Group {
             if let background, !backdropFailed {
-                CachedArtwork(url: background, name: "", fit: true, onFailure: { backdropFailed = true })
+                CachedArtwork(url: background, name: "", slot: .backdrop, fit: true, onFailure: { backdropFailed = true })
                     .aspectRatio(16.0 / 9, contentMode: .fit)
             } else if let poster, !posterFailed {
-                CachedArtwork(url: poster, name: "", fit: true, onFailure: { posterFailed = true })
+                CachedArtwork(url: poster, name: "", slot: .detailPoster, fit: true, onFailure: { posterFailed = true })
                     .aspectRatio(2.0 / 3, contentMode: .fit)
             } else {
                 Image(systemName: "film").font(.largeTitle).foregroundStyle(.secondary)
@@ -273,7 +273,7 @@ private struct ClipArtwork: View {
 
     @ViewBuilder private var ambient: some View {
         if let source = preview?.background ?? preview?.poster ?? current?.poster, preview?.restricted == false {
-            CachedArtwork(url: source, name: "").blur(radius: 36).opacity(0.42)
+            CachedArtwork(url: source, name: "", slot: .ambient).blur(radius: 36).opacity(0.42)
                 .overlay(LinearGradient(colors: [.clear, .black.opacity(0.88)], startPoint: .top, endPoint: .bottom))
                 .ignoresSafeArea().accessibilityHidden(true).allowsHitTesting(false)
         }
