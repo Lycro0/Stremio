@@ -57,7 +57,7 @@ enum StreamRank {
     // MARK: - Scoring (desktop weights, iPhone codec tweak, language bonus)
 
     static var preferredLang: String {
-        (UserDefaults.standard.string(forKey: "player.preferredAudioLang") ?? "").lowercased()
+        ViewerPrefs.preferredAudioLanguage.lowercased()
     }
 
     static func score(_ p: Parsed, lang: String) -> Int {

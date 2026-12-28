@@ -132,19 +132,9 @@ enum PlayerPrefs {
         let value = ViewerPrefs.current.object(forKey: "player.defaultSpeed") as? Double ?? 1
         return value.isFinite && (0.1...8).contains(value) ? Float(value) : 1
     }
-    static var audioLang: String { ViewerPrefs.current.string(forKey: "player.preferredAudioLang") ?? "" }
+    static var audioLang: String { ViewerPrefs.preferredAudioLanguage }
     static var subLang: String { ViewerPrefs.current.string(forKey: "player.preferredSubLang") ?? "en" }
 
-    // Matches "en" against "en", "eng", "en-US", "English".
-    static func matches(_ preferred: String, code: String) -> Bool {
-        let want = preferred.lowercased(), have = code.lowercased()
-        guard !want.isEmpty, !have.isEmpty else { return false }
-        if have == want || have.hasPrefix(want + "-") || have.hasPrefix(want + "_") { return true }
-        let english = Locale(identifier: "en")
-        guard let a = english.localizedString(forLanguageCode: want),
-              let b = english.localizedString(forLanguageCode: have) else { return false }
-        return a.lowercased() == b.lowercased()
-    }
 }
 
 // KSPlayer engine: KSAVPlayer (AVPlayer) for compatible media, KSMEPlayer (FFmpeg) when AVPlayer fails
@@ -689,7 +679,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         if !audioPrefApplied, !audioTracks.isEmpty {
             audioPrefApplied = true
             let lang = PlayerPrefs.audioLang
-            if let match = audioTracks.first(where: { PlayerPrefs.matches(lang, code: $0.code) }), match.index != currentAudio {
+            if let match = audioTracks.first(where: { SubLang.matches(lang, code: $0.code) }), match.index != currentAudio {
                 selectAudio(match.index)
             }
         }

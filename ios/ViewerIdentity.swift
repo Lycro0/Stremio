@@ -20,5 +20,8 @@ enum ViewerPrefs {
         if id == Viewer.primary { return .standard }
         return UserDefaults(suiteName: suite(id))!
     }
+    static var preferredAudioLanguage: String {
+        current.string(forKey: "player.preferredAudioLang") ?? ""
+    }
     static var current: UserDefaults { defaults(selectedID) }
 }

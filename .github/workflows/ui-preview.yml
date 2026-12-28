@@ -11,6 +11,7 @@ env:
 
 jobs:
   windows:
+    if: "!startsWith(github.event.head_commit.message, '[iOS only]')"
     name: Windows x64
     runs-on: windows-2025
     permissions:

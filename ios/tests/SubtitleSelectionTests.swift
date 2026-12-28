@@ -10,6 +10,11 @@ import Foundation
         precondition(SubLang.normalize("Japanese") == "ja")
         precondition(SubLang.normalize("KOR_kr") == "ko")
         precondition(SubLang.normalize("") == "")
+        precondition(SubLang.matches("ja", code: "Japanese"))
+        precondition(SubLang.matches("ja", code: "JPN_JP"))
+        precondition(SubLang.matches("eng", code: "en-US"))
+        precondition(!SubLang.matches("ko", code: "jpn"))
+        precondition(!SubLang.matches("", code: ""))
         typealias C = SubtitleCandidate
         let full = C(index: 1, language: "eng", title: "English")
         let forced = C(index: 0, language: "en", title: "English", forced: true, isDefault: true)

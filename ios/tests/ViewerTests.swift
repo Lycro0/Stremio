@@ -15,6 +15,14 @@ import Foundation
                 UserDefaults.standard.removePersistentDomain(forName: ViewerPrefs.suite(id))
             }
         }
+        let previousSelection = UserDefaults.standard.string(forKey: ViewerPrefs.selection)
+        defer { UserDefaults.standard.set(previousSelection, forKey: ViewerPrefs.selection) }
+        ViewerPrefs.defaults(second.id).set("ja", forKey: "player.preferredAudioLang")
+        ViewerPrefs.defaults(third.id).set("ko", forKey: "player.preferredAudioLang")
+        UserDefaults.standard.set(second.id, forKey: ViewerPrefs.selection)
+        precondition(ViewerPrefs.preferredAudioLanguage == "ja")
+        UserDefaults.standard.set(third.id, forKey: ViewerPrefs.selection)
+        precondition(ViewerPrefs.preferredAudioLanguage == "ko")
         let key = "resume." + UUID().uuidString
         ViewerPrefs.defaults(second.id).set(55.0, forKey: key)
         precondition(ViewerPrefs.defaults(second.id).double(forKey: key) == 55)

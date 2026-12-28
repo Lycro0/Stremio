@@ -37,6 +37,11 @@ enum SubLang {
         return names[lower] ?? base
     }
 
+    static func matches(_ preference: String, code: String) -> Bool {
+        let wanted = normalize(preference)
+        return !wanted.isEmpty && wanted == normalize(code)
+    }
+
     static func display(_ code: String) -> String {
         Locale.current.localizedString(forLanguageCode: normalize(code)) ?? code
     }
