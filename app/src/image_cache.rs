@@ -264,14 +264,136 @@ async fn fetch_worker() {
     }
 }
 
-async fn process_fetch(job: FetchJob) {
-    let result = match load_from_disk(&job.url).await {
-        Some(buffer) => {
-            crate::performance::counters().record_image_disk_hit();
-            Ok(buffer)
+/// Slint refreshes visible models by the exact string originally requested.
+/// Keep the slot in that identity, never in a provider's actual HTTP request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArtworkSlot {
+    Poster,
+    Detail,
+    Backdrop,
+    Logo,
+    Episode,
+}
+
+impl ArtworkSlot {
+    fn spec(self) -> &'static str {
+        match self {
+            Self::Poster => "poster-780x1170",
+            Self::Detail => "detail-1280x1920",
+            Self::Backdrop => "backdrop-3840x2160",
+            Self::Logo => "logo-500",
+            Self::Episode => "episode-1280x720",
         }
-        None => download_and_cache(&job.url).await,
+    }
+
+    fn split(key: &str) -> (Self, &str) {
+        if let Some((spec, url)) = key.split_once('|') {
+            for slot in [Self::Detail, Self::Logo, Self::Backdrop, Self::Episode] {
+                if spec == slot.spec() {
+                    return (slot, url);
+                }
+            }
+        }
+        (Self::Poster, key)
+    }
+}
+
+pub fn slot_image(url: Option<&Url>, slot: ArtworkSlot) -> (slint::SharedString, slint::Image) {
+    let Some(url) = url else { return Default::default() };
+    let key = format!("{}|{url}", slot.spec());
+    let image = get_image(&key, true);
+    (key.into(), image)
+}
+
+fn artwork_candidates(key: &str) -> Vec<String> {
+    let (slot, raw) = ArtworkSlot::split(key);
+    let Ok(url) = Url::parse(raw) else { return vec![raw.to_owned()] };
+    if url.password().is_some() || !url.username().is_empty() {
+        return vec![raw.to_owned()];
+    }
+    let parts = url.path().split('/').collect::<Vec<_>>();
+    let mut list = Vec::new();
+    let mut add = |index: usize, value: &str| {
+        let mut candidate = url.clone();
+        let path = parts.iter().enumerate().map(|(i, &s)| {
+            if i == index { value } else { s }
+        }).collect::<Vec<_>>().join("/");
+        candidate.set_path(&path);
+        if candidate.as_str() != raw && !list.contains(&candidate.to_string()) {
+            list.push(candidate.to_string());
+        }
     };
+    match url.host_str() {
+        Some("image.tmdb.org") if parts.len() >= 5 && parts[1] == "t" && parts[2] == "p" => {
+            let width = parts[3].strip_prefix('w').and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+            if url.path().to_ascii_lowercase().ends_with(".svg") {
+                add(3, "original");
+                let mut png = url.clone();
+                let path = format!("/t/p/w500/{}.png", parts[4].trim_end_matches(".svg"));
+                png.set_path(&path);
+                list.push(png.to_string());
+            } else if parts[3] != "original" {
+                match slot {
+                    ArtworkSlot::Backdrop | ArtworkSlot::Detail => {
+                        add(3, "original");
+                        if width < 1280 { add(3, "w1280"); }
+                    }
+                    ArtworkSlot::Episode if width < 1280 => {
+                        add(3, "w1280");
+                        add(3, "original");
+                    }
+                    ArtworkSlot::Logo if width < 500 => add(3, "w500"),
+                    ArtworkSlot::Poster if width < 780 => {
+                        add(3, "w780");
+                        if width < 500 { add(3, "w500"); }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Some("images.metahub.space") if parts.len() >= 4 && matches!(parts[2], "small" | "medium") => {
+            match parts[1] {
+                "poster" | "background" => {
+                    add(2, "large");
+                    if parts[2] == "small" { add(2, "medium"); }
+                }
+                "logo" => add(2, "medium"),
+                _ => {}
+            }
+        }
+        Some("episodes.metahub.space") if parts.len() >= 5 => {
+            let last = parts.len() - 1;
+            if let Some(width) = parts[last].strip_prefix('w')
+                .and_then(|v| v.strip_suffix(".jpg")).and_then(|v| v.parse::<u32>().ok()) {
+                if width < 1280 { add(last, "w1280.jpg"); }
+                if width < 780 { add(last, "w780.jpg"); }
+            }
+        }
+        _ => {}
+    }
+    list.push(raw.to_owned());
+    list
+}
+
+async fn resolve_artwork(key: &str) -> Result<ImageEntry, String> {
+    let slot = ArtworkSlot::split(key).0;
+    let mut last = String::from("no artwork candidate");
+    for url in artwork_candidates(key) {
+        let disk_key = format!("art-v2|{}|{url}", slot.spec());
+        if let Some(buffer) = load_from_disk(&disk_key, slot).await {
+            crate::performance::counters().record_image_disk_hit();
+            return Ok(buffer);
+        }
+        match download_and_cache(&url, &disk_key, slot).await {
+            Ok(image) => return Ok(image),
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
+}
+
+async fn process_fetch(job: FetchJob) {
+    let result = resolve_artwork(&job.url).await;
 
     match result {
         Ok(buffer) => {
@@ -308,7 +430,7 @@ fn sanitized_url_for_log(raw: &str) -> String {
 }
 
 #[tracing::instrument(skip_all)]
-async fn load_from_disk(url: &str) -> Option<ImageEntry> {
+async fn load_from_disk(url: &str, slot: ArtworkSlot) -> Option<ImageEntry> {
     let _permit = disk_semaphore().clone().acquire_owned().await.ok()?;
     let path = cache_path(url);
     let bytes = tokio::task::spawn_blocking(move || {
@@ -329,11 +451,11 @@ async fn load_from_disk(url: &str) -> Option<ImageEntry> {
     .ok()
     .flatten()?;
 
-    decode(bytes).await.ok().map(|(decoded, _bytes)| decoded)
+    decode(bytes, slot).await.ok().map(|(decoded, _bytes)| decoded)
 }
 
 #[tracing::instrument(skip_all)]
-async fn download_and_cache(url: &str) -> Result<ImageEntry, String> {
+async fn download_and_cache(url: &str, disk_key: &str, slot: ArtworkSlot) -> Result<ImageEntry, String> {
     let _permit = network_semaphore()
         .clone()
         .acquire_owned()
@@ -342,8 +464,8 @@ async fn download_and_cache(url: &str) -> Result<ImageEntry, String> {
     let bytes = download_with_retry(url).await?;
     crate::performance::counters().record_image_download();
 
-    let (decoded, bytes) = decode(bytes).await?;
-    let path = cache_path(url);
+    let (decoded, bytes) = decode(bytes, slot).await?;
+    let path = cache_path(disk_key);
     match tokio::task::spawn_blocking(move || write_cache_file(&path, &bytes)).await {
         Ok(Ok(())) => {}
         Ok(Err(error)) => tracing::warn!(%error, "image cache write failed"),
@@ -424,22 +546,34 @@ async fn download_with_retry(url: &str) -> Result<Vec<u8>, String> {
 }
 
 #[tracing::instrument(skip_all, fields(size = bytes.len()))]
-async fn decode(bytes: Vec<u8>) -> Result<(ImageEntry, Vec<u8>), String> {
+async fn decode(bytes: Vec<u8>, slot: ArtworkSlot) -> Result<(ImageEntry, Vec<u8>), String> {
     let _permit = decode_semaphore()
         .clone()
         .acquire_owned()
         .await
         .map_err(|_| "image decode queue closed".to_owned())?;
     tokio::task::spawn_blocking(move || {
-        let decoded = decode_image(&bytes)?;
+        let decoded = decode_for_slot(&bytes, slot)?;
         Ok((decoded, bytes))
     })
     .await
     .map_err(|error| format!("image decoder stopped: {error}"))?
 }
 
+#[cfg(test)]
 fn decode_image(bytes: &[u8]) -> Result<ImageEntry, String> {
+    decode_for_slot(bytes, ArtworkSlot::Poster)
+}
+
+fn decode_for_slot(bytes: &[u8], slot: ArtworkSlot) -> Result<ImageEntry, String> {
     use image::ImageDecoder as _;
+    let (max_width, max_height) = match slot {
+        ArtworkSlot::Backdrop => (3840, 2160),
+        ArtworkSlot::Detail => (1280, 1920),
+        ArtworkSlot::Episode => (1280, 1280),
+        ArtworkSlot::Logo => (1280, 720),
+        ArtworkSlot::Poster => (MAX_DECODE_WIDTH, MAX_DECODE_HEIGHT),
+    };
 
     let reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -447,10 +581,14 @@ fn decode_image(bytes: &[u8]) -> Result<ImageEntry, String> {
     let decoder = reader.into_decoder().map_err(|error| error.to_string())?;
     let (width, height) = decoder.dimensions();
 
+    if u64::from(width) * u64::from(height) > 48_000_000 {
+        return Err("artwork exceeds decode budget".into());
+    }
+    tracing::debug!(?slot, width, height, max_width, max_height, "artwork decode");
     // Decode posters straight into Slint's backing allocation instead of building
     // an intermediate `DynamicImage` and copying out of it. Posters are already
     // small, so only the oversized fallback below needs to resize.
-    if width <= MAX_DECODE_WIDTH && height <= MAX_DECODE_HEIGHT {
+    if width <= max_width && height <= max_height {
         match decoder.color_type() {
             image::ColorType::Rgba8 => {
                 let mut decoded = SharedPixelBuffer::<Rgba8Pixel>::new(width, height);
@@ -484,11 +622,11 @@ fn decode_image(bytes: &[u8]) -> Result<ImageEntry, String> {
     }
 
     let image = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
-    let image = if image.width() > MAX_DECODE_WIDTH || image.height() > MAX_DECODE_HEIGHT {
+    let image = if image.width() > max_width || image.height() > max_height {
         image.resize(
-            MAX_DECODE_WIDTH,
-            MAX_DECODE_HEIGHT,
-            image::imageops::FilterType::Triangle,
+            max_width,
+            max_height,
+            image::imageops::FilterType::Lanczos3,
         )
     } else {
         image
@@ -506,12 +644,16 @@ fn cache_root() -> PathBuf {
 }
 
 pub fn cache_path(url: &str) -> PathBuf {
+    cache_root().join(relative_cache_path(url))
+}
+
+fn relative_cache_path(url: &str) -> PathBuf {
     let hash = blake3::hash(url.as_bytes()).to_hex();
-    cache_root().join(&hash[..2]).join(format!("{hash}.jpg"))
+    PathBuf::from(&hash[..2]).join(format!("{hash}.jpg"))
 }
 
 fn cover_art_path(url: &str) -> PathBuf {
-    let hash = blake3::hash(url.as_bytes()).to_hex();
+    let hash = blake3::hash(format!("art-v2|cover|{url}").as_bytes()).to_hex();
     // Share the sharded poster directory so disk maintenance prunes these too.
     cache_root()
         .join(&hash[..2])
@@ -539,15 +681,11 @@ pub async fn cover_art_file(url: String) -> Option<PathBuf> {
     }
 
     // Reuse the poster bytes already on disk when possible; otherwise fetch them.
-    let source = match read_file_bytes(cache_path(&url)).await {
-        Some(bytes) => bytes,
-        None => download_with_retry(&url).await.ok()?,
-    };
+    let decoded = resolve_artwork(&url).await.ok()?;
 
     let output = png_path.clone();
     tokio::task::spawn_blocking(move || -> Option<()> {
         use image::ImageEncoder as _;
-        let decoded = decode_image(&source).ok()?;
         let mut png = Vec::new();
         image::codecs::png::PngEncoder::new(&mut png)
             .write_image(
@@ -564,13 +702,6 @@ pub async fn cover_art_file(url: String) -> Option<PathBuf> {
     .flatten()?;
 
     Some(png_path)
-}
-
-async fn read_file_bytes(path: PathBuf) -> Option<Vec<u8>> {
-    tokio::task::spawn_blocking(move || std::fs::read(&path).ok())
-        .await
-        .ok()
-        .flatten()
 }
 
 fn write_cache_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -735,7 +866,7 @@ fn finish_ui_refresh() {
 mod tests {
     use super::{
         MAX_RESPONSE_BYTES, MEMORY_CAPACITY_BYTES, REQUIRED_IMAGE_CAPACITY_BYTES,
-        REQUIRED_IMAGE_IDLE_TTL, cache_path, decode_image, required_image_cache,
+        REQUIRED_IMAGE_IDLE_TTL, relative_cache_path as cache_path, decode_image, required_image_cache,
         sanitized_url_for_log,
     };
     use image::ImageEncoder as _;
@@ -746,6 +877,36 @@ mod tests {
         let second = cache_path("https://example.com/poster.jpg");
         assert_eq!(first, second);
         assert!(first.parent().and_then(|path| path.file_name()).is_some());
+    }
+
+    #[test]
+    fn poster_and_backdrop_have_independent_tiers() {
+        let raw = "https://image.tmdb.org/t/p/w92/a.jpg?lang=en";
+        assert_eq!(super::artwork_candidates(raw)[0], raw.replace("w92", "w780"));
+        let key = format!("{}|{raw}", super::ArtworkSlot::Backdrop.spec());
+        let options = super::artwork_candidates(&key);
+        assert_eq!(options[0], raw.replace("w92", "original"));
+        assert_eq!(options.last().unwrap(), raw);
+    }
+
+    #[test]
+    fn hub_falls_back_to_original_and_preserves_other_hosts() {
+        let raw = "https://images.metahub.space/poster/small/tt123/img";
+        assert_eq!(super::artwork_candidates(raw), vec![raw.replace("small", "large"), raw.replace("small", "medium"), raw.to_owned()]);
+        let other = "https://addon.invalid/poster/small/a.jpg?sig=test";
+        assert_eq!(super::artwork_candidates(other), vec![other.to_owned()]);
+    }
+
+    #[test]
+    fn keep_slot_keys_and_original_fallback_distinct() {
+        let url = "https://image.tmdb.org/t/p/w154/title.svg";
+        let key = format!("{}|{url}", super::ArtworkSlot::Logo.spec());
+        let candidates = super::artwork_candidates(&key);
+        assert_eq!(candidates[0], url.replace("w154", "original"));
+        assert_eq!(candidates.last().unwrap(), url);
+        assert_ne!(cache_path(&key), cache_path(url));
+        let still = "https://episodes.metahub.space/tt123/1/2/w780.jpg";
+        assert_eq!(super::artwork_candidates(still)[0], still.replace("780", "1280"));
     }
 
     #[test]
