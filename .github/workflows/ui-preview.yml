@@ -1,0 +1,173 @@
+name: Search UI preview
+on:
+  push:
+    branches: [fix/desktop-iphone-search-polish]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: 10
+  CARGO_HTTP_MULTIPLEXING: false
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-2025
+    permissions:
+      contents: read
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-07-31
+          targets: x86_64-pc-windows-msvc
+      - name: Provide libclang for autocxx bindings
+        shell: pwsh
+        run: |
+          $url = "https://api.nuget.org/v3-flatcontainer/libclang.runtime.win-x64/22.1.8/libclang.runtime.win-x64.22.1.8.nupkg"
+          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP/clang.zip"
+          Expand-Archive "$env:RUNNER_TEMP/clang.zip" "$env:RUNNER_TEMP/clang"
+          "LIBCLANG_PATH=$env:RUNNER_TEMP/clang/runtimes/win-x64/native" >> $env:GITHUB_ENV
+      - name: Restore vcpkg cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            vcpkg_installed
+            !vcpkg_installed/vcpkg/blds
+            !vcpkg_installed/vcpkg/pkgs
+          key: Windows-vcpkg-x86-64-v3-static-md-release-v1-${{ hashFiles('vcpkg.json', 'triplets/**', 'vcpkg-overlays/**') }}
+      - name: Install optimized static libtorrent
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          vcpkg install --triplet=x64-windows-v3-static-md-release --overlay-triplets="$PWD/triplets" --overlay-ports="$PWD/vcpkg-overlays" --x-install-root="$PWD/vcpkg_installed"
+      - name: Save vcpkg cache
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            vcpkg_installed
+            !vcpkg_installed/vcpkg/blds
+            !vcpkg_installed/vcpkg/pkgs
+          key: Windows-vcpkg-x86-64-v3-static-md-release-v1-${{ hashFiles('vcpkg.json', 'triplets/**', 'vcpkg-overlays/**') }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Configure windowless Windows media probes
+        run: |
+          python scripts/windows_media_helpers.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clean --release -p server -p enginefs
+      - name: Build release
+        run: cargo build --locked --release --package stremio-native
+        env:
+          VCPKG_INSTALLED_DIR: ${{ github.workspace }}/vcpkg_installed
+          VCPKGRS_TRIPLET: x64-windows-v3-static-md-release
+          PKG_CONFIG_PATH: ${{ github.workspace }}/vcpkg_installed/x64-windows-v3-static-md-release/lib/pkgconfig
+      - name: Reject the misaligned load from the four Windows crash dumps
+        shell: python
+        run: |
+          from pathlib import Path
+          exe = Path("target/release/stremio-native.exe").read_bytes()
+          if bytes.fromhex("c5 f8 28 41 1c c4 e2 79 17 c0 75 06 83 79 2c 00") in exe:
+              raise SystemExit("Unsafe aligned load still present in Windows build")
+      - name: Stage app-local MSVC runtime
+        shell: pwsh
+        run: ./scripts/stage_windows_msvc_runtime.ps1 -BuildRoot ./target/release
+      - name: Verify runtime bundle
+        shell: pwsh
+        run: |
+          $root = "target/release"
+          @("stremio-native.exe", "libmpv-2.dll", "licenses/mpv/LICENSE.GPL", "licenses/mpv/LICENSE.LGPL") | ForEach-Object {
+            if (-not (Test-Path (Join-Path $root $_))) { throw "Missing release artifact: $_" }
+          }
+      - name: Run desktop regression tests
+        shell: pwsh
+        env:
+          VCPKG_INSTALLED_DIR: ${{ github.workspace }}/vcpkg_installed
+          VCPKGRS_TRIPLET: x64-windows-v3-static-md-release
+          PKG_CONFIG_PATH: ${{ github.workspace }}/vcpkg_installed/x64-windows-v3-static-md-release/lib/pkgconfig
+        run: |
+          $env:PATH = "$PWD/target/release;$PWD/target/release/msvc-runtime;$env:PATH"
+          cargo test --locked --release -p stremio-native --no-run --message-format=json-render-diagnostics > compiled.jsonl
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $tests = Get-Content compiled.jsonl | ConvertFrom-Json | Where-Object { $_.profile.test -and $_.executable -and $_.target.name -eq "stremio-native" }
+          if (!$tests) { throw "Missing test executable" }
+          Copy-Item "$PWD/target/release/msvc-runtime/*.dll" -Destination "$PWD/target/release"
+          foreach ($test in $tests) {
+            Copy-Item $test.executable target/release/validation.exe -Force
+            $run = Start-Process -FilePath "$PWD/target/release/validation.exe" -ArgumentList @('models::board::tests','models::search::tests','models::pagination::tests','shortcuts::tests','updater::tests','navigation::tests','models::tests','customization::tests','profiles::tests','image_cache','preview_player::tests','config::tests') -PassThru -NoNewWindow -Wait
+            if ($run.ExitCode -ne 0) { throw "Desktop tests returned $($run.ExitCode)" }
+          }
+      - name: Observe desktop launch on hosted Windows (requires OpenGL)
+        continue-on-error: true
+        shell: pwsh
+        run: ./scripts/windows_desktop_smoke.ps1
+      - name: Locate Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup unavailable" }
+          }
+          if (!(Test-Path $iscc)) { $iscc = (Get-Command ISCC.exe).Source }
+          "ISCC_EXE=$iscc" >> $env:GITHUB_ENV
+      - name: Build installer and updater archive
+        shell: cmd
+        run: |
+          set "SKIP_BUILD=1"
+          call setup\create_setup.cmd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          if-no-files-found: error
+          path: |
+            artifacts/*.exe
+            artifacts/*.zip
+
+  iphone:
+    # arm64 macOS runners are capacity-constrained; Intel builds iOS arm64 fine.
+    runs-on: macos-26-intel
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: xcodebuild -version
+      - run: echo "IOS_BUILD_NUMBER=38" >> "$GITHUB_ENV"
+      - name: Stage and verify embedded runtime
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fLsS --retry 10 --retry-all-errors --retry-delay 10 --max-time 180 https://github.com/Lycro0/Stremio/releases/download/ios-preview-2-1/StremioOLED.ipa -o runtime.ipa
+          echo "6d2d432d5cb760ad12ae26beacf78cdc2f11b99668b8db54e83c9713bfd4d935  runtime.ipa" | shasum -a 256 -c -
+          framework="Payload/StremioOLED.app/Frameworks/discord_partner_sdk.framework"
+          unzip -oq runtime.ipa "$framework/*"
+          echo "DISCORD_IOS_FRAMEWORK=$RUNNER_TEMP/$framework" >> "$GITHUB_ENV"
+      - name: Build and test
+        run: |
+          set -o pipefail
+          bash ios/build.sh 2>&1 | tee "$RUNNER_TEMP/build.log" | grep -Ev '^    (/|cd |export )|^(SwiftCompile|SwiftDriver|CompileC|Copy|Process|Extract|Ld |Touch|Register|    cd )' || { tail -50 "$RUNNER_TEMP/build.log"; exit 1; }
+          grep -Ei 'warning:|error:|passed| PASS|BUILD SUCCEEDED' "$RUNNER_TEMP/build.log" || true
+      - name: Verify iPhone version and build
+        run: |
+          set -euo pipefail
+          plist=Payload/StremioOLED.app/Info.plist
+          test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "2.0.2"
+          test "$(plutil -extract CFBundleVersion raw "$plist")" = "38"
+          mv stremio.ipa Stremio-2.0.2.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iphone
+          path: Stremio-2.0.2.ipa
+          if-no-files-found: error
+

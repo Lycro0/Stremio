@@ -56,6 +56,15 @@ export component SearchPage inherits Rectangle {
 
     background: transparent;
 
+    in property <bool> pending-submit: false;
+    if (root.pending-submit) : EmptyState {
+        width: root.width;
+        height: 18 * root.unit;
+        unit: root.unit;
+        icon-source: @image-url("../assets/images/icons/search-outline.svg");
+        title: @tr("Press Enter to search");
+    }
+
     if (root.query == "") : VerticalLayout {
         alignment: center;
         spacing: 2.5 * root.unit;
@@ -102,7 +111,7 @@ export component SearchPage inherits Rectangle {
         }
     }
 
-    if (root.query != "" && root.loading && root.sections.length == 0) : ListView {
+    if (!root.pending-submit && root.query != "" && root.loading && root.sections.length == 0) : ListView {
         x: root.unit;
         width: max(0px, root.width - 2 * root.unit);
         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
@@ -114,7 +123,7 @@ export component SearchPage inherits Rectangle {
         }
     }
 
-    if (root.query != "" && !root.loading && root.catalog-count == 0) : EmptyState {
+    if (!root.pending-submit && root.query != "" && !root.loading && root.catalog-count == 0) : EmptyState {
         x: root.unit;
         width: max(0px, root.width - 2 * root.unit);
         height: 18 * root.unit;
@@ -123,7 +132,7 @@ export component SearchPage inherits Rectangle {
         title: @tr("No installed addons support search");
     }
 
-    if (root.query != "" && !root.loading && root.catalog-count > 0 && root.sections.length == 0) : EmptyState {
+    if (!root.pending-submit && root.query != "" && !root.loading && root.catalog-count > 0 && root.sections.length == 0) : EmptyState {
         x: root.unit;
         width: max(0px, root.width - 2 * root.unit);
         height: 18 * root.unit;
@@ -132,7 +141,7 @@ export component SearchPage inherits Rectangle {
         title: @tr("SEARCH_NO_RESULTS" => "No results were found");
     }
 
-    if (root.query != "" && root.sections.length > 0) : ListView {
+    if (!root.pending-submit && root.query != "" && root.sections.length > 0) : ListView {
         x: root.unit;
         width: max(0px, root.width - 2 * root.unit);
         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;

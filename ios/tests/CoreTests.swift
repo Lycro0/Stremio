@@ -2,6 +2,21 @@ import Foundation
 
 @main struct CoreTests {
     static func main() async throws {
+        func state(_ input: String, _ submitted: String, _ resultsFor: String,
+                   rows: Bool = true, loading: Bool = false, titles: Bool = false,
+                   failed: Bool = false) -> SearchPresentation {
+            SearchPresentation.resolve(input: input, submitted: submitted, resultsFor: resultsFor,
+                                       hasRows: rows, loading: loading, hasTitles: titles, failed: failed)
+        }
+        precondition(state("", "a", "a", titles: true) == .recent)
+        precondition(state("b", "a", "a", titles: true) == .searching)
+        precondition(state("b", "b", "a", titles: true) == .searching)
+        precondition(state("a", "a", "a", rows: false) == .searching)
+        precondition(state("a", "a", "a", loading: true) == .results)
+        precondition(state("a", "a", "a", failed: true) == .unavailable)
+        precondition(state("a", "a", "a", titles: true, failed: true) == .results)
+        precondition(state("a", "a", "a") == .empty)
+        print("Search presentation tests passed")
         let client: any AddonClient = DemoCatalog()
         let manifest = DemoCatalog.manifest
         let addon = try await client.addon(at: manifest)

@@ -29,6 +29,9 @@ struct SearchView: View {
     @EnvironmentObject private var profile: Profile
     @State private var query = ""
     @State private var submitted = ""
+    @State private var resultsFor = ""
+    @State private var retryRevision = 0
+    private var searchText: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     @State private var recents = SearchRecents.load()
     @State private var feeds: [SearchFeed] = []
     @State private var rows: [SearchRowResult] = []
@@ -56,13 +59,13 @@ struct SearchView: View {
         }
         .task(id: query) {
             // Debounce typing.
-            let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.isEmpty { submitted = ""; rows = []; return }
+            let text = searchText
+            if text.isEmpty { submitted = ""; resultsFor = ""; rows = []; return }
             try? await Task.sleep(nanoseconds: 250_000_000)
             if Task.isCancelled { return }
             submitted = text
         }
-        .task(id: submitted + "|" + feeds.map(\.id).joined(separator: ",")) {
+        .task(id: String(retryRevision) + "|" + submitted + "|" + feeds.map(\.id).joined(separator: ",")) {
             await runSearch(submitted)
         }
     }
@@ -76,40 +79,66 @@ struct SearchView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
-                .onSubmit { remember(query) }
+                .onSubmit {
+                    submitted = searchText
+                    remember(searchText)
+                    fieldFocused = false
+                }
                 .foregroundColor(.white)
             if !query.isEmpty {
-                Button { query = "" } label: {
+                Button { query = ""; fieldFocused = true } label: {
                     Image(systemName: "xmark.circle.fill").foregroundColor(.gray)
                 }
+                .frame(width: 44, height: 44)
+                .accessibilityLabel("Clear search")
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
+        .padding(.leading, 12).frame(minHeight: 44)
         .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.1)))
         .padding(.horizontal, 16).padding(.vertical, 8)
     }
 
     // MARK: Content
     @ViewBuilder private var content: some View {
-        if submitted.isEmpty {
+        switch SearchPresentation.resolve(input: searchText, submitted: submitted, resultsFor: resultsFor,
+                                          hasRows: !rows.isEmpty, loading: rows.contains(where: \.loading),
+                                          hasTitles: rows.contains { !$0.titles.isEmpty },
+                                          failed: rows.contains(where: \.failed)) {
+        case .recent:
             recentList
-        } else if rows.allSatisfy({ !$0.loading }) && rows.allSatisfy({ $0.titles.isEmpty }) {
+        case .searching:
+            ProgressView("Searching…").tint(searchAccent)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .unavailable:
+            retryPanel.frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .empty:
             emptyState(icon: "film.stack", title: "No results",
-                       message: rows.contains(where: \.failed) && rows.allSatisfy(\.failed)
-                           ? "Your add-ons could not be reached."
-                           : "Nothing matched \u{201C}\(submitted)\u{201D}.")
-        } else {
+                       message: "Nothing matched “\(submitted)”.")
+        case .results:
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
                     ForEach(rows.filter { $0.loading || !$0.titles.isEmpty }) { row in
                         resultRow(row)
                     }
+                    if rows.contains(where: \.failed) && !rows.contains(where: \.loading) {
+                        retryPanel.frame(maxWidth: .infinity)
+                    }
                 }
                 .padding(.vertical, 12)
             }
+            .id(submitted)
             .scrollDismissesKeyboard(.immediately)
         }
+    }
+
+    private var retryPanel: some View {
+        VStack(spacing: 12) {
+            Text(rows.allSatisfy(\.failed) ? "Search unavailable" : "Some add-ons didn’t respond")
+                .foregroundColor(.white).multilineTextAlignment(.center)
+            Button("Retry") { retryRevision += 1 }
+                .buttonStyle(.borderedProminent).tint(searchAccent)
+        }.padding()
     }
 
     @ViewBuilder private var recentList: some View {
@@ -224,7 +253,9 @@ struct SearchView: View {
     }
 
     private func runSearch(_ text: String) async {
-        guard !text.isEmpty else { rows = []; return }
+        guard !Task.isCancelled, text == submitted else { return }
+        guard !text.isEmpty else { rows = []; resultsFor = ""; return }
+        resultsFor = text
         let active = feeds.isEmpty ? Self.fallbackFeeds : feeds
         rows = active.map { SearchRowResult(id: $0.id, label: $0.label, titles: [], loading: true, failed: false) }
         await withTaskGroup(of: (String, [Title]?).self) { group in
@@ -240,9 +271,10 @@ struct SearchView: View {
                 }
             }
             for await (id, titles) in group {
-                if Task.isCancelled { return }
+                guard !Task.isCancelled, submitted == text else { return }
                 if let index = rows.firstIndex(where: { $0.id == id }) {
-                    rows[index].titles = titles ?? []
+                    var seen = Set<String>()
+                    rows[index].titles = (titles ?? []).filter { seen.insert($0.id).inserted }
                     rows[index].failed = titles == nil
                     rows[index].loading = false
                 }

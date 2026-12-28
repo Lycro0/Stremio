@@ -627,12 +627,14 @@ export component MainWindow inherits Window {
         root.hover-preview-close();
         if (root.effective-active-tab != 0) { root.clips-selected = false; }
     }
+    private property <int> search-focus-request: 0;
     function destination(index: int) {
         root.theme-studio-open = false;
         root.hover-preview-close();
         root.clips-selected = index == 1;
         if (index == 3) { root.library-continue-watching-mode = false; }
         root.tab-changed(index == 3 ? 2 : index == 2 ? 6 : 0);
+        if (index == 2) { root.search-focus-request += 1; }
     }
 
     // Detailed view parameters
@@ -1379,6 +1381,7 @@ export component MainWindow inherits Window {
                         padding-right: 2 * root.ui-unit;
                         
                         search-input := SearchBox {
+                            focus-request: root.search-focus-request;
                             width: min(28 * root.ui-unit, max(8 * root.ui-unit, root.width - 31 * root.ui-unit));
                             height: 3.5 * root.ui-unit;
                             unit: root.ui-unit;
@@ -1401,7 +1404,6 @@ export component MainWindow inherits Window {
                                     global-search-submitted(value);
                                 }
                             }
-                            cleared => { global-search-edited(""); }
                             suggestion-selected(_id, _media-type, title) => {
                                 root.search-query = title;
                                 root.global-search-suggestion-selected(title);
@@ -2337,6 +2339,8 @@ export component MainWindow inherits Window {
                     }
 
                     if (root.effective-active-tab == 6) : SearchPage {
+                        pending-submit: !root.debug-preview-enabled && root.search-query != ""
+                            && root.search-query != root.submitted-search-query;
                         width: parent.width;
                         height: parent.height;
                         unit: root.ui-unit;

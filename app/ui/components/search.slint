@@ -22,6 +22,10 @@ export component SearchBox inherits Rectangle {
     callback cleared;
     callback suggestion-selected(string, string, string);
 
+    in property <int> focus-request: 0;
+    changed focus-request => {
+        if (root.focus-request > 0) { field.focus-input(); }
+    }
     public function focus-input() { field.focus-input(); }
 
     width: 30 * root.unit;
@@ -46,7 +50,7 @@ export component SearchBox inherits Rectangle {
         x: 0px;
         y: parent.height + 0.5 * root.unit;
         width: parent.width;
-        height: (3.25 + root.suggestions.length * 2.75) * root.unit;
+        height: (3.5 + root.suggestions.length * 2.75) * root.unit;
         background: Theme.modal-background;
         border-radius: Theme.border-radius;
         border-width: 1px;
