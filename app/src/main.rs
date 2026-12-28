@@ -775,7 +775,7 @@ fn setup_live_profile_switch(
     let limiter = Arc::new(profiles::PinAttemptLimiter::default());
     let pending_confirmation = Arc::new(std::sync::Mutex::new(None::<String>));
     let ui_weak = ui.as_weak();
-    ui.on_profile_picker_selected(move |profile_id, pin| {
+    ui.on_profile_picker_selected(move |profile_id, pin, _remove| {
         let Ok(target_id) = profiles::ProfileId::parse(profile_id.to_string()) else {
             return;
         };
@@ -934,6 +934,34 @@ fn setup_live_profile_switch(
 fn setup_profile_management(ui: &MainWindow) {
     let limiter = Arc::new(profiles::PinAttemptLimiter::default());
     let ui_weak = ui.as_weak();
+    ui.on_profile_manager_pin({
+        let limiter = limiter.clone();
+        let ui_weak = ui_weak.clone();
+        move |id, pin, remove| {
+            let limiter = limiter.clone();
+            let ui_weak = ui_weak.clone();
+            let (id, pin) = (id.to_string(), pin.to_string());
+            tokio::spawn(async move {
+                let result: Result<(), profiles::ProfileError> = async {
+                    let id = profiles::ProfileId::parse(id)?;
+                    if profiles::active_profile_id().await? != id {
+                        return Err(profiles::ProfileError::IncorrectPin);
+                    }
+                    if remove {
+                        profiles::remove_pin(&id, &pin, &limiter).await
+                    } else {
+                        profiles::set_initial_pin(&id, &pin).await
+                    }
+                }.await;
+                match result {
+                    Ok(()) => refresh_profile_projection(ui_weak, Some(
+                        if remove { "PIN removed" } else { "PIN saved" }.to_owned()
+                    )).await,
+                    Err(error) => set_profile_manager_error(ui_weak, error.to_string()),
+                }
+            });
+        }
+    });
     ui.on_profile_manager_create({
         let limiter = limiter.clone();
         let ui_weak = ui_weak.clone();
@@ -953,7 +981,7 @@ fn setup_profile_management(ui: &MainWindow) {
                     profiles::authorize_owner_pin(&owner_pin, &limiter).await?;
                     let profile = profiles::create_profile(&name, role, None).await?;
                     if !profile_pin.is_empty()
-                        && let Err(error) = profiles::set_pin(&profile.id, &profile_pin).await
+                        && let Err(error) = profiles::set_initial_pin(&profile.id, &profile_pin).await
                     {
                         let _ = profiles::delete_profile(&profile.id).await;
                         return Err(error);
@@ -1814,7 +1842,7 @@ fn set_profile_manager_error(ui_weak: slint::Weak<MainWindow>, message: String) 
 
 async fn select_startup_profile(
     ui: &MainWindow,
-    profiles: Vec<profiles::LocalProfile>,
+    mut profiles: Vec<profiles::LocalProfile>,
     active_profile: profiles::ProfileId,
 ) -> anyhow::Result<profiles::ProfileId> {
     let initial_preflight = preflight_profile(&active_profile).await;
@@ -1834,34 +1862,46 @@ async fn select_startup_profile(
     );
     ui.set_show_profile_picker(true);
 
-    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<(String, String)>();
-    ui.on_profile_picker_selected(move |profile_id, pin| {
-        let _ = sender.send((profile_id.to_string(), pin.to_string()));
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<(String, String, bool)>();
+    ui.on_profile_picker_selected(move |profile_id, pin, remove| {
+        let _ = sender.send((profile_id.to_string(), pin.to_string(), remove));
     });
     let limiter = profiles::PinAttemptLimiter::default();
-    while let Some((profile_id, pin)) = receiver.recv().await {
+    while let Some((profile_id, pin, remove)) = receiver.recv().await {
         let Some(profile) = profiles
-            .iter()
+            .iter_mut()
             .find(|profile| profile.id.as_str() == profile_id)
         else {
             ui.set_profile_picker_error("That profile no longer exists".into());
             continue;
         };
-        if profile.has_pin
-            && let Err(error) = profiles::verify_pin(&profile.id, &pin, &limiter).await
-        {
-            ui.set_profile_picker_error(error.to_string().into());
-            continue;
+        let selected = profile.id.clone();
+        if profile.has_pin {
+            let result = if remove {
+                profiles::remove_pin(&profile.id, &pin, &limiter).await
+            } else {
+                profiles::verify_pin(&profile.id, &pin, &limiter).await
+            };
+            if let Err(error) = result {
+                ui.set_profile_picker_error(error.to_string().into());
+                continue;
+            }
+            if remove {
+                profile.has_pin = false;
+
+                let items = profile_items(&profiles);
+                ui.set_local_profiles(slint::ModelRc::new(slint::VecModel::from(items)));
+            }
         }
-        match preflight_profile(&profile.id).await {
+        match preflight_profile(&selected).await {
             Ok(()) => {
-                profiles::set_active_profile(&profile.id)
+                profiles::set_active_profile(&selected)
                     .await
                     .context("could not persist the active local profile")?;
-                ui.set_profile_picker_selected_id(profile.id.as_str().into());
+                ui.set_profile_picker_selected_id(selected.as_str().into());
                 ui.set_profile_picker_error("".into());
                 ui.set_show_profile_picker(false);
-                return Ok(profile.id.clone());
+                return Ok(selected.clone());
             }
             Err(error) => {
                 core_env::set_active_profile_scope(active_profile.as_str());

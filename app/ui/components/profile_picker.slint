@@ -20,7 +20,7 @@ export component ProfileAvatar inherits Rectangle {
     private property <bool> symbol: root.avatar == "Star" || root.avatar == "Cinema" || root.avatar == "Orbit";
     private property <color> tint: root.avatar == "Ash" || root.avatar == "Cinema"
         ? #60616c : (root.avatar == "Noir" || root.avatar == "Orbit" ? #7d1237 : #cf102b);
-    border-radius: self.width * 0.19;
+    border-radius: self.width * 0.5;
     background: @linear-gradient(145deg, root.tint 0%, root.tint.darker(0.55) 65%, #100509 100%);
     clip: true;
     if (root.portrait.width > 0) : Image {
@@ -55,25 +55,23 @@ export component ProfileAvatar inherits Rectangle {
 export component ProfilePicker inherits Rectangle {
     in property <[ProfileItem]> profiles: [];
     in property <string> active-id;
-    private property <string> selected-id: root.active-id;
-    in-out property <string> pin: "";
-    in property <string> error-message: "";
-    callback selected(string, string);
+    in property <bool> startup;
+    private property <int> choice: root.profiles.length == 1 ? 0 : -1;
+    private property <bool> locked: root.choice >= 0 && root.choice < root.profiles.length && root.profiles[root.choice].has-pin;
+    private property <string> pin;
+    in property <string> error-message;
+    callback selected(string, string, bool);
 
-    background: Theme.background;
-    accessible-role: list;
-    accessible-label: @tr("Choose a profile");
-
+    background: #080808;
     VerticalLayout {
-        x: max(32px, (parent.width - self.width) / 2);
-        y: max(32px, (parent.height - self.height) / 2);
-        width: min(760px, parent.width - 64px);
-        height: min(620px, parent.height - 64px);
-        spacing: 18px;
+        width: min(360px, root.width - 48px);
+        x: (root.width - self.width) / 2;
+        height: min(root.height - 32px, 580px);
+        y: (root.height - self.height) / 2;
+        spacing: 12px;
         alignment: center;
-
         Text {
-            height: 50px;
+            height: 48px;
             text: @tr("Who's watching?");
             color: Theme.text-primary;
             font-size: 30px;
@@ -81,100 +79,85 @@ export component ProfilePicker inherits Rectangle {
             horizontal-alignment: center;
             vertical-alignment: center;
         }
-        Text {
-            height: 30px;
-            text: @tr("Each local profile has its own Stremio account and preferences.");
-            color: Theme.text-secondary;
-            font-size: 14px;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-
         ListView {
-            width: parent.width;
-            vertical-stretch: 1;
+            height: min(root.profiles.length * 120px, max(120px, parent.height - 314px));
             viewport-width: self.width;
-            for profile in root.profiles : ButtonSurface {
+            for profile[i] in root.profiles : ButtonSurface {
+                height: 120px;
                 width: parent.width;
-                height: 94px;
-                border-radius: Theme.border-radius;
-                border-width: root.selected-id == profile.id ? 2px : 1px;
-                border-color: root.selected-id == profile.id ? Theme.accent : (self.has-focus ? Theme.focus : Theme.divider);
-                background: self.has-hover ? Theme.overlay-hover : Theme.card-background;
                 accessible-name: profile.name;
+                border-radius: 16px;
+                background: self.has-hover ? Theme.overlay-hover : transparent;
                 clicked => {
-                    root.selected-id = profile.id;
+                    root.choice = i;
                     root.pin = "";
-                    if (!profile.has-pin) { root.selected(profile.id, ""); }
+                    if (!profile.has-pin) { root.selected(profile.id, "", false); }
                 }
-
-                HorizontalLayout {
-                    padding-left: 18px;
-                    padding-right: 18px;
-                    spacing: 14px;
-                    alignment: center;
+                Rectangle {
+                    width: 84px;
+                    height: 84px;
+                    x: (parent.width - self.width) / 2;
+                    y: 2px;
+                    border-radius: 42px;
+                    border-width: 2px;
+                    border-color: root.choice == i || parent.has-focus ? Theme.accent : transparent;
                     ProfileAvatar {
-                        width: 64px;
-                        height: 64px;
+                        x: 4px;
+                        y: 4px;
+                        width: 76px;
+                        height: 76px;
                         avatar: profile.avatar;
                         portrait: profile.portrait;
                         initial: profile.initial;
                     }
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 2px;
-                        Text {
-                            text: profile.name;
-                            overflow: elide;
-                            color: Theme.text-primary;
-                            font-size: 17px;
-                            font-weight: 650;
-                            vertical-alignment: center;
-                        }
-                        Text {
-                            text: profile.role + (profile.has-pin ? " · " + @tr("PIN protected") : "");
-                            color: Theme.text-secondary;
-                            font-size: 13px;
-                            vertical-alignment: center;
-                        }
-                    }
+                }
+                Text {
+                    y: 88px;
+                    width: parent.width;
+                    height: 28px;
+                    text: profile.name;
+                    color: Theme.text-primary;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    font-weight: 600;
+                    font-size: 17px;
+                    overflow: elide;
                 }
             }
         }
-
-        if (root.selected-id != "") : Rectangle {
-            // The selected profile's PIN requirement is validated in Rust; the
-            // field remains available for every selection to avoid exposing
-            // credential state through conditional focus behavior.
-            height: 52px;
-            background: transparent;
-            NativeTextField {
-                width: min(300px, parent.width);
-                x: (parent.width - self.width) / 2;
-                text <=> root.pin;
-                input-type: InputType.password;
-                placeholder-text: @tr("Profile PIN");
-                accepted => { root.selected(root.selected-id, root.pin); }
+        if root.locked : NativeTextField {
+            width: parent.width;
+            unit: 16px;
+            text <=> root.pin;
+            input-type: InputType.password;
+            placeholder-text: @tr("Profile PIN");
+            accepted => {
+                if (root.pin != "") { root.selected(root.profiles[root.choice].id, root.pin, false); }
             }
         }
-
-        if (root.error-message != "") : Text {
-            height: 34px;
+        if root.error-message != "" : Text {
+            height: 36px;
             text: root.error-message;
             color: Theme.danger;
             font-size: 13px;
             horizontal-alignment: center;
-            vertical-alignment: center;
             wrap: word-wrap;
         }
-
-        PillButton {
-            width: 220px;
+        if root.locked : PillButton {
+            width: parent.width;
             unit: 16px;
-            label: @tr("Continue");
+            label: @tr("Unlock");
             primary: true;
-            enabled: root.selected-id != "";
-            clicked => { root.selected(root.selected-id, root.pin); }
+            enabled: root.pin != "";
+            clicked => { root.selected(root.profiles[root.choice].id, root.pin, false); }
+        }
+        if root.locked && root.startup : PillButton {
+            width: parent.width;
+            unit: 14px;
+            label: @tr("Unlock and remove PIN");
+            outlined: true;
+            enabled: root.pin != "";
+            clicked => { root.selected(root.profiles[root.choice].id, root.pin, true); }
         }
     }
 }

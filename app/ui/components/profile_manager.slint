@@ -22,6 +22,8 @@ export component ProfileManager inherits VerticalLayout {
     private property <string> editing-initial: "";
     private property <string> editing-avatar: "";
     private property <string> photo-path: "";
+    callback change-pin(string, string, bool);
+    private property <string> access-pin: "";
     callback edit(string, string, string, string);
     callback create(string, string, string, string);
     callback delete(string, string);
@@ -32,13 +34,40 @@ export component ProfileManager inherits VerticalLayout {
     SettingsOption {
         unit: root.unit;
         label: @tr("Owner PIN");
-        description: @tr("Enter 4–12 digits to manage profiles. Your first entry sets the owner PIN.");
+        description: @tr("Leave blank when using an owner profile with no owner PIN configured.");
         NativeTextField {
             unit: root.unit;
             width: 16 * root.unit;
             text <=> root.owner-pin;
             input-type: InputType.password;
             placeholder-text: @tr("Owner PIN");
+        }
+    }
+
+    for current in root.profiles : SettingsOption {
+        visible: current.id == root.active-id;
+        height: current.id == root.active-id ? 6 * root.unit : 0px;
+        unit: root.unit;
+        label: @tr("My profile PIN");
+        description: current.has-pin ? @tr("Enter your current PIN to remove it.") : @tr("Optional · 4–12 digits");
+        NativeTextField {
+            unit: root.unit;
+            width: 10 * root.unit;
+            text <=> root.access-pin;
+            input-type: InputType.password;
+            placeholder-text: current.has-pin ? @tr("Current PIN") : @tr("New PIN");
+        }
+        Rectangle { width: root.unit; }
+        PillButton {
+            width: 10 * root.unit;
+            unit: root.unit;
+            label: current.has-pin ? @tr("Remove PIN") : @tr("Set PIN");
+            enabled: root.access-pin != "";
+            clicked => {
+                root.change-pin(current.id, root.access-pin, current.has-pin);
+                root.access-pin = "";
+                root.owner-pin = "";
+            }
         }
     }
 

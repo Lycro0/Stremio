@@ -354,8 +354,9 @@ export component SettingsPage inherits Rectangle {
     in-out property <string> hotkey-conflict: "";
 
     // New Callbacks
-    callback profile-picker-selected(string, string);
+    callback profile-picker-selected(string, string, bool);
     callback profile-manager-create(string, string, string, string);
+    callback profile-manager-pin(string, string, bool);
     callback profile-manager-edit(string, string, string, string);
     callback profile-manager-delete(string, string);
     callback integration-configure(string, string, string, string);
@@ -673,6 +674,7 @@ export component SettingsPage inherits Rectangle {
                         owner-pin <=> root.profile-owner-pin;
                         error-message: root.profile-error-message;
                         create(name, role, pin, owner-pin) => { root.profile-manager-create(name, role, pin, owner-pin); }
+                        change-pin(id, pin, remove) => { root.profile-manager-pin(id, pin, remove); }
                         edit(id, name, avatar, pin) => { root.profile-manager-edit(id, name, avatar, pin); }
                         delete(id, owner-pin) => { root.profile-manager-delete(id, owner-pin); }
                     }

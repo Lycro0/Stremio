@@ -444,7 +444,6 @@ pub async fn authorize_owner_pin(
     pin: &str,
     limiter: &PinAttemptLimiter,
 ) -> Result<ProfileId, ProfileError> {
-    validate_pin(pin)?;
     let owners = list_profiles()
         .await?
         .into_iter()
@@ -455,11 +454,12 @@ pub async fn authorize_owner_pin(
         .filter(|profile| profile.has_pin)
         .collect::<Vec<_>>();
     if protected.is_empty() {
-        let owner = owners.first().ok_or(ProfileError::LastOwner)?;
-        set_pin(&owner.id, pin).await?;
-        verify_pin(&owner.id, pin, limiter).await?;
-        return Ok(owner.id.clone());
+        // A PIN-free owner can manage profiles without implicitly creating a PIN.
+        let active = active_profile_id().await?;
+        return owners.into_iter().find(|owner| owner.id == active)
+            .map(|owner| owner.id).ok_or(ProfileError::IncorrectPin);
     }
+    validate_pin(pin)?;
     let mut rate_limit = None;
     for owner in protected {
         match verify_pin(&owner.id, pin, limiter).await {
@@ -472,7 +472,7 @@ pub async fn authorize_owner_pin(
     Err(rate_limit.unwrap_or(ProfileError::IncorrectPin))
 }
 
-pub async fn set_pin(profile_id: &ProfileId, pin: &str) -> Result<(), ProfileError> {
+pub async fn set_initial_pin(profile_id: &ProfileId, pin: &str) -> Result<(), ProfileError> {
     validate_pin(pin)?;
     let salt = SaltString::generate(&mut OsRng);
     let hash = Argon2::default()
@@ -484,7 +484,7 @@ pub async fn set_pin(profile_id: &ProfileId, pin: &str) -> Result<(), ProfileErr
         .map_err(|error| ProfileError::Database(error.to_string()))?;
     let changed = conn
         .execute(
-            "UPDATE local_profiles SET pin_hash = ?, updated_at = ? WHERE id = ?",
+            "UPDATE local_profiles SET pin_hash = ?, updated_at = ? WHERE id = ? AND pin_hash IS NULL",
             (hash, chrono::Utc::now().timestamp(), profile_id.as_str()),
         )
         .await?;
@@ -494,11 +494,37 @@ pub async fn set_pin(profile_id: &ProfileId, pin: &str) -> Result<(), ProfileErr
     Ok(())
 }
 
+pub async fn remove_pin(
+    profile_id: &ProfileId,
+    pin: &str,
+    limiter: &PinAttemptLimiter,
+) -> Result<(), ProfileError> {
+    let hash = verified_hash(profile_id, pin, limiter).await?;
+    let conn = crate::db::get_conn().await
+        .map_err(|error| ProfileError::Database(error.to_string()))?;
+    let changed = conn.execute(
+        "UPDATE local_profiles SET pin_hash = NULL, updated_at = ? WHERE id = ? AND pin_hash = ?",
+        (chrono::Utc::now().timestamp(), profile_id.as_str(), hash),
+    ).await?;
+    if changed == 0 {
+        return Err(ProfileError::IncorrectPin);
+    }
+    Ok(())
+}
+
 pub async fn verify_pin(
     profile_id: &ProfileId,
     pin: &str,
     limiter: &PinAttemptLimiter,
 ) -> Result<(), ProfileError> {
+    verified_hash(profile_id, pin, limiter).await.map(|_| ())
+}
+
+async fn verified_hash(
+    profile_id: &ProfileId,
+    pin: &str,
+    limiter: &PinAttemptLimiter,
+) -> Result<String, ProfileError> {
     limiter.preflight(profile_id)?;
     validate_pin(pin)?;
     let conn = crate::db::get_conn()
@@ -525,7 +551,7 @@ pub async fn verify_pin(
         .is_ok()
     {
         limiter.succeeded(profile_id);
-        Ok(())
+        Ok(hash)
     } else {
         limiter.failed(profile_id);
         Err(ProfileError::IncorrectPin)

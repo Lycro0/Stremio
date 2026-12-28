@@ -1143,8 +1143,9 @@ export component MainWindow inherits Window {
     callback player-toggle-fullscreen();
     callback player-close();
     callback player-activity();
-    callback profile-picker-selected(string, string);
+    callback profile-picker-selected(string, string, bool);
     callback profile-manager-create(string, string, string, string);
+    callback profile-manager-pin(string, string, bool);
     callback profile-manager-edit(string, string, string, string);
     callback profile-manager-delete(string, string);
     callback integration-configure(string, string, string, string);
@@ -2198,8 +2199,9 @@ export component MainWindow inherits Window {
                         operations-bandwidth-mbps: root.operations-bandwidth-mbps;
                         operations-layout-preset: root.home-layout-preset;
 
-                        profile-picker-selected(id, pin) => { root.profile-picker-selected(id, pin); }
+                        profile-picker-selected(id, pin) => { root.profile-picker-selected(id, pin, false); }
                         profile-manager-create(name, role, pin, owner-pin) => { root.profile-manager-create(name, role, pin, owner-pin); }
+                        profile-manager-pin(id, pin, remove) => { root.profile-manager-pin(id, pin, remove); }
                         profile-manager-edit(id, name, avatar, pin) => { root.profile-manager-edit(id, name, avatar, pin); }
                         profile-manager-delete(id, owner-pin) => { root.profile-manager-delete(id, owner-pin); }
                         integration-configure(prov, sec, endp, chat) => { root.integration-configure(prov, sec, endp, chat); }
@@ -2852,7 +2854,8 @@ export component MainWindow inherits Window {
             profiles: root.local-profiles;
             active-id: root.profile-picker-selected-id;
             error-message: root.profile-picker-error;
-            selected(id, pin) => { root.profile-picker-selected(id, pin); }
+            startup: root.loading;
+            selected(id, pin, remove) => { root.profile-picker-selected(id, pin, remove); }
         }
 
         if (root.show-profile-manager) : ProfileManager {
@@ -2864,6 +2867,7 @@ export component MainWindow inherits Window {
             owner-pin <=> root.profile-manager-owner-pin;
             error-message: root.profile-manager-error;
             create(name, role, pin, owner-pin) => { root.profile-manager-create(name, role, pin, owner-pin); }
+            change-pin(id, pin, remove) => { root.profile-manager-pin(id, pin, remove); }
             edit(id, name, avatar, pin) => { root.profile-manager-edit(id, name, avatar, pin); }
             delete(id, owner-pin) => { root.profile-manager-delete(id, owner-pin); }
             close => {
