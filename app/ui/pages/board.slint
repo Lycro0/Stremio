@@ -188,6 +188,9 @@ export component BoardPage inherits Rectangle {
             }
 
             if (spotlight) : Rectangle {
+                // Slint centres fixed-height children unless y is explicit.
+                // Reserve the top of this row for the banner alone.
+                y: 0px;
                 x: root.unit;
                 width: max(0px, parent.width - 2 * root.unit);
                 height: parent.hero-height - root.unit;
@@ -281,6 +284,7 @@ export component BoardPage inherits Rectangle {
             }
 
             MediaCatalogRow {
+                x: 0px;
                 y: parent.hero-height;
                 width: parent.width;
                 height: max(0px, parent.height - self.y);

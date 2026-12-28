@@ -285,6 +285,17 @@ pub fn sync(
         let mut items = Vec::with_capacity(continue_watching.items.len());
         for item in &continue_watching.items {
             let library_item = &item.library_item;
+            // Older library entries can have no artwork. Reuse an already
+            // loaded catalog poster only when both identity and type match.
+            let poster = library_item.poster.as_ref().or_else(|| {
+                board.catalogs.iter().flatten()
+                    .filter_map(|page| page.content.as_ref().and_then(stremio_core::models::common::Loadable::ready))
+                    .flatten()
+                    .filter(|meta| meta.id.as_str() == library_item.id.as_str()
+                        && meta.r#type.as_str() == library_item.r#type.as_str())
+                    .find_map(|meta| meta.poster.as_ref())
+            });
+            let poster_url = poster.map(Url::as_str).unwrap_or_default();
             let prog = library_item.progress();
             items.push(MediaCardItem {
                 id: library_item.id.as_str().into(),
@@ -298,13 +309,8 @@ pub fn sync(
                 .unwrap_or_default()
                 .into(),
                 title: library_item.name.as_str().into(),
-                poster_url: library_item
-                    .poster
-                    .as_ref()
-                    .map(Url::as_str)
-                    .unwrap_or_default()
-                    .into(),
-                poster: crate::image_cache::get_cached_image(&library_item.poster),
+                poster_url: poster_url.into(),
+                poster: crate::image_cache::get_cached_image_url(poster_url),
                 description: library_item.r#type.as_str().into(),
                 show_checkmark: false,
                 show_progress: prog > 0.0,
