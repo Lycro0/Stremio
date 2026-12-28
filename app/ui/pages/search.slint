@@ -1,9 +1,37 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { EmptyState, SearchHint } from "../components/feedback.slint";
+import { EmptyState } from "../components/feedback.slint";
 import { MediaCatalogRow } from "../components/media_carousel.slint";
 import { MetaRowPlaceholder } from "../components/meta_row.slint";
 import { BoardSection } from "board.slint";
+
+component SearchHint inherits Rectangle {
+    in property <length> unit;
+    in property <image> icon-source;
+    in property <string> label;
+    width: 9 * root.unit;
+    height: 9 * root.unit;
+    Image {
+        x: (root.width - self.width) / 2;
+        y: root.unit;
+        width: 2 * root.unit;
+        height: 2 * root.unit;
+        image-fit: contain;
+        source: root.icon-source;
+        colorize: Theme.text-primary;
+    }
+    Text {
+        y: 4 * root.unit;
+        width: root.width;
+        height: 4 * root.unit;
+        text: root.label;
+        color: Theme.text-secondary;
+        font-size: root.unit;
+        horizontal-alignment: center;
+        vertical-alignment: top;
+        wrap: word-wrap;
+    }
+}
 
 export component SearchPage inherits Rectangle {
     width: 1280px;
@@ -21,16 +49,13 @@ export component SearchPage inherits Rectangle {
     callback hover-preview-dismissed();
 
     in property <length> unit: Theme.root-font-size;
-    property <int> visible-count: root.width > 2100px ? 9 :
-        (root.width > 1500px ? 8 : (root.width > 1200px ? 7 :
-        (root.width > 900px ? 6 : 4)));
-    property <length> card-width: (root.width - 2 * root.unit) / root.visible-count;
-    property <length> card-height: (root.card-width - 2 * root.unit) * 1.464 + 6 * root.unit;
+    // Reserve a partial poster at the right edge to signal horizontal browsing.
+    property <length> card-width: min(13 * root.unit, max(9 * root.unit, root.width / 8.4));
+    property <length> poster-width: root.card-width - 8px;
+    property <length> card-height: root.poster-width * Theme.poster-shape-ratio + 3 * root.unit;
 
     background: transparent;
 
-    // This is the exact empty-search composition used by the web route: one
-    // understated title followed by four searchable-domain hints.
     if (root.query == "") : VerticalLayout {
         alignment: center;
         spacing: 2.5 * root.unit;
@@ -40,7 +65,7 @@ export component SearchPage inherits Rectangle {
         Text {
             text: @tr("SEARCH_ANYTHING" => "You Can Search Anything...");
             color: Theme.text-primary;
-            opacity: 0.4;
+            font-weight: 700;
             font-size: 1.6 * root.unit;
             horizontal-alignment: center;
         }
@@ -51,25 +76,25 @@ export component SearchPage inherits Rectangle {
                 width: min(46 * root.unit, root.width - 4 * root.unit);
                 height: 10 * root.unit;
                 alignment: center;
-                spacing: 2 * root.unit;
+                spacing: min(2 * root.unit, (root.width - 4 * root.unit) / 21);
 
                 SearchHint {
-                    unit: root.unit;
+                    unit: min(root.unit, (root.width - 4 * root.unit) / 42);
                     icon-source: @image-url("../assets/images/icons/trailer.svg");
                     label: @tr("SEARCH_CATEGORIES" => "Movies, Series, YouTube & TV");
                 }
                 SearchHint {
-                    unit: root.unit;
+                    unit: min(root.unit, (root.width - 4 * root.unit) / 42);
                     icon-source: @image-url("../assets/images/icons/actors.svg");
                     label: @tr("SEARCH_PERSONS" => "Actors, Directors & Writers");
                 }
                 SearchHint {
-                    unit: root.unit;
+                    unit: min(root.unit, (root.width - 4 * root.unit) / 42);
                     icon-source: @image-url("../assets/images/icons/link.svg");
                     label: @tr("SEARCH_PROTOCOLS" => "HTTP & Magnet Links");
                 }
                 SearchHint {
-                    unit: root.unit;
+                    unit: min(root.unit, (root.width - 4 * root.unit) / 42);
                     icon-source: @image-url("../assets/images/icons/imdb-outline.svg");
                     label: @tr("SEARCH_TYPES" => "IMDB / TVDB links");
                 }
@@ -85,7 +110,7 @@ export component SearchPage inherits Rectangle {
         for _catalog in [0, 1] : MetaRowPlaceholder {
             width: parent.width;
             unit: root.unit;
-            item-width: max(9 * root.unit, root.card-width - 2 * root.unit);
+            item-width: root.poster-width;
         }
     }
 
@@ -115,9 +140,9 @@ export component SearchPage inherits Rectangle {
         for section in root.sections : Rectangle {
             property <string> p-shape: section.poster-shape != "" ? section.poster-shape : "poster";
             property <length> section-card-height: p-shape == "landscape"
-                ? (root.card-width - 2 * root.unit) * Theme.landscape-shape-ratio + 6 * root.unit
+                ? root.poster-width * Theme.landscape-shape-ratio + 3 * root.unit
                 : (p-shape == "square"
-                    ? (root.card-width - 2 * root.unit) + 6 * root.unit
+                    ? root.poster-width + 3 * root.unit
                     : root.card-height);
             width: parent.width;
             height: 3 * root.unit + section-card-height;
@@ -140,7 +165,8 @@ export component SearchPage inherits Rectangle {
                 height: parent.height;
                 unit: root.unit;
                 title: section.title;
-                item-width: max(9 * root.unit, root.card-width - 2 * root.unit);
+                poster-shape: p-shape;
+                item-width: root.poster-width;
             }
 
             if (!section.loading) : MediaCatalogRow {
@@ -150,6 +176,7 @@ export component SearchPage inherits Rectangle {
                 title: section.title;
                 message: section.error-message;
                 poster-shape: p-shape;
+                compact-shelf: true;
                 card-width: root.card-width;
                 card-height: section-card-height;
                 items: section.items;

@@ -70,9 +70,10 @@ impl PreviewPlayer {
             state.generation = state.generation.wrapping_add(1);
             state.active_id = Some(trailer.meta_id.clone());
             state.has_frame = false;
-            let playable = state.enabled && state.worker_ready && trailer.stream_url.is_some();
+            let enabled = state.enabled || ui.get_clips_selected();
+            let playable = enabled && state.worker_ready && trailer.stream_url.is_some();
             state.loading = playable;
-            state.status = if !state.enabled {
+            state.status = if !enabled {
                 "Hover previews are off.".to_owned()
             } else if trailer.stream_url.is_none() {
                 "No trailer available for this title.".to_owned()

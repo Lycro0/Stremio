@@ -13,7 +13,7 @@ env:
 jobs:
   windows:
     name: Windows x64
-    runs-on: windows-2022
+    runs-on: windows-2025
     permissions:
       contents: read
     env:
@@ -59,6 +59,8 @@ jobs:
             !vcpkg_installed/vcpkg/pkgs
           key: Windows-vcpkg-x86-64-v3-static-md-release-v1-${{ hashFiles('vcpkg.json', 'triplets/**', 'vcpkg-overlays/**') }}
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
       - name: Build release
         run: cargo build --locked --release --package stremio-native
         env:
@@ -83,7 +85,18 @@ jobs:
           PKG_CONFIG_PATH: ${{ github.workspace }}/vcpkg_installed/x64-windows-v3-static-md-release/lib/pkgconfig
         run: |
           $env:PATH = "$PWD/target/release;$PWD/target/release/msvc-runtime;$env:PATH"
-          cargo test --locked --release -p stremio-native image_cache
+          cargo test --locked --release -p stremio-native --no-run --message-format=json-render-diagnostics > compiled.jsonl
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $tests = Get-Content compiled.jsonl | ConvertFrom-Json | Where-Object { $_.profile.test -and $_.executable -and $_.target.name -eq "stremio-native" }
+          if (!$tests) { throw "Missing test executable" }
+          Copy-Item "$PWD/target/release/msvc-runtime/*.dll" -Destination "$PWD/target/release"
+          foreach ($test in $tests) {
+            Copy-Item $test.executable target/release/validation.exe -Force
+            & ./target/release/validation.exe image_cache
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            & ./target/release/validation.exe config::tests
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - name: Stage portable test package
         shell: pwsh
         run: |

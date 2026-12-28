@@ -304,8 +304,8 @@ export component MetaPreview inherits Rectangle {
                     height: parent.height;
                     text: root.name;
                     color: Theme.surface-light-90;
-                    font-size: 1.7 * root.unit;
-                    font-weight: 500;
+                    font-size: 1.85 * root.unit;
+                    font-weight: 750;
                     vertical-alignment: center;
                     wrap: word-wrap;
                     overflow: elide;
@@ -317,20 +317,20 @@ export component MetaPreview inherits Rectangle {
                 background: transparent;
 
                 HorizontalLayout {
-                    spacing: root.compact ? 0.8 * root.unit : 1.5 * root.unit;
+                    spacing: root.compact ? 0.5 * root.unit : root.unit;
                     alignment: root.compact ? space-between : start;
 
                     if (root.runtime != "") : Text {
                         text: root.runtime;
                         color: Theme.primary-foreground;
-                        font-size: 1.25 * root.unit;
+                        font-size: 0.95 * root.unit;
                         font-weight: 600;
                         vertical-alignment: center;
                     }
                     if (root.release-info != "") : Text {
                         text: root.release-info;
                         color: Theme.primary-foreground;
-                        font-size: 1.25 * root.unit;
+                        font-size: 0.95 * root.unit;
                         font-weight: 600;
                         vertical-alignment: center;
                     }
@@ -349,7 +349,7 @@ export component MetaPreview inherits Rectangle {
                             height: parent.height;
                             text: root.imdb-label;
                             color: Theme.primary-foreground;
-                            font-size: 1.25 * root.unit;
+                            font-size: 0.95 * root.unit;
                             font-weight: 600;
                             vertical-alignment: center;
                         }
@@ -366,7 +366,7 @@ export component MetaPreview inherits Rectangle {
                         imdb-measure := Text {
                             visible: false;
                             text: root.imdb-label;
-                            font-size: 1.25 * root.unit;
+                            font-size: 0.95 * root.unit;
                             font-weight: 600;
                         }
                     }
@@ -383,7 +383,7 @@ export component MetaPreview inherits Rectangle {
                             height: parent.height;
                             text: root.rt-rating;
                             color: Theme.primary-foreground;
-                            font-size: 1.25 * root.unit;
+                            font-size: 0.95 * root.unit;
                             font-weight: 600;
                             vertical-alignment: center;
                         }
@@ -398,7 +398,7 @@ export component MetaPreview inherits Rectangle {
                         rt-measure := Text {
                             visible: false;
                             text: root.rt-rating;
-                            font-size: 1.25 * root.unit;
+                            font-size: 0.95 * root.unit;
                             font-weight: 600;
                         }
                     }
@@ -415,7 +415,7 @@ export component MetaPreview inherits Rectangle {
                             height: parent.height;
                             text: root.metacritic-rating;
                             color: Theme.primary-foreground;
-                            font-size: 1.25 * root.unit;
+                            font-size: 0.95 * root.unit;
                             font-weight: 600;
                             vertical-alignment: center;
                         }
@@ -431,7 +431,7 @@ export component MetaPreview inherits Rectangle {
                         mc-measure := Text {
                             visible: false;
                             text: root.metacritic-rating;
-                            font-size: 1.25 * root.unit;
+                            font-size: 0.95 * root.unit;
                             font-weight: 600;
                         }
                     }
@@ -448,7 +448,7 @@ export component MetaPreview inherits Rectangle {
                             height: parent.height;
                             text: root.letterboxd-rating;
                             color: Theme.primary-foreground;
-                            font-size: 1.25 * root.unit;
+                            font-size: 0.95 * root.unit;
                             font-weight: 600;
                             vertical-alignment: center;
                         }
@@ -463,7 +463,7 @@ export component MetaPreview inherits Rectangle {
                         lb-measure := Text {
                             visible: false;
                             text: root.letterboxd-rating;
-                            font-size: 1.25 * root.unit;
+                            font-size: 0.95 * root.unit;
                             font-weight: 600;
                         }
                     }
@@ -480,7 +480,7 @@ export component MetaPreview inherits Rectangle {
                             height: parent.height;
                             text: root.anilist-rating;
                             color: Theme.primary-foreground;
-                            font-size: 1.25 * root.unit;
+                            font-size: 0.95 * root.unit;
                             font-weight: 600;
                             vertical-alignment: center;
                         }
@@ -495,7 +495,7 @@ export component MetaPreview inherits Rectangle {
                         ani-measure := Text {
                             visible: false;
                             text: root.anilist-rating;
-                            font-size: 1.25 * root.unit;
+                            font-size: 0.95 * root.unit;
                             font-weight: 600;
                         }
                     }
@@ -512,7 +512,7 @@ export component MetaPreview inherits Rectangle {
                             height: parent.height;
                             text: root.kitsu-rating;
                             color: Theme.primary-foreground;
-                            font-size: 1.25 * root.unit;
+                            font-size: 0.95 * root.unit;
                             font-weight: 600;
                             vertical-alignment: center;
                         }
@@ -527,7 +527,7 @@ export component MetaPreview inherits Rectangle {
                         kit-measure := Text {
                             visible: false;
                             text: root.kitsu-rating;
-                            font-size: 1.25 * root.unit;
+                            font-size: 0.95 * root.unit;
                             font-weight: 600;
                         }
                     }

@@ -74,7 +74,9 @@ export component MediaCard inherits Rectangle {
         root.request-poster-if-needed();
     }
 
-    property <length> poster-width: max(0px, root.width - 2 * root.unit);
+    in property <bool> compact-shelf: false;
+    private property <length> inset: root.compact-shelf ? 4px : root.unit;
+    property <length> poster-width: max(0px, root.width - 2 * root.inset);
     property <length> poster-height: root.poster-shape == "landscape"
         ? root.poster-width * Theme.landscape-shape-ratio
         : (root.poster-shape == "square"
@@ -168,23 +170,23 @@ export component MediaCard inherits Rectangle {
 
     // CSS box-shadow equivalent: hollow 0.2rem stroke outline around the poster.
     if (root.highlighted) : Rectangle {
-        x: root.unit - 0.2 * root.unit;
-        y: root.unit - 0.2 * root.unit;
-        width: root.poster-width + 0.4 * root.unit;
-        height: root.poster-height + 0.4 * root.unit;
-        border-radius: Theme.border-radius + 0.2 * root.unit;
-        border-width: 0.2 * root.unit;
+        x: root.inset - 2px;
+        y: root.inset - 2px;
+        width: root.poster-width + 4px;
+        height: root.poster-height + 4px;
+        border-radius: 10px;
+        border-width: 2px;
         border-color: Theme.primary-foreground;
         background: transparent;
     }
 
     poster-container := Rectangle {
-        x: root.unit;
-        y: root.unit;
+        x: root.inset;
+        y: root.inset;
         width: root.poster-width;
         height: root.poster-height;
         background: Theme.overlay-color;
-        border-radius: Theme.border-radius;
+        border-radius: 8px;
         clip: true;
 
         if (root.item.poster.width == 0 || (root.enable-lazy-loading && !root.is-visible)) : Image {
@@ -209,9 +211,9 @@ export component MediaCard inherits Rectangle {
             width: parent.width;
             height: parent.height;
             image-fit: cover;
-            opacity: 0.9;
+            opacity: 1;
             transform-origin: { x: self.width / 2, y: self.height / 2 };
-            transform-scale: root.highlighted && root.enable-hover-scale ? 105% : 100%;
+            transform-scale: root.highlighted && root.enable-hover-scale ? 102% : 100%;
             // Render-only scaling keeps the repeated card geometry stable.
             animate transform-scale { duration: Theme.motion-fast; easing: ease-out; }
         }
@@ -270,7 +272,7 @@ export component MediaCard inherits Rectangle {
             border-width: root.highlighted ? 0px : 0.15 * root.unit;
             border-color: Theme.primary-foreground;
             background: root.highlighted
-                ? Theme.secondary-accent
+                ? #ffffff
                 : Theme.background.with-alpha(0.4);
             accessible-name: @tr("PLAYER_PLAY" => "Play");
             clicked => { root.play-clicked(); }
@@ -281,25 +283,24 @@ export component MediaCard inherits Rectangle {
                 width: 2.25 * root.unit;
                 height: 2.25 * root.unit;
                 source: @image-url("../assets/images/icons/play.svg");
-                colorize: Theme.primary-foreground;
+                colorize: root.highlighted ? #000000 : #ffffff;
                 image-fit: contain;
             }
         }
 
         if (root.item.show-progress) : Rectangle {
-            x: root.unit;
-            y: parent.height - 1.45 * root.unit;
-            width: parent.width - 2 * root.unit;
-            height: 0.45 * root.unit;
-            border-radius: self.height / 2;
-            background: Theme.primary-foreground.with-alpha(0.3);
+            x: 0px;
+            y: parent.height - 3px;
+            width: parent.width;
+            height: 3px;
+            background: #404040;
             clip: true;
 
             Rectangle {
                 x: 0px;
                 width: parent.width * max(0, min(1, root.item.progress-value));
                 height: parent.height;
-                background: Theme.primary-foreground;
+                background: Theme.primary-accent;
             }
         }
 
@@ -354,10 +355,12 @@ export component MediaCard inherits Rectangle {
     }
 
     Rectangle {
-        x: root.unit;
-        y: root.poster-height + root.unit;
+        x: root.inset;
+        y: root.poster-height + root.inset;
         width: root.poster-width;
-        height: 4 * root.unit;
+        height: root.compact-shelf ? 2 * root.unit : 4 * root.unit;
+        opacity: !root.compact-shelf || root.highlighted || root.item.poster.width == 0 || root.show-play-button ? 1 : 0;
+        animate opacity { duration: 150ms; easing: ease-out; }
         background: transparent;
 
         Text {
@@ -366,7 +369,7 @@ export component MediaCard inherits Rectangle {
             height: parent.height;
             text: root.item.title;
             color: Theme.primary-foreground;
-            font-size: root.unit;
+            font-size: root.compact-shelf ? 0.875 * root.unit : root.unit;
             font-weight: 600;
             horizontal-alignment: center;
             vertical-alignment: center;
