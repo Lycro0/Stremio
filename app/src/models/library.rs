@@ -20,12 +20,21 @@ use stremio_core::{
     types::streams::StreamsItemKey,
 };
 
-static SEARCH_QUERY: OnceLock<Mutex<String>> = OnceLock::new();
-
 static LAST_SYNC_STATE: OnceLock<Mutex<Option<SyncFingerprint>>> = OnceLock::new();
 
-fn get_search_query() -> &'static Mutex<String> {
-    SEARCH_QUERY.get_or_init(|| Mutex::new(String::new()))
+fn normalized_filter(value: &str) -> String {
+    value.trim().to_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalized_filter;
+
+    #[test]
+    fn filter_trims_pasted_queries_and_preserves_title_spacing() {
+        assert_eq!(normalized_filter("  ÉTÉ  Noir\n"), "été  noir");
+        assert_eq!(normalized_filter(" \t"), "");
+    }
 }
 
 fn sort_from_label(label: &str) -> Sort {
@@ -225,13 +234,11 @@ pub fn setup(
         let ui_weak = ui_weak.clone();
         move |query| {
             if let Some(ui) = ui_weak.upgrade() {
+                ui.set_library_filter(query.trim().into());
                 ui.set_library_has_next_page(false);
                 ui.set_library_scroll_y(0.0);
             }
             clear_sync_state();
-            if let Ok(mut q) = get_search_query().lock() {
-                *q = query.to_string();
-            }
 
             // Trigger refresh immediately
             if let Some(ui) = ui_weak.upgrade()
@@ -359,11 +366,7 @@ pub fn sync<F: LibraryFilter>(
     pagination_gate().observe(pagination_scope, pagination_identity);
     ui.set_library_has_next_page(pagination_identity.is_some());
 
-    let query = get_search_query()
-        .lock()
-        .map(|q| q.clone())
-        .unwrap_or_default();
-    let normalized_query = query.to_lowercase();
+    let normalized_query = normalized_filter(ui.get_library_filter().as_str());
     let (authenticated, notification_counts, saved_stream_keys) = runtime
         .model()
         .ok()

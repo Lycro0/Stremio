@@ -38,14 +38,12 @@ fileprivate struct HomeResume: Identifiable {
             targetID = !upNext && coord != nil ? video : nil
             label = upNext ? "Choose episode" : (coord?.label ?? "Choose episode")
         } else if duration > offset, duration > 0 {
-            label = "\(Int((duration - offset) / 60000)) min left"
+            label = WatchValues.remaining(milliseconds: duration - offset)
         } else { label = "" }
     }
 
     static func number(_ value: Any?) -> Double {
-        if let n = value as? NSNumber { return n.doubleValue }
-        if let s = value as? String { return Double(s) ?? 0 }
-        return 0
+        WatchValues.number(value)
     }
 
     static func date(_ text: String) -> Date? {

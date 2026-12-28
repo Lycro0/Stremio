@@ -356,9 +356,17 @@ struct DownloadsView: View {
                 case .done:
                     Text(Self.bytes.string(fromByteCount: item.bytesWritten)).font(.caption).foregroundColor(.gray)
                 case .downloading(let p):
-                    ProgressView(value: p).tint(accent)
-                    Text("\(Int(p * 100))% · \(Self.bytes.string(fromByteCount: item.bytesWritten)) of \(item.bytesExpected > 0 ? Self.bytes.string(fromByteCount: item.bytesExpected) : "?")")
-                        .font(.caption).foregroundColor(.gray)
+                    if item.bytesExpected > 0 {
+                        ProgressView(value: p).tint(accent)
+                        Text("\(Int(p * 100))% · \(Self.bytes.string(fromByteCount: item.bytesWritten)) of \(Self.bytes.string(fromByteCount: item.bytesExpected))")
+                            .font(.caption).foregroundColor(.gray)
+                    } else {
+                        HStack {
+                            ProgressView().tint(accent).controlSize(.small)
+                            Text("\(Self.bytes.string(fromByteCount: item.bytesWritten)) downloaded")
+                                .font(.caption).foregroundColor(.gray)
+                        }
+                    }
                 case .failed:
                     Text(item.needsRepair == true ? "Check file ownership · tap to download again" : "Paused or failed · tap to resume").font(.caption).foregroundColor(accent)
                 case .none:

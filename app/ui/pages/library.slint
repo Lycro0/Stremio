@@ -36,6 +36,8 @@ export component LibraryPage inherits Rectangle {
     callback type-changed(string);
     callback sort-changed(string);
     callback item-selected(string, string, string);
+    in property <string> filter-text;
+    callback clear-filter;
     callback load-next-page;
     callback poster-requested(string);
     callback request-login;
@@ -138,7 +140,24 @@ export component LibraryPage inherits Rectangle {
                     clicked => { root.local-rescan(); }
                 }
 
-                if (!root.local-mode) : HorizontalLayout {
+                if (!root.local-mode && root.width < 68 * root.unit) : SelectField {
+                    unit: root.unit;
+                    field-width: 13 * root.unit;
+                    value: root.active-sort;
+                    options: ["Last Watched", "A–Z", "Z–A", "Most Watched", "Watched", "Not Watched"];
+                    open: root.sort-open;
+                    toggle => {
+                        root.sort-open = !root.sort-open;
+                        root.type-open = false;
+                    }
+                    selected(value) => {
+                        root.sort-open = false;
+                        root.active-sort = value;
+                        root.sort-changed(value);
+                    }
+                }
+
+                if (!root.local-mode && root.width >= 68 * root.unit) : HorizontalLayout {
                     spacing: 0.5 * root.unit;
                     for sort-label in ["Last Watched", "A–Z", "Z–A", "Most Watched", "Watched", "Not Watched"] : ButtonSurface {
                         height: 3.25 * root.unit;
@@ -164,6 +183,35 @@ export component LibraryPage inherits Rectangle {
                         }
                     }
                 }
+            }
+        }
+
+        if (root.authenticated && !root.local-mode && root.filter-text != "") : HorizontalLayout {
+            padding-left: 1.5 * root.unit;
+            padding-right: 1.5 * root.unit;
+            padding-bottom: 0.5 * root.unit;
+            spacing: root.unit;
+            Text {
+                text: @tr("Filtering library") + " · " + root.filter-text;
+                color: Theme.text-secondary;
+                font-size: root.unit;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            if (root.visible-rows.length == 0 && root.has-next-page && !root.loading) : PillButton {
+                width: 10 * root.unit;
+                unit: root.unit;
+                label: @tr("Search more");
+                primary: true;
+                clicked => { root.load-next-page(); }
+            }
+            PillButton {
+                width: 9 * root.unit;
+                unit: root.unit;
+                label: @tr("Clear filter");
+                outlined: true;
+                clicked => { root.clear-filter(); }
             }
         }
 
@@ -257,11 +305,15 @@ export component LibraryPage inherits Rectangle {
                 : @image-url("../assets/images/icons/library.svg");
             title: root.local-mode
                 ? @tr("No local media found")
+                : root.filter-text != "" ? @tr("No matching titles")
                 : (root.continue-watching-mode
                 ? @tr("BOARD_CONTINUE_WATCHING_EMPTY" => "Your Continue Watching list is empty")
                 : @tr("MOBILE_EMPTY_LIBRARY" => "Your library is empty"));
             message: root.local-mode
                 ? @tr("Add a managed folder or rescan your existing folders.")
+                : root.filter-text != "" ? (root.has-next-page
+                    ? @tr("Search more to check the next page of your library.")
+                    : @tr("Try another title or clear the filter."))
                 : (root.continue-watching-mode
                 ? @tr("Start watching something and it will appear here.")
                 : @tr("Add movies and series to find them here."));

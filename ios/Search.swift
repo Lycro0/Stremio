@@ -31,6 +31,7 @@ struct SearchView: View {
     @State private var submitted = ""
     @State private var resultsFor = ""
     @State private var retryRevision = 0
+    @State private var retryIDs = Set<String>()
     private var searchText: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     @State private var recents = SearchRecents.load()
     @State private var feeds: [SearchFeed] = []
@@ -136,7 +137,10 @@ struct SearchView: View {
         VStack(spacing: 12) {
             Text(rows.allSatisfy(\.failed) ? "Search unavailable" : "Some add-ons didn’t respond")
                 .foregroundColor(.white).multilineTextAlignment(.center)
-            Button("Retry") { retryRevision += 1 }
+            Button("Retry") {
+                retryIDs = Set(rows.filter { $0.failed }.map { $0.id })
+                retryRevision += 1
+            }
                 .buttonStyle(.borderedProminent).tint(searchAccent)
         }.padding()
     }
@@ -255,11 +259,21 @@ struct SearchView: View {
     private func runSearch(_ text: String) async {
         guard !Task.isCancelled, text == submitted else { return }
         guard !text.isEmpty else { rows = []; resultsFor = ""; return }
-        resultsFor = text
         let active = feeds.isEmpty ? Self.fallbackFeeds : feeds
-        rows = active.map { SearchRowResult(id: $0.id, label: $0.label, titles: [], loading: true, failed: false) }
+        let retrying = resultsFor == text && !retryIDs.isEmpty && rows.map(\.id) == active.map(\.id)
+        let requests = retrying ? active.filter { retryIDs.contains($0.id) } : active
+        if retrying {
+            for index in rows.indices where retryIDs.contains(rows[index].id) {
+                rows[index].failed = false
+                rows[index].loading = true
+            }
+        } else {
+            rows = active.map { SearchRowResult(id: $0.id, label: $0.label, titles: [], loading: true, failed: false) }
+        }
+        retryIDs.removeAll()
+        resultsFor = text
         await withTaskGroup(of: (String, [Title]?).self) { group in
-            for feed in active {
+            for feed in requests {
                 group.addTask {
                     do {
                         if let manifest = feed.manifest {

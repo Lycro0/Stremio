@@ -46,16 +46,16 @@ fileprivate enum LibStore {
     }
 
     static func number(_ any: Any?) -> Double {
-        if let n = any as? NSNumber { return n.doubleValue }
-        return 0
+        WatchValues.number(any)
     }
 
     @MainActor static func destination(_ profile: Profile) -> ViewerLibrary? { profile.viewerLibrary }
 
     static func fetch(_ key: ViewerLibrary) async throws -> [LibEntry] {
         let items = try await key.items()
+        var seen = Set<String>()
         return items.compactMap { obj -> LibEntry? in
-            guard obj["temp"] as? Bool != true, let title = Title(obj) else { return nil }
+            guard obj["temp"] as? Bool != true, let title = Title(obj), seen.insert(title.id).inserted else { return nil }
             let state = obj["state"] as? API.Object ?? [:]
             let offset = number(state["timeOffset"]), duration = number(state["duration"])
             let progress = duration > 0 ? min(max(offset / duration, 0), 1) : 0
@@ -94,6 +94,8 @@ struct LibraryView: View {
     @State private var sort = LibSort.lastWatched
     @State private var loading = false
     @State private var failed = false
+    @State private var loadID = UUID()
+    @State private var actionError = ""
     @State private var filter = LibFilter.all
     @State private var query = ""
     @State private var favorites = LibFavorites.load()
@@ -106,7 +108,7 @@ struct LibraryView: View {
     }
 
     private var typed: [LibEntry] {
-        let q = query.trimmingCharacters(in: .whitespaces)
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return entries.filter {
             (type == "all" || $0.title.type == type)
                 && (q.isEmpty || $0.title.name.localizedCaseInsensitiveContains(q))
@@ -152,11 +154,12 @@ struct LibraryView: View {
                         Button { layout = layout == "list" ? "grid" : "list" } label: {
                             Image(systemName: layout == "list" ? "square.grid.2x2" : "list.bullet")
                         }
+                        .accessibilityLabel(layout == "list" ? "Show grid" : "Show list")
                     }
                     ToolbarItem(placement: .navigationBarTrailing) {
                         NavigationLink { CollectionsView() } label: {
                             Image(systemName: "rectangle.stack")
-                        }
+                        }.accessibilityLabel("Collections")
                     }
                     ToolbarItem(placement: .navigationBarTrailing) {
                         Menu {
@@ -169,6 +172,7 @@ struct LibraryView: View {
                                 ForEach(LibSort.allCases) { Text($0.rawValue).tag($0) }
                             }
                         } label: { Image(systemName: "arrow.up.arrow.down") }
+                        .accessibilityLabel("Sort and select titles")
                     }
                 }
             }
@@ -179,6 +183,9 @@ struct LibraryView: View {
         .tint(libAccent)
         .preferredColorScheme(.dark)
         .task(id: profile.signedIn) { await load() }
+        .alert("Library update failed", isPresented: Binding(
+            get: { !actionError.isEmpty }, set: { if !$0 { actionError = "" } }
+        )) { Button("OK") { actionError = "" } } message: { Text(actionError) }
         .onDisappear { batch?.cancel() }
         .onChange(of: profile.library) { _ in Task { await load() } }
     }
@@ -194,7 +201,8 @@ struct LibraryView: View {
     }
 
     private var content: some View {
-        ScrollView {
+        let visibleEntries = shown
+        return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -217,8 +225,8 @@ struct LibraryView: View {
                                 Text("\(f.rawValue) \(typed.filter { matches($0, f) }.count)")
                                     .font(.caption.weight(.semibold))
                                     .padding(.horizontal, 12).padding(.vertical, 6)
-                                    .foregroundColor(filter == f ? libAccent : .gray)
-                                    .overlay(Capsule().stroke(filter == f ? libAccent : Color.white.opacity(0.15)))
+                                    .foregroundColor(.white)
+                                    .background(Capsule().fill(filter == f ? libAccent : Color.white.opacity(0.1)))
                             }
                             .buttonStyle(.plain)
                         }
@@ -239,12 +247,19 @@ struct LibraryView: View {
                     }.font(.footnote).padding(.horizontal)
                 }
                 if !batchMessage.isEmpty { Text(batchMessage).font(.footnote).padding(.horizontal) }
-                if shown.isEmpty {
-                    Text(loading ? "Loading…" : failed ? "Couldn’t load your library. Pull to retry." : "Nothing here yet.")
-                        .foregroundColor(.gray).frame(maxWidth: .infinity).padding(.top, 60)
+                if failed && !loading {
+                    HStack {
+                        Text(entries.isEmpty ? "Couldn’t load your library." : "Showing saved titles. Progress may be out of date.")
+                            .font(.subheadline).foregroundColor(.white)
+                        Spacer()
+                        Button("Retry") { Task { await load() } }.buttonStyle(.borderedProminent)
+                    }.padding().background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12)).padding(.horizontal)
+                }
+                if visibleEntries.isEmpty {
+                    libraryPlaceholder
                 } else if layout == "list" {
                     LazyVStack(spacing: 10) {
-                        ForEach(shown) { entry in
+                        ForEach(visibleEntries) { entry in
                             selectionLink(entry) { listRow(entry) }
                                 .buttonStyle(.plain)
                                 .contextMenu { menu(entry) }
@@ -253,7 +268,7 @@ struct LibraryView: View {
                     .padding(.horizontal)
                 } else {
                     LazyVGrid(columns: columns, spacing: 8) {
-                        ForEach(shown) { entry in
+                        ForEach(visibleEntries) { entry in
                             selectionLink(entry) { poster(entry) }
                                 .buttonStyle(.plain)
                                 .contextMenu { menu(entry) }
@@ -265,6 +280,26 @@ struct LibraryView: View {
             .padding(.vertical, 8)
         }
         .refreshable { await profile.refresh(); await load() }
+    }
+
+    private var libraryPlaceholder: some View {
+        VStack(spacing: 14) {
+            if loading {
+                ProgressView("Loading library…").tint(libAccent)
+            } else if !entries.isEmpty {
+                Image(systemName: "magnifyingglass").font(.largeTitle)
+                Text("No matching titles").font(.headline)
+                Button("Clear filters") {
+                    query = ""
+                    type = "all"
+                    filter = .all
+                }.buttonStyle(.borderedProminent)
+            } else if !failed {
+                Image(systemName: "books.vertical").font(.largeTitle)
+                Text("Your library is empty").font(.headline)
+                Text("Add a movie or series to see it here.").foregroundColor(.gray)
+            }
+        }.frame(maxWidth: .infinity).padding(.top, 52)
     }
 
     @ViewBuilder private func selectionLink<Content: View>(_ entry: LibEntry, @ViewBuilder label: @escaping () -> Content) -> some View {
@@ -310,9 +345,11 @@ struct LibraryView: View {
                       systemImage: entry.watched ? "eye.slash" : "checkmark.circle")
             }
         }
-        Button(role: .destructive) {
-            Task { await remove(entry) }
-        } label: { Label("Remove from library", systemImage: "trash") }
+        if !entry.raw.isEmpty {
+            Button(role: .destructive) {
+                Task { await remove(entry) }
+            } label: { Label("Remove from library", systemImage: "trash") }
+        }
     }
 
     private func listRow(_ entry: LibEntry) -> some View {
@@ -387,25 +424,33 @@ struct LibraryView: View {
     }
 
     @MainActor private func load() async {
+        let request = UUID()
+        loadID = request
         guard let key = LibStore.destination(profile) else {
+            loading = false
+            failed = false
+            selected.removeAll()
             entries = []
             return
         }
         loading = true
-        defer { loading = false }
+        defer { if request == loadID { loading = false } }
         do {
             let fresh = try await LibStore.fetch(key)
+            guard request == loadID, !Task.isCancelled else { return }
+            selected.formIntersection(fresh.map { $0.id })
             entries = fresh
             failed = false
             if type != "all" && !fresh.contains(where: { $0.title.type == type }) { type = "all" }
         } catch {
+            guard request == loadID, !Task.isCancelled else { return }
             // Fall back to the basic list Profile already has (no progress info).
             if entries.isEmpty {
                 entries = profile.library.map {
                     LibEntry(title: $0, raw: [:], progress: 0, lastWatched: nil, modified: nil, timesWatched: 0, flagged: false)
                 }
             }
-            failed = entries.isEmpty
+            failed = true
         }
     }
 
@@ -415,7 +460,7 @@ struct LibraryView: View {
             try await LibStore.setWatched(entry, watched, key: key)
             await load()
         } catch {
-            failed = entries.isEmpty
+            actionError = "Couldn’t confirm the watch status. Refresh your library and try again."
         }
     }
 
@@ -426,7 +471,7 @@ struct LibraryView: View {
             entries.removeAll { $0.id == entry.id }
             await profile.refresh()
         } catch {
-            failed = entries.isEmpty
+            actionError = "Couldn’t confirm removal. Refresh your library and try again."
         }
     }
 }

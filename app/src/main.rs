@@ -881,6 +881,12 @@ fn setup_live_profile_switch(
                             ui.set_show_player(false);
                             ui.set_search_query("".into());
                             models::search::reset(&ui);
+                            models::library::clear_sync_state();
+                            ui.set_library_filter("".into());
+                            ui.set_library_scroll_y(0.0);
+                            ui.set_library_has_next_page(false);
+                            ui.set_library_rows(Default::default());
+                            ui.set_library_continue_watching_mode(false);
                             ui.set_detail_enrichment_id("".into());
                             ui.set_detail_enrichment_summary("".into());
                             ui.set_detail_enrichment_attribution_url("".into());

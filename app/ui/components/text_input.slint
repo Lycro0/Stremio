@@ -178,7 +178,7 @@ export component SearchField inherits Rectangle {
 
     focus-area := TouchArea {
         x: 0px;
-        width: parent.width - 4.7 * root.unit;
+        width: parent.width - 3.25 * root.unit;
         height: parent.height;
         enabled: root.enabled;
         mouse-cursor: MouseCursor.text;
@@ -187,7 +187,7 @@ export component SearchField inherits Rectangle {
 
     nav-input := StremioTextInput {
         x: 2.4 * root.unit;
-        width: parent.width - 7.2 * root.unit;
+        width: max(0px, parent.width - 5.75 * root.unit);
         height: parent.height;
         text <=> root.text;
         placeholder-text: root.placeholder-text;
@@ -200,8 +200,8 @@ export component SearchField inherits Rectangle {
     }
 
     action := ButtonSurface {
-        x: parent.width - 4.7 * root.unit;
-        width: 4.7 * root.unit;
+        x: parent.width - 3.25 * root.unit;
+        width: 3.25 * root.unit;
         height: parent.height;
         border-radius: root.height / 2;
         enabled: root.enabled;

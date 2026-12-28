@@ -128,7 +128,8 @@ enum SkipSegments {
     }
 
     private static func aniSkip(malID: String, episode: Int, duration: Double?) async -> [SkipSegment] {
-        var comps = URLComponents(string: "https://api.aniskip.com/v2/skip-times/\(malID)/\(episode)")!
+        guard let numericID = Int(malID), numericID > 0,
+              var comps = URLComponents(string: "https://api.aniskip.com/v2/skip-times/\(numericID)/\(episode)") else { return [] }
         var items = ["op", "ed", "recap", "mixed-op", "mixed-ed"].map {
             URLQueryItem(name: "types[]", value: $0)
         }

@@ -290,15 +290,15 @@ export component MediaCard inherits Rectangle {
 
         if (root.item.show-progress) : Rectangle {
             x: 0px;
-            y: parent.height - 3px;
+            height: max(4px, 0.25 * root.unit);
+            y: parent.height - self.height;
             width: parent.width;
-            height: 3px;
-            background: #404040;
+            background: #505050;
             clip: true;
 
             Rectangle {
                 x: 0px;
-                width: parent.width * max(0, min(1, root.item.progress-value));
+                width: max(3px, parent.width * max(0, min(1, root.item.progress-value)));
                 height: parent.height;
                 background: Theme.primary-accent;
             }
@@ -387,9 +387,9 @@ export component MediaCard inherits Rectangle {
             clicked => { root.menu-clicked(); }
 
             Image {
-                y: root.unit;
+                y: (parent.height - self.height) / 2;
                 width: parent.width;
-                height: 2 * root.unit;
+                height: min(parent.height, 2 * root.unit);
                 source: @image-url("../assets/images/icons/more-vertical.svg");
                 colorize: Theme.primary-foreground;
                 opacity: 0.6;

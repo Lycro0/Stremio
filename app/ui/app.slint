@@ -942,6 +942,7 @@ export component MainWindow inherits Window {
     callback settings-change-streaming-transcode-profile(string);
     callback settings-change-pause-on-minimize(bool);
     callback settings-change-quit-on-close(bool);
+    in-out property <string> library-filter: "";
     in-out property <length> library-scroll-y: 0px;
 
     // Icons from Rust Iconflow
@@ -1998,6 +1999,12 @@ export component MainWindow inherits Window {
                     }
 
                     if (root.effective-active-tab == 2) : LibraryPage {
+                        filter-text: root.library-filter;
+                        clear-filter => {
+                            root.search-query = "";
+                            root.global-search-edited("");
+                            root.library-search-changed("");
+                        }
                         width: parent.width;
                         height: parent.height;
                         unit: root.ui-unit;
