@@ -31,7 +31,7 @@ jobs:
       - name: Provide libclang for autocxx bindings
         shell: pwsh
         run: |
-          $url = "https://api.nuget.org/v3-flatcontainer/libclang.runtime.win-x64/20.1.2/libclang.runtime.win-x64.20.1.2.nupkg"
+          $url = "https://api.nuget.org/v3-flatcontainer/libclang.runtime.win-x64/22.1.8/libclang.runtime.win-x64.22.1.8.nupkg"
           Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP/clang.zip"
           Expand-Archive "$env:RUNNER_TEMP/clang.zip" "$env:RUNNER_TEMP/clang"
           "LIBCLANG_PATH=$env:RUNNER_TEMP/clang/runtimes/win-x64/native" >> $env:GITHUB_ENV
