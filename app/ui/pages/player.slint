@@ -26,11 +26,11 @@ component PlayerIconButton inherits IconAction {
     in property <bool> disabled: false;
     in property <string> tooltip: "";
 
-    width: 64px;
-    height: 64px;
-    unit: 16px;
-    icon-size: 35px;
-    border-radius: Theme.border-radius;
+    width: 48px;
+    height: 48px;
+    unit: 11px;
+    icon-size: 26px;
+    border-radius: self.height / 2;
     enabled: !root.disabled;
     label: root.tooltip;
     surface-color: transparent;
@@ -845,15 +845,12 @@ export component PlayerPage inherits Rectangle {
         y: 0px;
         width: 100%;
         height: 128px;
-        background: @linear-gradient(180deg, Theme.scrim.with-alpha(0.35) 0%, Theme.scrim.with-alpha(0) 100%);
+        background: @linear-gradient(180deg, Theme.scrim.with-alpha(0.80) 0%, Theme.scrim.with-alpha(0) 100%);
         z: 150;
 
         PlayerIconButton {
             x: 16px;
-            y: 16px;
-            width: 56px;
-            height: 56px;
-            icon-size: 32px;
+            y: 20px;
             icon-source: @image-url("../assets/images/icons/chevron-back.svg");
             tooltip: @tr("BACK" => "Back") + " (Escape)";
             clicked => { close(); }
@@ -878,7 +875,7 @@ export component PlayerPage inherits Rectangle {
 
             if (active-shader-preset > 0) : Rectangle {
                 height: 22px;
-                background: Theme.accent.with-alpha(0.9);
+                background: #ffffff24;
                 border-radius: Theme.compact-radius;
                 y: (parent.height - self.height) / 2;
 
@@ -888,7 +885,7 @@ export component PlayerPage inherits Rectangle {
                     alignment: center;
 
                     Text {
-                        text: active-shader-preset == 7 ? "FSR" : "4K HDR";
+                        text: active-shader-preset == 7 ? "FSR" : @tr("Upscaler");
                         color: Theme.surface-light;
                         font-size: 12px;
                         font-weight: 700;
@@ -899,11 +896,8 @@ export component PlayerPage inherits Rectangle {
         }
 
         PlayerIconButton {
-            x: parent.width - 72px;
-            y: 16px;
-            width: 56px;
-            height: 56px;
-            icon-size: 32px;
+            x: parent.width - 64px;
+            y: 20px;
             icon-source: @image-url("../assets/images/icons/maximize.svg");
             tooltip: @tr("CTX_FULLSCREEN" => "Fullscreen") + " (F)";
             clicked => { toggle-fullscreen(); }
@@ -1172,14 +1166,12 @@ export component PlayerPage inherits Rectangle {
         }
     }
 
-    // Official web control-bar geometry: a 10rem fade, a 2.5rem seek row and
-    // a 4rem button row with 2rem page gutters. Explicit anchors keep the
-    // timeline and right-side controls full-width on every Slint renderer.
+    // Preserve seek hit-testing across the entire row, independent of track thickness.
     if (controls-visible && !pip-active) : Rectangle {
         y: parent.height - 160px;
         width: 100%;
         height: 160px;
-        background: @linear-gradient(0deg, Theme.scrim.with-alpha(0.35) 0%, Theme.scrim.with-alpha(0.18) 45%, Theme.scrim.with-alpha(0) 100%);
+        background: @linear-gradient(0deg, Theme.scrim.with-alpha(0.80) 0%, Theme.scrim.with-alpha(0.52) 45%, Theme.scrim.with-alpha(0) 100%);
         z: 150;
 
         Text {
@@ -1206,15 +1198,15 @@ export component PlayerPage inherits Rectangle {
             value: progress;
             buffered: buffered-percent / 100;
             track-inset: 10px;
-            track-size: 6px;
-            thumb-size: 19px;
-            hover-thumb-size: 23px;
-            track-color: Theme.primary-foreground;
-            track-opacity: 0.3;
+            track-size: 4px;
+            thumb-size: 14px;
+            hover-thumb-size: 20px;
+            track-color: #404040;
+            track-opacity: 1;
             buffered-color: Theme.primary-foreground.with-alpha(0.5);
             progress-color: Theme.accent;
             thumb-color: Theme.accent;
-            thumb-border-width: 4px;
+            thumb-border-width: 2px;
             thumb-border-color: Theme.primary-accent.with-alpha(0.6);
             completed(value) => { root.seek(value); }
             hover-position-changed(val) => { root.seek-hover(val); }
@@ -1311,13 +1303,16 @@ export component PlayerPage inherits Rectangle {
         // Playback and volume controls are independently anchored to the left.
         HorizontalLayout {
             x: 32px;
-            y: 88px;
-            width: (is-series ? 200px : 132px) + (root.width > 900px ? 164px : 0px);
-            height: 64px;
+            y: 96px;
+            width: (is-series ? 152px : 100px) + (root.width > 900px ? 164px : 0px);
+            height: 48px;
             spacing: 4px;
             alignment: start;
 
             PlayerIconButton {
+                surface-color: #ffffff;
+                foreground-color: #000000;
+                hover-color: #e6e6e6;
                 icon-source: paused
                     ? @image-url("../assets/images/icons/play.svg")
                     : @image-url("../assets/images/icons/pause.svg");
@@ -1346,30 +1341,30 @@ export component PlayerPage inherits Rectangle {
 
             if (root.width > 900px) : Slider {
                 width: 160px;
-                height: 64px;
+                height: 48px;
                 unit: 16px;
                 minimum: 0;
                 maximum: 2;
                 step: 0.01;
                 value: muted ? 0.0 : volume;
                 track-inset: 8px;
-                track-size: 6px;
+                track-size: 4px;
                 thumb-size: 16px;
                 track-color: Theme.primary-foreground;
                 track-opacity: 0.2;
                 buffered-color: transparent;
-                progress-color: Theme.primary-accent;
-                thumb-color: Theme.primary-accent;
+                progress-color: Theme.primary-foreground;
+                thumb-color: Theme.primary-foreground;
                 changed(value) => { change-volume(value); }
             }
         }
 
         // Menus and display controls are independently anchored to the right.
         HorizontalLayout {
-            width: is-series ? 608px : 540px;
+            width: is-series ? 464px : 412px;
             x: parent.width - self.width - 32px;
-            y: 88px;
-            height: 64px;
+            y: 96px;
+            height: 48px;
             spacing: 4px;
             alignment: end;
 
@@ -1548,6 +1543,9 @@ export component PlayerPage inherits Rectangle {
             alignment: center;
 
             PlayerIconButton {
+                surface-color: #ffffff;
+                foreground-color: #000000;
+                hover-color: #e6e6e6;
                 icon-source: paused
                     ? @image-url("../assets/images/icons/play.svg")
                     : @image-url("../assets/images/icons/pause.svg");

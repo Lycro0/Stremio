@@ -146,13 +146,18 @@ export component DetailsPage inherits Rectangle {
         source: root.background-image;
         image-fit: cover;
         horizontal-alignment: right;
-        opacity: 0.3;
+        opacity: 0.72;
     }
 
     Rectangle {
         width: parent.width;
         height: parent.height;
-        background: Theme.background.with-alpha(0.18);
+        background: @linear-gradient(90deg, #000000df 0%, #00000057 55%, #000000ac 100%);
+    }
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: @linear-gradient(180deg, #00000010 0%, #00000010 35%, #141414 100%);
     }
 
     // Navigation must remain available while metadata or streams are loading.

@@ -180,6 +180,7 @@ pub fn install_hover_preview_callbacks(
             let Some(trailer) = resolve_trailer(&runtime, &playback_selections, meta_id.as_str())
             else {
                 tracing::debug!(meta_id = %meta_id, "no catalog metadata for the hovered item");
+                preview.dismiss();
                 ui.invoke_hover_preview_close();
                 return;
             };

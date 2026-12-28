@@ -9,6 +9,8 @@ import { SkeletonBlock } from "feedback.slint";
 export component MediaCatalogRow inherits MetaRow {
     in property <[MediaCardItem]> items: [];
     in property <bool> loading: false;
+    in property <bool> compact-shelf: false;
+    private property <length> card-inset: root.compact-shelf ? 4px : root.unit;
     in property <string> poster-shape: "poster";
     in property <length> card-width: 12 * root.unit;
     in property <length> card-height: root.poster-shape == "landscape"
@@ -41,26 +43,27 @@ export component MediaCatalogRow inherits MetaRow {
     if (root.loading) : HorizontalLayout {
         x: 0px;
         y: 0px;
-        spacing: 0.5 * root.unit;
+        spacing: 0px;
 
         for _idx in 8 : Rectangle {
             width: root.card-width;
             height: root.card-height;
             background: transparent;
 
-            property <length> poster-w: max(0px, parent.width - 2 * root.unit);
+            property <length> poster-w: max(0px, self.width - 2 * root.card-inset);
             property <length> poster-h: root.poster-shape == "landscape"
                 ? poster-w * Theme.landscape-shape-ratio
                 : (root.poster-shape == "square" ? poster-w : poster-w * Theme.poster-shape-ratio);
 
             SkeletonBlock {
-                x: root.unit;
-                y: root.unit;
+                x: root.card-inset;
+                y: root.card-inset;
                 width: poster-w;
                 height: poster-h;
-                radius: Theme.border-radius;
+                radius: 8px;
             }
             SkeletonBlock {
+                visible: !root.compact-shelf;
                 x: root.unit + poster-w * 0.2;
                 y: root.unit + poster-h + root.unit;
                 width: poster-w * 0.6;
@@ -72,6 +75,7 @@ export component MediaCatalogRow inherits MetaRow {
 
     for card-item[index] in root.items : MediaCard {
         visible: !root.loading;
+        compact-shelf: root.compact-shelf;
         x: index * root.card-width;
         y: 0px;
         width: root.card-width;

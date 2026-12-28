@@ -81,6 +81,7 @@ export component BoardPage inherits Rectangle {
     callback browse-filter;
     in property <[MediaCardItem]> continue-watching: [];
     in property <[BoardSection]> sections: [];
+    in property <image> spotlight-image;
     in property <bool> loading: false;
     in property <bool> show-server-warning: false;
 
@@ -101,8 +102,8 @@ export component BoardPage inherits Rectangle {
     callback open-server-settings;
 
     in property <length> unit: Theme.root-font-size;
-    property <length> card-width: 12 * root.unit;
-    property <length> card-height: (root.card-width - 2 * root.unit) * Theme.poster-shape-ratio + 6 * root.unit;
+    property <length> card-width: min(13 * root.unit, max(9 * root.unit, root.width / 8));
+    property <length> card-height: (root.card-width - 8px) * Theme.poster-shape-ratio + 3 * root.unit;
 
     background: transparent;
 
@@ -114,7 +115,7 @@ export component BoardPage inherits Rectangle {
         for _catalog in [0, 1, 2] : MetaRowPlaceholder {
             width: parent.width;
             unit: root.unit;
-            item-width: max(9 * root.unit, root.card-width - 2 * root.unit);
+            item-width: max(9 * root.unit, root.card-width - 8px);
         }
     }
 
@@ -165,18 +166,18 @@ export component BoardPage inherits Rectangle {
         for section[idx] in root.sections : Rectangle {
             // Keep the spotlight inside the first virtual row so it scrolls off screen.
             private property <bool> spotlight: idx == 0 && !root.browsing
-                && section.items.length > 0 && root.width >= 33 * root.unit;
-            private property <length> hero-height: self.spotlight ? 15 * root.unit : 0px;
+                && section.items.length > 0 && root.width >= 39 * root.unit;
+            private property <length> hero-height: self.spotlight ? min(26 * root.unit, max(15 * root.unit, root.height * 0.46)) : 0px;
             property <string> p-shape: section.poster-shape != "" ? section.poster-shape : "poster";
             property <length> section-card-height: p-shape == "landscape"
-                ? (root.card-width - 2 * root.unit) * Theme.landscape-shape-ratio + 6 * root.unit
+                ? (root.card-width - 8px) * Theme.landscape-shape-ratio + 3 * root.unit
                 : (p-shape == "square"
-                    ? (root.card-width - 2 * root.unit) + 6 * root.unit
+                    ? (root.card-width - 8px) + 3 * root.unit
                     : root.card-height);
 
             width: parent.width;
             height: root.browsing && section.is-continue-watching && root.sections.length > 1
-                ? 1px : self.hero-height + section-card-height + 4.25 * root.unit;
+                ? 1px : self.hero-height + section-card-height + 3.25 * root.unit;
             clip: true;
             background: transparent;
 
@@ -191,41 +192,42 @@ export component BoardPage inherits Rectangle {
                 width: max(0px, parent.width - 2 * root.unit);
                 height: parent.hero-height - root.unit;
                 clip: true;
-                border-radius: Theme.border-radius;
-                background: @linear-gradient(112deg, #37040e 0%, #17070d 43%, #09090a 100%);
+                border-radius: 16px;
+                border-width: 1px;
+                border-color: #ffffff1f;
+                background: @linear-gradient(112deg, #090909 0%, #191919 52%, #292929 100%);
+                private property <length> art-width: (self.height - 2 * root.unit) * 2 / 3;
 
-                if (section.items[0].poster.width > 0) : Image {
-                    width: parent.width * 0.5;
-                    height: parent.height;
-                    x: parent.width - self.width;
-                    source: section.items[0].poster;
-                    image-fit: cover;
-                    opacity: 0.48;
+                private property <bool> wide: root.spotlight-image.width > root.spotlight-image.height;
+                if (wide) : Rectangle {
+                    Image {
+                        source: root.spotlight-image;
+                        width: parent.width;
+                        height: parent.height;
+                        image-fit: cover;
+                    }
+                    Rectangle {
+                        background: @linear-gradient(90deg, #000000ed 0%, #000000a8 38%, #00000000 87%);
+                    }
                 }
-                Rectangle {
-                    width: parent.width * 0.5;
-                    height: parent.height;
-                    x: parent.width - self.width;
-                    background: @linear-gradient(90deg, #17070d 0%, #17070d30 100%);
-                }
-                if (section.items[0].poster.width > 0) : Rectangle {
-                    width: 8 * root.unit;
-                    height: 12 * root.unit;
+                if (!wide && section.items[0].poster.width > 0) : Rectangle {
+                    width: parent.art-width;
+                    height: parent.height - 2 * root.unit;
                     x: parent.width - self.width - 2 * root.unit;
                     y: root.unit;
                     clip: true;
-                    border-radius: Theme.compact-radius;
+                    border-radius: 8px;
                     Image {
                         source: section.items[0].poster;
                         width: parent.width;
                         height: parent.height;
-                        image-fit: cover;
+                        image-fit: contain;
                     }
                 }
 
                 VerticalLayout {
                     x: 1.75 * root.unit;
-                    width: parent.width - 13 * root.unit;
+                    width: max(0px, parent.width - parent.art-width - 5 * root.unit);
                     height: parent.height;
                     spacing: 0.85 * root.unit;
                     alignment: center;
@@ -239,7 +241,7 @@ export component BoardPage inherits Rectangle {
                     }
                     Text {
                         text: section.items[0].title;
-                        font-size: 2 * root.unit;
+                        font-size: min(3 * root.unit, max(1.75 * root.unit, root.width / 34));
                         font-weight: 800;
                         color: Theme.text-primary;
                         overflow: elide;
@@ -252,6 +254,11 @@ export component BoardPage inherits Rectangle {
                             height: 3 * root.unit;
                             unit: root.unit;
                             primary: true;
+                            accent-color: #ffffff;
+                            hover-color: #dddddd;
+                            foreground-color: #000000;
+                            show-icon: true;
+                            icon-source: @image-url("../assets/images/icons/play.svg");
                             label: @tr("Resume");
                             clicked => { root.play-clicked(section.items[0].id); }
                         }
@@ -260,6 +267,10 @@ export component BoardPage inherits Rectangle {
                             height: 3 * root.unit;
                             unit: root.unit;
                             primary: !section.is-continue-watching || !section.items[0].can-play;
+                            accent-color: #ffffff;
+                            foreground-color: self.primary ? #000000 : #ffffff;
+                            surface-color: #ffffff2e;
+                            hover-color: self.primary ? #dddddd : #ffffff45;
                             label: @tr("Details");
                             clicked => {
                                 root.item-selected(section.items[0].id, section.items[0].media-type, section.items[0].video-id);
@@ -274,6 +285,7 @@ export component BoardPage inherits Rectangle {
                 width: parent.width;
                 height: max(0px, parent.height - self.y);
                 unit: root.unit;
+                compact-shelf: true;
                 poster-shape: p-shape;
                 title: section.is-continue-watching
                     ? @tr("BOARD_CONTINUE_WATCHING" => "Continue watching")

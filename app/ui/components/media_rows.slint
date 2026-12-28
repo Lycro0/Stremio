@@ -233,8 +233,8 @@ export component EpisodeRow inherits Rectangle {
             x: 0.5 * root.unit;
             y: 0.5 * root.unit;
             width: 8 * root.unit;
-            height: 5 * root.unit;
-            border-radius: 0.3 * root.unit;
+            height: 4.5 * root.unit;
+            border-radius: 8px;
             background: Theme.overlay-color;
             clip: true;
 
@@ -243,7 +243,7 @@ export component EpisodeRow inherits Rectangle {
                 height: parent.height;
                 source: root.thumbnail;
                 primary-available: root.thumbnail.width > 0;
-                image-opacity: 0.9;
+                image-opacity: 1;
                 background-color: Theme.overlay-color;
 
                 Image {
@@ -259,12 +259,11 @@ export component EpisodeRow inherits Rectangle {
             }
 
             if (root.show-progress && root.has-thumbnail) : Rectangle {
-                x: 0.5 * root.unit;
-                y: parent.height - 0.9 * root.unit;
-                width: parent.width - root.unit;
-                height: 0.4 * root.unit;
-                border-radius: Theme.border-radius;
-                background: Theme.primary-foreground.with-alpha(0.2);
+                x: 0px;
+                y: parent.height - 3px;
+                width: parent.width;
+                height: 3px;
+                background: #404040;
                 clip: true;
 
                 Rectangle {

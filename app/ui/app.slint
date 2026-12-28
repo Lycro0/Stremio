@@ -1,3 +1,4 @@
+import { ClipsPage } from "pages/clips.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Theme, IconData } from "theme.slint";
 import { Sidebar } from "components/sidebar.slint";
@@ -173,6 +174,44 @@ export component AppTray inherits SystemTrayIcon {
             title: @tr("SETTINGS_SHELL_VERSION" => "Shell Version") + ": " + root.version;
             enabled: false;
         }
+    }
+}
+
+component DestinationButton inherits ButtonSurface {
+    in property <image> symbol;
+    in property <string> caption;
+    in property <bool> selected;
+    accessible-name: root.caption;
+    horizontal-stretch: 1;
+    border-radius: self.height / 2;
+    background: root.selected ? #ffffff20 : root.has-hover ? #ffffff12 : transparent;
+    animate background { duration: 150ms; }
+    Image {
+        x: (parent.width - self.width)/2;
+        y: 5px;
+        width: 22px;
+        height: 22px;
+        source: root.symbol;
+        image-fit: contain;
+        colorize: root.selected ? #ffffff : #b3b3b3;
+    }
+    Text {
+        y: 28px;
+        height: 16px;
+        width: 100%;
+        horizontal-alignment: center;
+        text: root.caption;
+        font-weight: 600;
+        font-size: 11px;
+        color: root.selected ? #ffffff : #b3b3b3;
+    }
+    if root.selected : Rectangle {
+        width: 16px;
+        height: 2px;
+        x: (parent.width - self.width)/2;
+        y: parent.height - 5px;
+        background: Theme.accent;
+        border-radius: 1px;
     }
 }
 
@@ -396,6 +435,8 @@ export component MainWindow inherits Window {
 
     // Data lists
     in-out property <[MediaCardItem]> board-continue-watching: [];
+    in-out property <image> spotlight-image;
+    in-out property <string> spotlight-key;
     in-out property <[BoardSection]> board-sections: [];
     private property <bool> browse-all: true;
     private property <bool> all-visible: root.effective-active-tab == 1 && root.browse-all
@@ -575,7 +616,23 @@ export component MainWindow inherits Window {
             root.hover-preview-close();
         }
     }
-    changed effective-active-tab => { root.hover-preview-close(); }
+    in-out property <bool> clips-selected: false;
+    private property <bool> clips-visible: root.clips-selected && root.effective-active-tab == 0
+        && root.hover-preview-route-visible && root.show-main-shell && !root.show-profile-picker;
+    changed clips-visible => {
+        if (!root.clips-visible) { root.hover-preview-dismissed(); }
+    }
+    changed effective-active-tab => {
+        root.hover-preview-close();
+        if (root.effective-active-tab != 0) { root.clips-selected = false; }
+    }
+    function destination(index: int) {
+        root.theme-studio-open = false;
+        root.hover-preview-close();
+        root.clips-selected = index == 1;
+        if (index == 3) { root.library-continue-watching-mode = false; }
+        root.tab-changed(index == 3 ? 2 : index == 2 ? 6 : 0);
+    }
 
     // Detailed view parameters
     in-out property <string> detail-title: "";
@@ -1174,7 +1231,12 @@ export component MainWindow inherits Window {
     }
 
     app-shortcuts := FocusScope {
-        KeyBinding { keys: @keys("1"); enabled: !root.effective-show-player; activated => { root.tab-changed(0); } }
+        KeyBinding { keys: @keys(Control + "1"); enabled: !root.effective-show-player && !root.show-profile-picker; activated => { root.destination(0); } }
+        KeyBinding { keys: @keys(Control + "2"); enabled: !root.effective-show-player && !root.show-profile-picker; activated => { root.destination(1); } }
+        KeyBinding { keys: @keys(Control + "3"); enabled: !root.effective-show-player && !root.show-profile-picker; activated => { root.destination(2); } }
+        KeyBinding { keys: @keys(Control + "4"); enabled: !root.effective-show-player && !root.show-profile-picker; activated => { root.destination(3); } }
+        KeyBinding { keys: @keys(Control + F); enabled: !root.effective-show-player && !root.show-profile-picker; activated => { root.destination(2); } }
+        KeyBinding { keys: @keys("1"); enabled: !root.effective-show-player; activated => { root.destination(0); } }
         KeyBinding { keys: @keys("2"); enabled: !root.effective-show-player; activated => { root.browse-all = true; root.tab-changed(1); } }
         KeyBinding {
             keys: @keys("3");
@@ -1303,7 +1365,7 @@ export component MainWindow inherits Window {
                         padding-right: 2 * root.ui-unit;
                         
                         search-input := SearchBox {
-                            width: 28 * root.ui-unit;
+                            width: min(28 * root.ui-unit, max(8 * root.ui-unit, root.width - 31 * root.ui-unit));
                             height: 3.5 * root.ui-unit;
                             unit: root.ui-unit;
                             text <=> root.search-query;
@@ -1338,6 +1400,57 @@ export component MainWindow inherits Window {
                         alignment: center;
                         padding-top: 0.5 * root.ui-unit;
 
+                        ButtonSurface {
+                            width: 2.7 * root.ui-unit;
+                            height: 3.5 * root.ui-unit;
+                            accessible-name: "Discover";
+                            border-radius: 12px;
+                            background: self.has-hover ? Theme.overlay-hover : transparent;
+                            clicked => { root.browse-all = true; root.tab-changed(1); }
+                            Image {
+                                source: @image-url("assets/images/icons/discover.svg");
+                                width: 1.45 * root.ui-unit;
+                                height: self.width;
+                                x: (parent.width - self.width)/2;
+                                y: (parent.height - self.height)/2;
+                                colorize: #ffffff;
+                                image-fit: contain;
+                            }
+                        }
+                        ButtonSurface {
+                            width: 2.7 * root.ui-unit;
+                            height: 3.5 * root.ui-unit;
+                            accessible-name: "Calendar";
+                            border-radius: 12px;
+                            background: self.has-hover ? Theme.overlay-hover : transparent;
+                            clicked => { root.tab-changed(5); }
+                            Image {
+                                source: @image-url("assets/images/icons/calendar.svg");
+                                width: 1.45 * root.ui-unit;
+                                height: self.width;
+                                x: (parent.width - self.width)/2;
+                                y: (parent.height - self.height)/2;
+                                colorize: #ffffff;
+                                image-fit: contain;
+                            }
+                        }
+                        ButtonSurface {
+                            width: 2.7 * root.ui-unit;
+                            height: 3.5 * root.ui-unit;
+                            accessible-name: "Downloads";
+                            border-radius: 12px;
+                            background: self.has-hover ? Theme.overlay-hover : transparent;
+                            clicked => { root.tab-changed(7); }
+                            Image {
+                                source: @image-url("assets/images/icons/download.svg");
+                                width: 1.45 * root.ui-unit;
+                                height: self.width;
+                                x: (parent.width - self.width)/2;
+                                y: (parent.height - self.height)/2;
+                                colorize: #ffffff;
+                                image-fit: contain;
+                            }
+                        }
                         Rectangle {
                             width: 3.5 * root.ui-unit;
                             height: 3.5 * root.ui-unit;
@@ -1670,7 +1783,7 @@ export component MainWindow inherits Window {
                 Sidebar {
                     unit: root.ui-unit;
                     visible: !root.effective-show-details
-                        && (root.home-layout-preset == "Side Rail" || root.home-layout-preset == "Classic Home");
+                        && root.home-layout-preset == "Classic Home";
                     active-tab: root.effective-active-tab;
                     server-status: server-status;
                     username: username;
@@ -1686,6 +1799,7 @@ export component MainWindow inherits Window {
 
                     change-tab(tab) => {
                         root.theme-studio-open = false;
+                        root.clips-selected = false;
                         if (tab == 4) {
                             root.settings-active-category = 0;
                         } else if (tab == 2) {
@@ -1705,7 +1819,29 @@ export component MainWindow inherits Window {
                     background: transparent;
                     clip: true;
                     
-                    if (root.effective-active-tab == 0 || root.all-visible) : BoardPage {
+                    if (root.clips-visible) : ClipsPage {
+                        width: parent.width;
+                        height: parent.height;
+                        unit: root.ui-unit;
+                        sections: root.board-sections;
+                        active: root.clips-visible;
+                        frame: root.hover-preview-frame;
+                        has-frame: root.hover-preview-has-frame;
+                        loading: root.hover-preview-loading;
+                        muted: root.hover-preview-muted;
+                        status: root.hover-preview-status;
+                        description: root.hover-preview-description;
+                        in-library: root.hover-preview-in-library;
+                        preview-requested(id, kind) => { root.hover-preview-requested(id, kind); }
+                        preview-dismissed => { root.hover-preview-dismissed(); }
+                        toggle-muted => { root.hover-preview-toggle-muted(); }
+                        toggle-library => { root.hover-preview-toggle-library(); }
+                        item-selected(id, kind, video) => { root.board-item-selected(id, kind, video); }
+                        poster-requested(url) => { root.request-poster(url); }
+                        catalog-visible(index) => { root.board-catalog-visible(index); }
+                    }
+                    if ((root.effective-active-tab == 0 && !root.clips-selected) || root.all-visible) : BoardPage {
+                        spotlight-image: root.spotlight-image;
                         browsing: root.all-visible;
                         browse-filter => { root.browse-all = false; }
                         width: parent.width;
@@ -2228,6 +2364,47 @@ export component MainWindow inherits Window {
                         play(id) => { root.downloads-play(id); }
                         reveal(id) => { root.downloads-reveal(id); }
                         retry => { root.downloads-refresh(); }
+                    }
+                }
+            }
+            Rectangle {
+                height: 76px;
+                Rectangle {
+                    width: min(parent.width - 24px, 460px);
+                    x: (parent.width - self.width)/2;
+                    y: 5px;
+                    height: 62px;
+                    background: #202022f2;
+                    border-radius: 31px;
+                    border-width: 1px;
+                    border-color: #ffffff24;
+                    HorizontalLayout {
+                        padding: 5px;
+                        spacing: 2px;
+                        DestinationButton {
+                            caption: "Home";
+                            symbol: @image-url("assets/images/icons/home.svg");
+                            selected: root.effective-active-tab == 0 && !root.clips-selected;
+                            clicked => { root.destination(0); }
+                        }
+                        DestinationButton {
+                            caption: "Clips";
+                            symbol: @image-url("assets/images/icons/play.svg");
+                            selected: root.clips-visible;
+                            clicked => { root.destination(1); }
+                        }
+                        DestinationButton {
+                            caption: "Search";
+                            symbol: @image-url("assets/images/icons/search-outline.svg");
+                            selected: root.effective-active-tab == 6;
+                            clicked => { root.destination(2); }
+                        }
+                        DestinationButton {
+                            caption: "My Stremio";
+                            symbol: @image-url("assets/images/icons/library.svg");
+                            selected: root.effective-active-tab == 2;
+                            clicked => { root.destination(3); }
+                        }
                     }
                 }
             }

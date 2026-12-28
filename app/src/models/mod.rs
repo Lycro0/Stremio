@@ -300,6 +300,7 @@ pub(crate) fn fingerprint_catalog_projection(
                         fingerprint.str(&item.r#type);
                         fingerprint.str(&item.name);
                         fingerprint.optional_str(item.poster.as_ref().map(url::Url::as_str));
+                        fingerprint.optional_str(item.background.as_ref().map(url::Url::as_str));
                         fingerprint.optional_str(item.release_info.as_deref());
                         fingerprint.optional_str(item.behavior_hints.default_video_id.as_deref());
                     }
@@ -534,6 +535,10 @@ pub(crate) fn refresh_cached_media_images(ui: &MainWindow, urls: &[String]) -> u
         updated += 1;
     }
 
+    if let Some(image) = images.get(ui.get_spotlight_key().as_str()) {
+        ui.set_spotlight_image(image.clone());
+        updated += 1;
+    }
     let detail_poster_url = ui.get_detail_poster_url();
     if let Some(poster) = images.get(detail_poster_url.as_str()) {
         ui.set_detail_poster(poster.clone());
