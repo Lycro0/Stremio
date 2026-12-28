@@ -435,6 +435,8 @@ export component MainWindow inherits Window {
 
     // Data lists
     in-out property <[MediaCardItem]> board-continue-watching: [];
+    in-out property <image> spotlight-image;
+    in-out property <string> spotlight-key;
     in-out property <[BoardSection]> board-sections: [];
     private property <bool> browse-all: true;
     private property <bool> all-visible: root.effective-active-tab == 1 && root.browse-all
@@ -1797,6 +1799,7 @@ export component MainWindow inherits Window {
 
                     change-tab(tab) => {
                         root.theme-studio-open = false;
+                        root.clips-selected = false;
                         if (tab == 4) {
                             root.settings-active-category = 0;
                         } else if (tab == 2) {
@@ -1838,6 +1841,7 @@ export component MainWindow inherits Window {
                         catalog-visible(index) => { root.board-catalog-visible(index); }
                     }
                     if ((root.effective-active-tab == 0 && !root.clips-selected) || root.all-visible) : BoardPage {
+                        spotlight-image: root.spotlight-image;
                         browsing: root.all-visible;
                         browse-filter => { root.browse-all = false; }
                         width: parent.width;

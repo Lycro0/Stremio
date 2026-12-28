@@ -98,11 +98,11 @@ export component OperationsManager inherits VerticalLayout {
             width: 100%;
             field-width: 16 * root.unit;
             unit: root.unit;
-            value: root.layout-preset;
-            options: ["Side Rail", "Top Bar", "Minimal", "Classic Home"];
+            value: root.layout-preset == "Side Rail" ? "Floating" : root.layout-preset;
+            options: ["Floating", "Top Bar", "Minimal", "Classic Home"];
             open: root.layout-open;
             toggle => { root.layout-open = !root.layout-open; }
-            selected(value) => { root.layout-preset = value; root.layout-open = false; }
+            selected(value) => { root.layout-preset = value == "Floating" ? "Side Rail" : value; root.layout-open = false; }
         }
     }
 

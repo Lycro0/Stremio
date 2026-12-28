@@ -407,6 +407,32 @@ mod tests {
         assert!(!config.migrate());
     }
 
+    #[test]
+    fn browse_palette_preserves_user_overrides() {
+        for custom in [true, false] {
+            let mut config = AppConfig { config_version: 4, ..Default::default() };
+            config.theme.background = "#000000".into();
+            config.theme.secondary_background = "#000000".into();
+            config.theme.modal_background = "#111111".into();
+            config.theme.control_background = "#ffffff0d".into();
+            config.theme.divider = "#ffffff14".into();
+            config.theme.accent = "#cf102b".into();
+            config.theme.accent_hover = "#ff4054".into();
+            config.theme.card_background = "#111111".into();
+            config.theme.card_border = "#303030".into();
+            config.theme.text_secondary = "#ffffffb3".into();
+            config.theme.skeleton_base = "#141414".into();
+            config.theme.skeleton_shimmer = "#242424".into();
+            if custom {
+                config.theme.accent = "#123456".into();
+            }
+            assert!(config.migrate());
+            assert_eq!(config.theme.accent, if custom { "#123456" } else { "#e50914" });
+            assert_eq!(config.theme.background, if custom { "#000000" } else { "#141414" });
+            assert!(!config.migrate());
+        }
+    }
+
     fn legacy_config() -> AppConfig {
         let mut config = AppConfig {
             config_version: 0,

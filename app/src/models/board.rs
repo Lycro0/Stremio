@@ -368,6 +368,21 @@ pub fn sync(
         board_sections
     };
 
+    // Resolve only the visible lead title. Never reuse the next row’s art
+    // for a Continue Watching item absent from the current catalogs.
+    let lead = board_sections.first().and_then(|row| row.items.row_data(0));
+    let background = lead.as_ref().and_then(|card| {
+        board.catalogs.iter()
+            .flatten()
+            .filter_map(|page| page.content.as_ref().and_then(stremio_core::models::common::Loadable::ready))
+            .flatten()
+            .filter(|item| item.id.as_str() == card.id.as_str() && item.r#type.as_str() == card.media_type.as_str())
+            .find_map(|item| item.background.as_ref())
+    });
+    let (key, image) = crate::image_cache::slot_image(background, crate::image_cache::ArtworkSlot::Backdrop);
+    ui.set_spotlight_key(key);
+    ui.set_spotlight_image(image);
+
     // Update rows in-place when the section count is stable so the ListView
     // keeps its current viewport-y. A full model replacement resets scroll
     // position, which causes a visible snap-back during lazy catalog loading.

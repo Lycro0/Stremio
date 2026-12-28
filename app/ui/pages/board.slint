@@ -81,6 +81,7 @@ export component BoardPage inherits Rectangle {
     callback browse-filter;
     in property <[MediaCardItem]> continue-watching: [];
     in property <[BoardSection]> sections: [];
+    in property <image> spotlight-image;
     in property <bool> loading: false;
     in property <bool> show-server-warning: false;
 
@@ -197,7 +198,19 @@ export component BoardPage inherits Rectangle {
                 background: @linear-gradient(112deg, #090909 0%, #191919 52%, #292929 100%);
                 private property <length> art-width: (self.height - 2 * root.unit) * 2 / 3;
 
-                if (section.items[0].poster.width > 0) : Rectangle {
+                private property <bool> wide: root.spotlight-image.width > root.spotlight-image.height;
+                if (wide) : Rectangle {
+                    Image {
+                        source: root.spotlight-image;
+                        width: parent.width;
+                        height: parent.height;
+                        image-fit: cover;
+                    }
+                    Rectangle {
+                        background: @linear-gradient(90deg, #000000ed 0%, #000000a8 38%, #00000000 87%);
+                    }
+                }
+                if (!wide && section.items[0].poster.width > 0) : Rectangle {
                     width: parent.art-width;
                     height: parent.height - 2 * root.unit;
                     x: parent.width - self.width - 2 * root.unit;

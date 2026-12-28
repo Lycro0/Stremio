@@ -94,6 +94,8 @@ jobs:
             Copy-Item $test.executable target/release/validation.exe -Force
             & ./target/release/validation.exe image_cache
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            & ./target/release/validation.exe preview_player::tests
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
             & ./target/release/validation.exe config::tests
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
