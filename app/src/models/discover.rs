@@ -259,69 +259,30 @@ pub fn setup(
                 ui.set_discover_scroll_y(0.0);
             }
             clear_sync_state();
-            let rt = runtime.clone();
-            let query = query.to_string();
-            tokio::spawn(async move {
-                let model = rt.model().expect("model read failed");
-                if query.is_empty() {
-                    let request = model
-                        .discover
-                        .selectable
-                        .types
-                        .first()
-                        .map(|t| t.request.clone())
-                        .unwrap_or_else(|| {
-                            model
-                                .discover
-                                .selected
-                                .as_ref()
-                                .map(|s| s.request.clone())
-                                .unwrap()
-                        });
-                    drop(model);
-                    rt.dispatch(RuntimeAction {
-                        field: None,
-                        action: Action::Load(ActionLoad::CatalogWithFilters(Some(
-                            CatalogSelected { request },
-                        ))),
-                    });
-                    return;
-                }
-                if let Some(_selectable_extra) = model
-                    .discover
-                    .selectable
-                    .extra
-                    .iter()
-                    .find(|e| e.name == "search")
-                {
-                    let mut request = model
-                        .discover
-                        .selected
-                        .as_ref()
-                        .map(|s| s.request.clone())
-                        .unwrap_or_else(|| {
-                            model
-                                .discover
-                                .selectable
-                                .types
-                                .first()
-                                .unwrap()
-                                .request
-                                .clone()
-                        });
-                    request.path.extra.retain(|e| e.name != "search");
-                    request.path.extra.push(ExtraValue {
-                        name: "search".to_string(),
-                        value: query,
-                    });
-                    drop(model);
-                    rt.dispatch(RuntimeAction {
-                        field: None,
-                        action: Action::Load(ActionLoad::CatalogWithFilters(Some(
-                            CatalogSelected { request },
-                        ))),
-                    });
-                }
+            // Resolve edits in order. An empty account may have no selected or
+            // selectable catalog, especially while add-ons are loading.
+            let Ok(model) = runtime.model() else { return };
+            let discover = &model.discover;
+            let query = query.trim();
+            if !query.is_empty() && !discover.selectable.extra.iter().any(|e| e.name == "search") {
+                return;
+            }
+            let Some(mut request) = discover.selected.as_ref().map(|s| s.request.clone())
+                .or_else(|| discover.selectable.types.first().map(|t| t.request.clone()))
+            else { return };
+            drop(model);
+            request.path.extra.retain(|e| e.name != "search");
+            if !query.is_empty() {
+                request.path.extra.push(ExtraValue {
+                    name: "search".to_string(),
+                    value: query.to_string(),
+                });
+            }
+            runtime.dispatch(RuntimeAction {
+                field: None,
+                action: Action::Load(ActionLoad::CatalogWithFilters(Some(
+                    CatalogSelected { request },
+                ))),
             });
         }
     });
