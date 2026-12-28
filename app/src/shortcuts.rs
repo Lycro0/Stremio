@@ -705,6 +705,24 @@ pub fn install_platform_shortcuts(ui: &MainWindow, media_session: Arc<MediaSessi
                 EventResult::Propagate
             }
             winit::event::WindowEvent::KeyboardInput { event, .. } => {
+                // Keep a way out of fullscreen even before the player and
+                // navigation callbacks are installed (e.g. at the PIN gate).
+                #[cfg(windows)]
+                if event.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::F11)
+                    && dispatcher.modifiers.is_empty()
+                    && event.state == winit::event::ElementState::Pressed
+                {
+                    if !event.repeat {
+                        if ui.get_show_player() {
+                            ui.invoke_player_toggle_fullscreen();
+                        } else {
+                            let fullscreen = !ui.window().is_fullscreen();
+                            ui.window().set_fullscreen(fullscreen);
+                            ui.set_is_fullscreen(fullscreen);
+                        }
+                    }
+                    return EventResult::PreventDefault;
+                }
                 if handle_media_key(&ui, event) {
                     return EventResult::PreventDefault;
                 }

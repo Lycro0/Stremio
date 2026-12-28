@@ -1458,16 +1458,16 @@ export component MainWindow inherits Window {
                                 image-fit: contain;
                             }
                         }
-                        Rectangle {
+                        ButtonSurface {
                             width: 3.5 * root.ui-unit;
                             height: 3.5 * root.ui-unit;
                             border-radius: 0.75 * root.ui-unit;
-                            background: top-fullscreen.has-hover ? Theme.overlay : transparent;
-                            top-fullscreen := TouchArea {
-                                clicked => { root.toggle-fullscreen(); }
-                            }
-                             Image {
-                                source: @image-url("assets/images/icons/maximize.svg");
+                            accessible-name: root.is-fullscreen ? @tr("Exit fullscreen") : @tr("Enter fullscreen");
+                            background: self.has-hover ? Theme.overlay : transparent;
+                            clicked => { root.toggle-fullscreen(); }
+                            Image {
+                                colorize: #ffffff;
+                                source: root.is-fullscreen ? @image-url("assets/images/icons/minimize.svg") : @image-url("assets/images/icons/maximize.svg");
                                 width: 2 * root.ui-unit;
                                 height: 2 * root.ui-unit;
                                 x: (parent.width - self.width) / 2;

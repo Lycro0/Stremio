@@ -61,7 +61,10 @@ jobs:
         with:
           cache-on-failure: true
       - name: Configure windowless Windows media probes
-        run: python scripts/windows_media_helpers.py
+        run: |
+          python scripts/windows_media_helpers.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clean --release -p server -p enginefs
       - name: Build release
         run: cargo build --locked --release --package stremio-native
         env:
