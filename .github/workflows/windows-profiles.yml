@@ -88,7 +88,7 @@ jobs:
           @("stremio-native.exe", "libmpv-2.dll", "licenses/mpv/LICENSE.GPL", "licenses/mpv/LICENSE.LGPL") | ForEach-Object {
             if (-not (Test-Path (Join-Path $root $_))) { throw "Missing release artifact: $_" }
           }
-      - name: Test release image cache
+      - name: Run desktop regression tests
         shell: pwsh
         env:
           VCPKG_INSTALLED_DIR: ${{ github.workspace }}/vcpkg_installed
@@ -103,16 +103,8 @@ jobs:
           Copy-Item "$PWD/target/release/msvc-runtime/*.dll" -Destination "$PWD/target/release"
           foreach ($test in $tests) {
             Copy-Item $test.executable target/release/validation.exe -Force
-            & ./target/release/validation.exe customization::tests
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            & ./target/release/validation.exe profiles::tests
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            & ./target/release/validation.exe image_cache
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            & ./target/release/validation.exe preview_player::tests
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            & ./target/release/validation.exe config::tests
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $run = Start-Process -FilePath "$PWD/target/release/validation.exe" -ArgumentList @('customization::tests','profiles::tests','image_cache','preview_player::tests','config::tests') -PassThru -NoNewWindow -Wait
+            if ($run.ExitCode -ne 0) { throw "Desktop tests returned $($run.ExitCode)" }
           }
       - name: Observe desktop launch on hosted Windows (requires OpenGL)
         continue-on-error: true

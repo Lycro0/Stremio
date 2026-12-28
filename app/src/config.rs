@@ -495,7 +495,9 @@ mod tests {
         assert_eq!(config.config_version, 6);
         assert_eq!(config.theme.background, "#000000");
         assert_eq!(config.theme.secondary_background, "#000000");
-        assert_eq!(config.theme.success, "#22b365");
+        assert_eq!(config.theme.success, "#ffffff");
+        assert_eq!(config.theme.warning, "#e50914");
+        assert_eq!(config.theme.info, "#ffffff");
     }
 
     #[test]

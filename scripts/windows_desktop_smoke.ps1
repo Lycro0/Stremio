@@ -11,7 +11,21 @@ public class DesktopCheck {
     public struct Rect { public int left, top, right, bottom; }
 }
 '@
-$app = Start-Process -FilePath "$PWD/target/release/stremio-native.exe" -PassThru
+# Software OpenGL lives exclusively in the disposable smoke test folder.
+$stage = Join-Path $env:RUNNER_TEMP 'desktop-test'
+New-Item -ItemType Directory -Path $stage -Force | Out-Null
+Copy-Item target/release/stremio-native.exe,target/release/*.dll -Destination $stage
+$mesa = Invoke-RestMethod 'https://api.github.com/repos/pal1000/mesa-dist-win/releases/tags/26.3.3'
+$asset = $mesa.assets | Where-Object { $_.name -like 'mesa3d-*-release-msvc.7z' } | Select-Object -First 1
+if (!$asset.digest) { throw "Missing Mesa package digest" }
+$archive = Join-Path $env:RUNNER_TEMP 'mesa.7z'
+Invoke-WebRequest $asset.browser_download_url -OutFile $archive
+if ("sha256:$((Get-FileHash $archive).Hash)" -ne $asset.digest) { throw "Mesa checksum mismatch" }
+7z e $archive "-o$stage" 'x64/*.dll' -y
+if (!(Test-Path "$stage/opengl32.dll")) { throw 'OpenGL library unavailable' }
+$env:GALLIUM_DRIVER = 'llvmpipe'
+$env:LIBGL_ALWAYS_SOFTWARE = '1'
+$app = Start-Process -FilePath "$stage/stremio-native.exe" -WorkingDirectory $stage -PassThru
 try {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $observed = $false
@@ -35,6 +49,8 @@ try {
     Write-Host "Desktop check window=$observed fullscreen=$fullscreen visible console candidates=$($visible.Count)"
     if (!$fullscreen -or !$observed) { throw 'No fullscreen window detected on hosted desktop' }
 } finally {
+    $log = "$env:LOCALAPPDATA/stremio-native/logs/stremio.log"
+    if (Test-Path $log) { Get-Content $log -Tail 18 }
     if (!$app.HasExited) {
         $null = $app.CloseMainWindow()
         if (!$app.WaitForExit(3000)) { $app.Kill() }
