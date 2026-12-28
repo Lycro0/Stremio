@@ -1,4 +1,5 @@
-#pragma once
+#ifndef LYCRO_PRESENCE_BRIDGE_H
+#define LYCRO_PRESENCE_BRIDGE_H
 #include <stdint.h>
 #include <stddef.h>
 int OLEDBeginLink(char *challengeOut, char *scopesOut, size_t capacity);
@@ -18,3 +19,5 @@ int OLEDTakeTokens(char *accessOut, char *refreshOut, size_t capacity, int *kind
 void OLEDUpdateRich(const char *name, const char *details, const char *state,
                     const char *largeImage, const char *largeText, const char *smallImage,
                     const char *smallText, int64_t startMS, int64_t endMS);
+
+#endif

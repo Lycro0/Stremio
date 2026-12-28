@@ -250,13 +250,13 @@ fileprivate enum PresenceTokenStore {
 
     /// Matches desktop format_discord_time: MM:SS, or HH:MM:SS past an hour.
     private static func clock(_ seconds: Double) -> String {
-        let total = max(0, Int(seconds))
+        let total = PlaybackTime.milliseconds(seconds) / 1000
         let h = total / 3600, m = (total / 60) % 60, s = total % 60
         return h > 0 ? String(format: "%02d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
     }
 
     private static func speedLabel(_ rate: Double) -> String {
-        rate == rate.rounded() ? String(Int(rate)) : String(format: "%g", rate)
+        String(format: "%g", rate)
     }
 
     /// "Chainsaw Man - The Movie: Reze Arc" with show "Chainsaw Man" -> "The Movie: Reze Arc".
@@ -294,7 +294,7 @@ fileprivate enum PresenceTokenStore {
         details = Self.clip(details)
         if details.count < 2 { details = details.isEmpty ? "Video" : "Watching " + details }
 
-        let rate = snapshot.rate > 0 ? Double(snapshot.rate) : 1
+        let rate = snapshot.rate.isFinite && snapshot.rate > 0 ? Double(snapshot.rate) : 1
         let position = max(0, snapshot.position)
         // Extrapolate the snapshot to now so a late flush stays accurate.
         let age = latest.map { now.timeIntervalSince($0.1) } ?? 0
@@ -306,10 +306,10 @@ fileprivate enum PresenceTokenStore {
         case .playing:
             let watching = rate == 1 ? "Watching" : "Watching at \(Self.speedLabel(rate))x"
             state = episode ?? watching
-            let nowMS = Int64(now.timeIntervalSince1970 * 1000)
-            start = nowMS - Int64((livePosition * 1000 / rate).rounded())
+            let nowMS = PlaybackTime.milliseconds(now.timeIntervalSince1970)
+            start = PlaybackTime.offset(-livePosition / rate, from: nowMS)
             if let duration = snapshot.duration, duration > 0 {
-                end = nowMS + Int64((max(0, duration - livePosition) * 1000 / rate).rounded())
+                end = PlaybackTime.offset(max(0, duration - livePosition) / rate, from: nowMS)
             }
         case .paused, .buffering:
             var text = "\(snapshot.phase == .paused ? "Paused" : "Buffering") at \(Self.clock(position))"

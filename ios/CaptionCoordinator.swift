@@ -12,17 +12,29 @@ enum SubLang {
         "msa": "ms", "hin": "hi", "per": "fa", "fas": "fa", "slv": "sl", "slo": "sk", "slk": "sk"
     ]
 
+    // Resolve full language names once, instead of scanning every locale
+    // for every subtitle candidate and reranking pass.
+    private static let names: [String: String] = {
+        let english = Locale(identifier: "en")
+        var names: [String: String] = [:]
+        if #available(macOS 13, iOS 16, *) {
+            for language in Locale.LanguageCode.isoLanguageCodes {
+                let code = language.identifier
+                if let name = english.localizedString(forLanguageCode: code)?.lowercased() {
+                    if code.count == 2 || names[name] == nil { names[name] = map[code] ?? code }
+                }
+            }
+        }
+        return names
+    }()
+
     static func normalize(_ value: String) -> String {
-        let lower = value.lowercased().trimmingCharacters(in: .whitespaces)
+        let lower = value.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         let base = String(lower.split(whereSeparator: { $0 == "-" || $0 == "_" }).first ?? "")
+        guard !base.isEmpty else { return "" }
         if let code = map[base] { return code }
         if base.count == 2 { return base }
-        // Full names such as "English".
-        for code in Locale.isoLanguageCodes where
-            Locale(identifier: "en").localizedString(forLanguageCode: code)?.lowercased() == lower {
-            return code
-        }
-        return base
+        return names[lower] ?? base
     }
 
     static func display(_ code: String) -> String {

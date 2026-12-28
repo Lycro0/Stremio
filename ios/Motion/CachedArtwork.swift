@@ -73,13 +73,24 @@ private actor ArtworkDisk {
     func read(_ url: String) -> Data? {
         index()
         let path = file(url)
-        guard let entry = entries[path], let data = try? Data(contentsOf: path) else { return nil }
+        guard let entry = entries[path] else { return nil }
+        guard entry.size > 0, entry.size <= 16 * 1024 * 1024,
+              let data = try? Data(contentsOf: path), data.count == entry.size else {
+            discard(url)
+            return nil
+        }
         if entry.last.timeIntervalSinceNow < -60 {
             let now = Date()
             entries[path] = (entry.size, now)
             try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: path.path)
         }
         return data
+    }
+
+    func discard(_ url: String) {
+        let path = file(url)
+        if let old = entries.removeValue(forKey: path) { total -= old.size }
+        try? FileManager.default.removeItem(at: path)
     }
 
     func write(_ data: Data, for url: String) {
@@ -111,23 +122,22 @@ private actor ArtworkLoader {
     private struct Bytes {
         let data: Data
         let cached: Bool
+        let canStore: Bool
     }
 
     private func bytes(_ url: URL, _ key: ArtworkKey) async -> Bytes? {
         let token = (key.cacheKey as String) + "|" + url.absoluteString
         if let existing = pending[token] { return await existing.value }
         let task = Task<Bytes?, Never> { [session] in
-            if let data = await ArtworkDisk.shared.read(token) { return Bytes(data: data, cached: true) }
+            if let data = await ArtworkDisk.shared.read(token) { return Bytes(data: data, cached: true, canStore: false) }
             guard let (data, response) = try? await session.data(from: url),
                   let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   data.count <= 16 * 1024 * 1024,
                   let source = CGImageSourceCreateWithData(data as CFData, nil),
                   CGImageSourceGetCount(source) > 0 else { return nil }
             let policy = http.value(forHTTPHeaderField: "Cache-Control")?.lowercased() ?? ""
-            if !policy.contains("no-store") && !policy.contains("no-cache") {
-                await ArtworkDisk.shared.write(data, for: token)
-            }
-            return Bytes(data: data, cached: false)
+            return Bytes(data: data, cached: false,
+                         canStore: !policy.contains("no-store") && !policy.contains("no-cache"))
         }
         pending[token] = task
         defer { pending[token] = nil }
@@ -145,8 +155,23 @@ private actor ArtworkLoader {
 
     private func decode(_ key: ArtworkKey, _ url: URL) async -> (CGImage, Bool)? {
         let memory = ArtworkMemory.shared
-        guard let bytes = await bytes(url, key), !Task.isCancelled else { return nil }
-        if let hit = memory.image(key) { return (hit, true) }
+        let token = (key.cacheKey as String) + "|" + url.absoluteString
+        for attempt in 0...1 {
+            guard !Task.isCancelled, let payload = await bytes(url, key), !Task.isCancelled else { return nil }
+            if let hit = memory.image(key) { return (hit, true) }
+            if let result = thumbnail(key, url, payload) {
+                if payload.canStore { await ArtworkDisk.shared.write(payload.data, for: token) }
+                return result
+            }
+            // A corrupt disk entry should not hide a good remote image for a week.
+            guard payload.cached, attempt == 0 else { break }
+            await ArtworkDisk.shared.discard(token)
+        }
+        return nil
+    }
+
+    private func thumbnail(_ key: ArtworkKey, _ url: URL, _ bytes: Bytes) -> (CGImage, Bool)? {
+        let memory = ArtworkMemory.shared
         return autoreleasepool {
             let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
             guard let source = CGImageSourceCreateWithData(bytes.data as CFData, sourceOptions),

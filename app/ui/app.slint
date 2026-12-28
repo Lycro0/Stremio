@@ -444,6 +444,7 @@ export component MainWindow inherits Window {
     in-out property <bool> board-show-server-warning: false;
     in-out property <[BoardSection]> search-sections: [];
     in-out property <[SearchSuggestion]> search-suggestions: [];
+    in-out property <string> submitted-search-query: "";
     in-out property <string> search-query: "";
     in-out property <bool> search-loading: false;
     in-out property <int> search-catalog-count: 0;
@@ -2965,7 +2966,7 @@ export component MainWindow inherits Window {
                         GuideRow { unit: root.ui-unit; label: @tr("SETTINGS_SHORTCUT_NAVIGATE_MENUS" => "Navigate menus"); keys: "1 – 6"; }
                         GuideRow { unit: root.ui-unit; label: @tr("SETTINGS_SHORTCUT_GO_TO_SEARCH" => "Go to Search"); keys: "0"; }
                         GuideRow { unit: root.ui-unit; label: @tr("SETTINGS_SHORTCUT_NAVIGATE_HISTORY" => "Navigate history"); keys: "Backspace / Ctrl + Backspace"; }
-                        GuideRow { unit: root.ui-unit; label: @tr("SETTINGS_SHORTCUT_FULLSCREEN" => "Fullscreen"); keys: "F"; }
+                        GuideRow { unit: root.ui-unit; label: @tr("SETTINGS_SHORTCUT_FULLSCREEN" => "Fullscreen"); keys: "F11 / F"; }
                         GuideRow { unit: root.ui-unit; label: @tr("SETTINGS_SHORTCUT_SHORTCUTS" => "Show shortcuts"); keys: "Ctrl + /"; }
                         GuideRow { unit: root.ui-unit; label: @tr("GAMEPAD_ACTION_GUIDE" => "Gamepad guide"); keys: "Ctrl + G"; }
                     }

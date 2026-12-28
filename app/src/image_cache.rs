@@ -33,7 +33,6 @@ static DISK_SEMAPHORE: OnceLock<Arc<Semaphore>> = OnceLock::new();
 static DECODE_SEMAPHORE: OnceLock<Arc<Semaphore>> = OnceLock::new();
 static REFRESH_CALLBACK: OnceLock<RefreshFn> = OnceLock::new();
 static REFRESH_URLS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-static READY_CACHE_DIRS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
 static REFRESH_PENDING: AtomicBool = AtomicBool::new(false);
 static MAINTENANCE_STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -708,9 +707,14 @@ fn write_cache_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let Some(parent) = path.parent() else {
         return Ok(());
     };
-    ensure_cache_dir(parent)?;
-    let temporary = path.with_extension(format!("tmp-{}", std::process::id()));
-    std::fs::write(&temporary, bytes)?;
+    // The OS or user may clear the cache while the app is still running.
+    std::fs::create_dir_all(parent)?;
+    // Different artwork keys can resolve to the same fallback URL concurrently.
+    let temporary = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4()));
+    if let Err(error) = std::fs::write(&temporary, bytes) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
     match std::fs::rename(&temporary, path) {
         Ok(()) => Ok(()),
         Err(_error) if path.exists() => {
@@ -722,24 +726,6 @@ fn write_cache_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             Err(error)
         }
     }
-}
-
-fn ensure_cache_dir(path: &Path) -> std::io::Result<()> {
-    let ready_dirs = READY_CACHE_DIRS.get_or_init(|| Mutex::new(HashSet::new()));
-    if ready_dirs
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .contains(path)
-    {
-        return Ok(());
-    }
-
-    std::fs::create_dir_all(path)?;
-    ready_dirs
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(path.to_owned());
-    Ok(())
 }
 
 fn start_disk_maintenance_once() {
@@ -870,6 +856,17 @@ mod tests {
         sanitized_url_for_log,
     };
     use image::ImageEncoder as _;
+
+    #[test]
+    fn cleared_cache_directory_is_recreated() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let file = dir.join("poster");
+        super::write_cache_file(&file, b"first").unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        super::write_cache_file(&file, b"second").unwrap();
+        assert_eq!(std::fs::read(file).unwrap(), b"second");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn cache_path_is_stable_and_sharded() {

@@ -393,6 +393,10 @@ pub async fn save_config_async(config: &AppConfig) -> anyhow::Result<()> {
 
 pub fn parse_color(hex: &str) -> Option<slint::Color> {
     let hex = hex.trim_start_matches('#');
+    // The channel slices below are byte offsets, even in imported themes.
+    if !hex.is_ascii() {
+        return None;
+    }
     if hex.len() == 6 {
         let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
         let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
@@ -412,6 +416,13 @@ pub fn parse_color(hex: &str) -> Option<slint::Color> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_color_channels_do_not_panic() {
+        assert!(parse_color("#aé123").is_none());
+        assert!(parse_color("#abf🚩0").is_none());
+        assert!(parse_color("#E50914FF").is_some());
+    }
 
     #[test]
     fn desktop_removes_saved_violet_from_config_and_profile() {

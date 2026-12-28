@@ -406,7 +406,7 @@ pub fn sync(
 
 // Catalogs are projected in ascending order with Continue Watching at -1.
 // A pending catalog can disappear when its provider reports empty content.
-fn reconcile_sections(
+pub(super) fn reconcile_sections(
     model: &slint::VecModel<BoardSection>,
     cache: &mut Vec<SyncFingerprint>,
     sections: Vec<BoardSection>,

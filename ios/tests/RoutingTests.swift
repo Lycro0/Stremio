@@ -14,6 +14,14 @@ import Foundation
         precondition(PlaybackRoute.resolve(playable:true) == .nativeWithFallback)
         precondition(PlaybackRoute.resolve(playable:false) == .ffmpeg)
         precondition(PlaybackRoute.resolve(playable:nil) == .hybrid)
-        print("Playback routing tests passed (9)")
+        for seconds in [Double.nan, .infinity, -.infinity, .greatestFiniteMagnitude] {
+            precondition(PlaybackTime.milliseconds(seconds) == 0)
+            precondition(PlaybackTime.offset(seconds, from: 1) == 0)
+        }
+        precondition(PlaybackTime.milliseconds(1.25) == 1250)
+        precondition(PlaybackTime.milliseconds(-1) == 0)
+        precondition(PlaybackTime.offset(-1, from: 2000) == 1000)
+        precondition(PlaybackTime.offset(1, from: Int64.max) == 0)
+        print("Playback routing and timestamp checks passed")
     }
 }

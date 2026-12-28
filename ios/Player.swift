@@ -53,7 +53,7 @@ fileprivate final class StremioSync {
     }
 
     private static func ms(_ seconds: Double) -> Int64 {
-        seconds.isFinite && seconds > 0 ? Int64(seconds * 1000) : 0
+        PlaybackTime.milliseconds(seconds)
     }
 
     private static func iso(_ date: Date) -> String {
@@ -130,7 +130,7 @@ enum PlayerPrefs {
     static var autoNext: Bool { ViewerPrefs.current.object(forKey: "player.autoNext") as? Bool ?? true }
     static var defaultSpeed: Float {
         let value = ViewerPrefs.current.object(forKey: "player.defaultSpeed") as? Double ?? 1
-        return value > 0 ? Float(value) : 1
+        return value.isFinite && (0.1...8).contains(value) ? Float(value) : 1
     }
     static var audioLang: String { ViewerPrefs.current.string(forKey: "player.preferredAudioLang") ?? "" }
     static var subLang: String { ViewerPrefs.current.string(forKey: "player.preferredSubLang") ?? "en" }
@@ -236,6 +236,9 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     private var candidates: [SubtitleCandidate] = []
     private var dispositions: [Int32: LocalTrackFlags] = [:]
     private var avLegible: AVMediaSelectionGroup?
+    private weak var legibleItem: AVPlayerItem?
+    private var trackTask: Task<Void, Never>?
+    private var lastTrackRetry: TimeInterval = -.infinity
     @Published private(set) var captions = CaptionCoordinator()
     @Published private(set) var tracksReady = false
     var audioLanguage: String { audioTracks.first(where: { $0.index == currentAudio })?.code ?? "" }
@@ -428,9 +431,8 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
             decoderID = current
             engine?.setRate(speed)
             applyContentMode()
-            loadTracks()
+            loadTracks(restoring: saved)
             applyAudioDelay()
-            if let saved { restore(saved) }
         case .error:
             if !failed { failed = true }
         case .playedToTheEnd:
@@ -483,7 +485,10 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
             pendingResume = nil
             if resume < total - 5 { seek(to: resume) }
         }
-        if audioTracks.isEmpty, time > 0, time < 10 { loadTracks() }
+        if audioTracks.isEmpty, time > 0, time < 10, trackTask == nil, now - lastTrackRetry >= 1 {
+            lastTrackRetry = now
+            loadTracks()
+        }
         if currentPhase() != reported || Date().timeIntervalSince(lastPublish) >= 5 { publish() }
     }
 
@@ -522,7 +527,9 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
                 : "Remux: ineligible input (inactive)")
         }
         let size = player.naturalSize
-        if size.width > 0 { lines.append("Resolution: \(Int(size.width))x\(Int(size.height))") }
+        if size.width > 0, let w = Int(exactly: size.width.rounded()), let h = Int(exactly: size.height.rounded()) {
+            lines.append("Resolution: \(w)x\(h)")
+        }
         let video = player.tracks(mediaType: .video).first { $0.isEnabled }
         let audio = player.tracks(mediaType: .audio).first { $0.isEnabled }
         if let video {
@@ -560,7 +567,41 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
 
     // MARK: Tracks
 
-    func loadTracks() {
+    func loadTracks(restoring saved: PlaybackCheckpoint? = nil) {
+        trackTask?.cancel()
+        trackTask = nil
+        guard running, let player = layer?.player else { return }
+        guard let av = player as? KSAVPlayer, let item = av.player.currentItem else {
+            projectTracks(group: nil, forcedIDs: [])
+            if let saved { restore(saved) }
+            return
+        }
+
+        // Load metadata without blocking the playback delegate. A late result
+        // must never be applied to another player item after decoder fallback.
+        trackTask = Task { @MainActor [weak self] in
+            let group = try? await item.asset.loadMediaSelectionGroup(for: .legible)
+            var forcedIDs = Set<Int32>()
+            if group?.options.isEmpty != false {
+                let subtitleIDs = Set(av.tracks(mediaType: .subtitle).map { $0.trackID })
+                for track in item.tracks.compactMap({ $0.assetTrack }) where subtitleIDs.contains(track.trackID) {
+                    guard !Task.isCancelled else { return }
+                    if let flags = try? await track.load(.mediaCharacteristics),
+                       flags.contains(.containsOnlyForcedSubtitles) {
+                        forcedIDs.insert(track.trackID)
+                    }
+                }
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.trackTask = nil
+            guard self.running, let current = self.layer?.player as? KSAVPlayer,
+                  current === av, current.player.currentItem === item else { return }
+            self.projectTracks(group: group, forcedIDs: forcedIDs)
+            if let saved { self.restore(saved) }
+        }
+    }
+
+    private func projectTracks(group: AVMediaSelectionGroup?, forcedIDs: Set<Int32>) {
         guard let player = layer?.player else { return }
         func label(_ track: MediaPlayerTrack, _ fallback: Int) -> String {
             var parts: [String] = []
@@ -580,6 +621,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         var subtitles: [TrackChoice] = []
         candidates.removeAll()
         avLegible = nil
+        legibleItem = nil
         subtitleSource = [:]
         avSubtitleSource = []
         if let infos = player.subtitleDataSouce?.infos {
@@ -598,9 +640,9 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
             }
         } else {
             // KSAVPlayer: AVPlayer renders enabled legible tracks itself.
-            let item = (player as? KSAVPlayer)?.player.currentItem
-            if let group = item?.asset.mediaSelectionGroup(forMediaCharacteristic: .legible), !group.options.isEmpty {
+            if let group, !group.options.isEmpty {
                 avLegible = group
+                legibleItem = (player as? KSAVPlayer)?.player.currentItem
                 for (i, option) in group.options.enumerated() {
                     let language = option.extendedLanguageTag ?? option.locale?.identifier ?? ""
                     let forced = option.hasMediaCharacteristic(.containsOnlyForcedSubtitles)
@@ -614,8 +656,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
                 avSubtitleSource = player.tracks(mediaType: .subtitle)
                 for (offset, track) in avSubtitleSource.enumerated() {
                     let name = label(track, offset + 1)
-                    let assetTrack = item?.tracks.first { $0.assetTrack?.trackID == track.trackID }?.assetTrack
-                    let forced = assetTrack?.hasMediaCharacteristic(.containsOnlyForcedSubtitles) == true
+                    let forced = forcedIDs.contains(track.trackID)
                     subtitles.append(TrackChoice(index: Int32(offset), name: name, code: code(track)))
                     candidates.append(SubtitleCandidate(index: Int32(offset), language: code(track), title: name,
                                                         forced: forced ? true : nil))
@@ -696,6 +737,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
             index = selected
         }
         if let group = avLegible, let item = (layer?.player as? KSAVPlayer)?.player.currentItem {
+            guard item === legibleItem else { return }
             let options = group.options
             index = CaptionCoordinator.safeSelection(index, count: options.count)
             item.select(index >= 0 ? options[Int(index)] : nil, in: group)
@@ -940,6 +982,10 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         if !finished { engine?.pause() }
         publish(stopping: true)
         running = false
+        trackTask?.cancel()
+        trackTask = nil
+        avLegible = nil
+        legibleItem = nil
         segmentTask?.cancel()
         segmentTask = nil
         engine?.stop()

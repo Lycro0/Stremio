@@ -880,6 +880,7 @@ fn setup_live_profile_switch(
                             ui.set_show_details(false);
                             ui.set_show_player(false);
                             ui.set_search_query("".into());
+                            models::search::reset(&ui);
                             ui.set_detail_enrichment_id("".into());
                             ui.set_detail_enrichment_summary("".into());
                             ui.set_detail_enrichment_attribution_url("".into());

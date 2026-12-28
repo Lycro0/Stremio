@@ -411,6 +411,16 @@ fn begin_hold_action(ui: &MainWindow, action: HotkeyAction) -> bool {
     }
 }
 
+fn active_context(binding: &HotkeyBinding, playing: bool) -> bool {
+    if playing { return true; }
+    // Plain characters belong to search, profile and other text fields.
+    // F11 remains available everywhere, including before a profile opens.
+    let chord = &binding.chord;
+    binding.context == HotkeyContext::Global
+        && (chord.ctrl || chord.alt || chord.meta
+            || (chord.key.chars().count() != 1 && chord.key != "space"))
+}
+
 fn should_dispatch(binding: &HotkeyBinding, player_menu_open: bool) -> bool {
     !player_menu_open
         || binding.context != HotkeyContext::Player
@@ -749,10 +759,7 @@ pub fn install_platform_shortcuts(ui: &MainWindow, media_session: Arc<MediaSessi
                     .iter()
                     .find(|binding| {
                         binding.chord == chord
-                            && match binding.context {
-                                HotkeyContext::Global => true,
-                                HotkeyContext::Player => ui.get_show_player(),
-                            }
+                            && active_context(binding, ui.get_show_player())
                     })
                     .cloned();
                 let Some(binding) = binding else {
@@ -962,6 +969,14 @@ fn handle_media_key(ui: &MainWindow, event: &winit::event::KeyEvent) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typing_f_outside_playback_never_toggles_fullscreen() {
+        let config = HotkeyConfig::defaults();
+        let binding = config.bindings.iter().find(|b| b.action == HotkeyAction::ToggleFullscreen).unwrap();
+        assert!(!active_context(binding, false));
+        assert!(active_context(binding, true));
+    }
 
     #[test]
     fn defaults_have_no_conflicts_or_reserved_chords() {

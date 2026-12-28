@@ -6,6 +6,10 @@ import Foundation
         precondition(CaptionCoordinator.safeSelection(1, count: 1) == -1)
         precondition(CaptionCoordinator.safeSelection(-1, count: 2) == -1)
         precondition(CaptionCoordinator.safeSelection(1, count: 2) == 1)
+        precondition(SubLang.normalize(" English\n") == "en")
+        precondition(SubLang.normalize("Japanese") == "ja")
+        precondition(SubLang.normalize("KOR_kr") == "ko")
+        precondition(SubLang.normalize("") == "")
         typealias C = SubtitleCandidate
         let full = C(index: 1, language: "eng", title: "English")
         let forced = C(index: 0, language: "en", title: "English", forced: true, isDefault: true)

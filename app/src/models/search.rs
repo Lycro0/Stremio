@@ -115,6 +115,20 @@ fn cancel_pending_local_search(pending: &Mutex<Option<tokio::task::JoinHandle<()
     }
 }
 
+fn clear_suggestions(ui: &MainWindow) {
+    crate::models::clear_sync_fingerprint(&LAST_LOCAL_SYNC_STATE);
+    ui.set_search_suggestions(ModelRc::new(VecModel::from(Vec::new())));
+}
+
+pub(crate) fn reset(ui: &MainWindow) {
+    clear_suggestions(ui);
+    crate::models::clear_sync_fingerprint(&LAST_RESULTS_SYNC_STATE);
+    ui.set_submitted_search_query("".into());
+    ui.set_search_sections(ModelRc::new(VecModel::from(Vec::new())));
+    ui.set_search_catalog_count(0);
+    ui.set_search_loading(false);
+}
+
 fn submit_search(
     ui: &MainWindow,
     runtime: &Arc<Runtime<DesktopEnv, AppModel>>,
@@ -137,10 +151,15 @@ fn submit_search(
     }
 
     ui.set_search_query(query.as_str().into());
-    ui.set_search_suggestions(ModelRc::new(VecModel::from(Vec::new())));
-    ui.set_search_sections(ModelRc::new(VecModel::from(Vec::new())));
-    ui.set_search_catalog_count(0);
-    ui.set_search_loading(true);
+    // Re-submitting the same query may generate no Core change event.
+    // Keep the current results until any refreshed data arrives.
+    if ui.get_submitted_search_query().as_str() != query.as_str() {
+        reset(ui);
+        ui.set_submitted_search_query(query.as_str().into());
+        ui.set_search_loading(true);
+    } else {
+        clear_suggestions(ui);
+    }
     navigation.dispatch_and_project(
         ui,
         NavigationIntent::OpenSearch {
@@ -169,7 +188,7 @@ fn open_details(
     video_id: Option<slint::SharedString>,
 ) {
     let id = id.to_string();
-    ui.set_search_suggestions(ModelRc::new(VecModel::from(Vec::new())));
+    clear_suggestions(ui);
     open_details_route(ui, runtime, navigation, &id);
     load_meta_details_for_video(
         runtime,
@@ -229,6 +248,14 @@ pub fn sync_results(
     addons: &[Descriptor],
     _ui_weak: &slint::Weak<MainWindow>,
 ) {
+    let submitted = ui.get_submitted_search_query();
+    let response_query = search.catalogs.iter().flatten()
+        .flat_map(|page| page.request.path.extra.iter())
+        .find(|extra| extra.name == "search")
+        .map(|extra| extra.value.as_str());
+    if !matches_submission(submitted.as_str(), response_query) {
+        return;
+    }
     let catalog_count = search.catalogs.len();
     let loading = search.catalogs.iter().any(|catalog| {
         catalog.first().is_none_or(|page| {
@@ -279,15 +306,26 @@ pub fn sync_results(
         }
     }
 
-    // Update rows in-place when the section count is stable so the ListView
-    // keeps its current viewport-y. A full model replacement resets scroll
-    // position, which causes a visible snap-back during lazy catalog loading.
     let existing = ui.get_search_sections();
-    if existing.row_count() == sections.len() {
-        for (index, section) in sections.into_iter().enumerate() {
-            existing.set_row_data(index, section);
-        }
+    if let Some(model) = existing.as_any().downcast_ref::<VecModel<crate::BoardSection>>() {
+        // Search and Home both receive empty shelves after initial projection.
+        crate::models::board::reconcile_sections(model, &mut Vec::new(), sections);
     } else {
         ui.set_search_sections(ModelRc::new(VecModel::from(sections)));
+    }
+}
+
+fn matches_submission(submitted: &str, response: Option<&str>) -> bool {
+    !submitted.is_empty() && response.is_none_or(|query| query == submitted)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn reject_old_query_and_previous_profile() {
+        assert!(!super::matches_submission("One Piece", Some("One")));
+        assert!(!super::matches_submission("", Some("One")));
+        assert!(super::matches_submission("One", Some("One")));
+        assert!(super::matches_submission("One", None));
     }
 }

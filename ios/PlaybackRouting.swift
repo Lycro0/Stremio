@@ -27,3 +27,17 @@ enum PlaybackRoute: Equatable {
         }
     }
 }
+
+/// Media durations can be indefinite or malformed while changing decoders.
+enum PlaybackTime {
+    static func milliseconds(_ seconds: Double) -> Int64 {
+        guard seconds > 0 else { return 0 }
+        return Int64(exactly: (seconds * 1000).rounded(.towardZero)) ?? 0
+    }
+
+    static func offset(_ seconds: Double, from now: Int64) -> Int64 {
+        guard let delta = Int64(exactly: (seconds * 1000).rounded()) else { return 0 }
+        let (result, overflow) = now.addingReportingOverflow(delta)
+        return overflow ? 0 : max(0, result)
+    }
+}
