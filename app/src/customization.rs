@@ -159,16 +159,28 @@ pub fn default_player_layout() -> PlayerLayoutV1 {
     }
 }
 
+impl ThemeColors {
+    pub fn normalize_desktop_palette(&mut self) {
+        if crate::config::legacy_desktop_accent(&self.accent) {
+            self.background = "#000000".into();
+            self.surface = "#181818".into();
+            self.text = "#ffffff".into();
+            self.accent = "#e50914".into();
+            self.focus = "#ffffff".into();
+        }
+    }
+}
+
 pub fn default_theme(layout: HomeLayoutPreset) -> ThemeManifestV1 {
     ThemeManifestV1 {
         version: 1,
         name: "Stremio Native".to_owned(),
         layout,
         colors: ThemeColors {
-            background: "#0c0b11".to_owned(),
-            surface: "#151320".to_owned(),
+            background: "#000000".to_owned(),
+            surface: "#181818".to_owned(),
             text: "#ffffffe6".to_owned(),
-            accent: "#7b5bf5".to_owned(),
+            accent: "#e50914".to_owned(),
             focus: "#ffffffe6".to_owned(),
         },
         density: 1.0,

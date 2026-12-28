@@ -1,4 +1,4 @@
-name: Windows profile startup validation
+name: Windows desktop validation
 on:
   push:
     branches: [fix/windows-profile-startup-v2]
@@ -60,6 +60,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
+      - name: Configure windowless Windows media probes
+        run: python scripts/windows_media_helpers.py
       - name: Build release
         run: cargo build --locked --release --package stremio-native
         env:
@@ -98,6 +100,8 @@ jobs:
           Copy-Item "$PWD/target/release/msvc-runtime/*.dll" -Destination "$PWD/target/release"
           foreach ($test in $tests) {
             Copy-Item $test.executable target/release/validation.exe -Force
+            & ./target/release/validation.exe customization::tests
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
             & ./target/release/validation.exe profiles::tests
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             & ./target/release/validation.exe image_cache
@@ -107,6 +111,10 @@ jobs:
             & ./target/release/validation.exe config::tests
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+      - name: Observe desktop launch on hosted Windows (requires OpenGL)
+        continue-on-error: true
+        shell: pwsh
+        run: ./scripts/windows_desktop_smoke.ps1
       - name: Locate Inno Setup
         shell: pwsh
         run: |

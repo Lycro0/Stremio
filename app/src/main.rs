@@ -198,6 +198,11 @@ async fn run_app(
         "Stremio client shell is ready"
     );
     if !start_hidden {
+        #[cfg(windows)]
+        {
+            ui.window().set_fullscreen(true);
+            ui.set_is_fullscreen(true);
+        }
         ui.show()?;
     }
 
@@ -446,7 +451,7 @@ async fn finish_startup(
         http_addr: std::net::SocketAddr::from(([127, 0, 0, 1], config.torrent_port)),
         config_dir: Some(paths::get().streaming_server().to_path_buf()),
         cache_dir: Some(paths::get().streaming_server_cache().to_path_buf()),
-        print_startup: true,
+        print_startup: false,
         init_logging: false,
         ..stream_server::ServerConfig::embedded()
     };
@@ -1786,22 +1791,24 @@ fn apply_theme_manifest(ui: &MainWindow, manifest: &customization::ThemeManifest
         return;
     }
     let theme = ui.global::<Theme>();
-    if let Some(color) = config::parse_color(&manifest.colors.background) {
+    let mut colors = manifest.colors.clone();
+    colors.normalize_desktop_palette();
+    if let Some(color) = config::parse_color(&colors.background) {
         theme.set_background(color);
     }
-    if let Some(color) = config::parse_color(&manifest.colors.surface) {
+    if let Some(color) = config::parse_color(&colors.surface) {
         theme.set_card_background(color);
         theme.set_modal_background(color);
     }
-    if let Some(color) = config::parse_color(&manifest.colors.text) {
+    if let Some(color) = config::parse_color(&colors.text) {
         theme.set_text_primary(color);
         theme.set_primary_foreground(color);
     }
-    if let Some(color) = config::parse_color(&manifest.colors.accent) {
+    if let Some(color) = config::parse_color(&colors.accent) {
         theme.set_accent(color);
         theme.set_primary_accent(color);
     }
-    if let Some(color) = config::parse_color(&manifest.colors.focus) {
+    if let Some(color) = config::parse_color(&colors.focus) {
         theme.set_focus(color);
     }
     theme.set_root_font_size(16.0 * manifest.density);

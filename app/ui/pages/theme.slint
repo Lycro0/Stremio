@@ -717,7 +717,7 @@ export component ThemePage inherits Rectangle {
         { name: "Sunset Crimson", accent: #f43f5e, background: #4c0519, secondary: #881337, card: #9f1239, border: #be123c, text: #ffffff },
         { name: "Snow Light Mode", accent: #6366f1, background: #f8fafc, secondary: #e2e8f0, card: #ffffff, border: #cbd5e1, text: #0f172a },
         { name: "Cream & Coral Warm", accent: #f97316, background: #fafaf9, secondary: #f5f5f4, card: #ffffff, border: #e7e5e4, text: #1c1917 },
-        { name: "OLED Pitch Black", accent: #a855f7, background: #000000, secondary: #121212, card: #181818, border: #282828, text: #ffffff },
+        { name: "OLED Pitch Black", accent: #e50914, background: #000000, secondary: #121212, card: #181818, border: #282828, text: #ffffff },
     ];
 
     private property <[string]> preset-names: [
@@ -817,7 +817,7 @@ export component ThemePage inherits Rectangle {
         else if (name == "Sunset Crimson") { root.selected-preset-idx = 10; root.apply-theme(#f43f5e, #4c0519, #881337, #9f1239, #be123c, #ffffff); }
         else if (name == "Snow Light Mode") { root.selected-preset-idx = 11; root.apply-theme(#6366f1, #f8fafc, #e2e8f0, #ffffff, #cbd5e1, #0f172a); }
         else if (name == "Cream & Coral Warm") { root.selected-preset-idx = 12; root.apply-theme(#f97316, #fafaf9, #f5f5f4, #ffffff, #e7e5e4, #1c1917); }
-        else if (name == "OLED Pitch Black") { root.selected-preset-idx = 13; root.apply-theme(#a855f7, #000000, #121212, #181818, #282828, #ffffff); }
+        else if (name == "OLED Pitch Black") { root.selected-preset-idx = 13; root.apply-theme(#e50914, #000000, #121212, #181818, #282828, #ffffff); }
     }
 
     width: 100%;

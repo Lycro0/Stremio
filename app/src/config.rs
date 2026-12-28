@@ -97,13 +97,19 @@ fn saved_gradient(angle: f32, start: &str, end: &str) -> SavedGradientConfig {
     }
 }
 
+pub fn legacy_desktop_accent(accent: &str) -> bool {
+    let lower = accent.to_ascii_lowercase();
+    let rgb = if lower.len() == 9 { lower.strip_suffix("ff").unwrap_or(&lower) } else { &lower };
+    matches!(rgb, "#a855f7" | "#7b5bf5" | "#3b82f6" | "#6366f1" | "#8b5cf6")
+}
+
 impl Default for ThemeConfig {
     fn default() -> Self {
         Self {
             active_preset_idx: 0,
             font_family: "Plus Jakarta Sans".to_string(),
-            background: "#141414".to_string(),
-            secondary_background: "#141414".to_string(),
+            background: "#000000".to_string(),
+            secondary_background: "#000000".to_string(),
             sidebar_background: "#000000".to_string(),
             modal_background: "#1f1f1f".to_string(),
             drawer_background: "#00000066".to_string(),
@@ -115,9 +121,9 @@ impl Default for ThemeConfig {
             scrim: "#00000066".to_string(),
             accent: "#e50914".to_string(),
             accent_hover: "#b20710".to_string(),
-            success: "#22b365".to_string(),
-            warning: "#f6c700".to_string(),
-            info: "#1245a6".to_string(),
+            success: "#ffffff".to_string(),
+            warning: "#e50914".to_string(),
+            info: "#ffffff".to_string(),
             danger: "#dc2626".to_string(),
             focus: "#ffffff".to_string(),
             title_bar: "#000000".to_string(),
@@ -150,7 +156,7 @@ impl Default for ThemeConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            config_version: 5,
+            config_version: 6,
             server_url: "http://127.0.0.1:11470".to_string(),
             active_tab: 0,
             auto_launch_player: true,
@@ -259,6 +265,23 @@ impl AppConfig {
                 theme.skeleton_shimmer = defaults.skeleton_shimmer;
             }
             self.config_version = 5;
+        }
+        if self.config_version < 6 {
+            let theme = &mut self.theme;
+            if legacy_desktop_accent(&theme.accent) {
+                let mut oled = ThemeConfig::default();
+                oled.font_family.clone_from(&theme.font_family);
+                oled.saved_colors.clone_from(&theme.saved_colors);
+                oled.saved_gradients.clone_from(&theme.saved_gradients);
+                *theme = oled;
+            } else if theme.accent.eq_ignore_ascii_case("#e50914") {
+                theme.background = "#000000".into();
+                theme.secondary_background = "#000000".into();
+                theme.success = "#ffffff".into();
+                theme.warning = "#e50914".into();
+                theme.info = "#ffffff".into();
+            }
+            self.config_version = 6;
         }
         self.config_version != original_version
     }
@@ -391,6 +414,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn desktop_removes_saved_violet_from_config_and_profile() {
+        for accent in ["#A855F7FF", "#7b5bf5", "#3B82F6ff"] {
+            let mut config = AppConfig { config_version: 5, ..Default::default() };
+            config.theme.accent = accent.into();
+            assert!(config.migrate());
+            assert_eq!(config.theme.accent, "#e50914");
+            assert!(!config.migrate());
+            let mut palette = crate::customization::default_theme(crate::customization::HomeLayoutPreset::TopBar).colors;
+            palette.accent = accent.into();
+            palette.normalize_desktop_palette();
+            assert_eq!(palette.accent, "#e50914");
+            assert_eq!(palette.background, "#000000");
+        }
+    }
+
+    #[test]
     fn oled_migrates_stock_palette_once_and_preserves_swatches() {
         let mut config = AppConfig {
             config_version: 3,
@@ -401,7 +440,7 @@ mod tests {
         config.theme.accent = "#7B5BF5".into();
         config.theme.saved_colors = vec!["#abcdef".into()];
         assert!(config.migrate());
-        assert_eq!(config.theme.background, "#141414");
+        assert_eq!(config.theme.background, "#000000");
         assert_eq!(config.theme.accent, "#e50914");
         assert_eq!(config.theme.saved_colors, ["#abcdef"]);
         assert!(!config.migrate());
@@ -428,7 +467,7 @@ mod tests {
             }
             assert!(config.migrate());
             assert_eq!(config.theme.accent, if custom { "#123456" } else { "#e50914" });
-            assert_eq!(config.theme.background, if custom { "#000000" } else { "#141414" });
+            assert_eq!(config.theme.background, "#000000");
             assert!(!config.migrate());
         }
     }
@@ -453,9 +492,9 @@ mod tests {
         let mut config = legacy_config();
 
         assert!(config.migrate());
-        assert_eq!(config.config_version, 5);
-        assert_eq!(config.theme.background, "#141414");
-        assert_eq!(config.theme.secondary_background, "#141414");
+        assert_eq!(config.config_version, 6);
+        assert_eq!(config.theme.background, "#000000");
+        assert_eq!(config.theme.secondary_background, "#000000");
         assert_eq!(config.theme.success, "#22b365");
     }
 
@@ -465,7 +504,7 @@ mod tests {
         config.theme.accent = "#ff3366".to_string();
 
         assert!(config.migrate());
-        assert_eq!(config.config_version, 5);
+        assert_eq!(config.config_version, 6);
         assert_eq!(config.theme.background, "#08070d");
         assert_eq!(config.theme.accent, "#ff3366");
     }
@@ -481,7 +520,7 @@ mod tests {
         };
 
         assert!(config.migrate());
-        assert_eq!(config.config_version, 5);
+        assert_eq!(config.config_version, 6);
         assert_eq!(
             config.hover_trailer_preview_delay_ms,
             DEFAULT_HOVER_PREVIEW_DELAY_MS

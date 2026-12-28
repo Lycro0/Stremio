@@ -1340,13 +1340,19 @@ export component MainWindow inherits Window {
                     padding-right: root.ui-unit;
                     alignment: space-between;
 
-                    // Left Block: Logo symbol
-                    Rectangle {
+                    ButtonSurface {
+                        accessible-name: @tr("Home");
+                        border-radius: 12px;
+                        background: self.has-hover ? Theme.overlay-hover : transparent;
+                        clicked => {
+                            root.profile-menu-open = false;
+                            root.destination(0);
+                        }
                         width: Theme.vertical-nav-bar-size;
                         height: Theme.horizontal-nav-bar-size;
                         
                         Image {
-                            source: @image-url("assets/images/stremio-logo.svg");
+                            source: @image-url("assets/images/desktop_icon.png");
                             width: 2.5 * root.ui-unit;
                             height: 2.5 * root.ui-unit;
                             x: (parent.width - self.width) / 2;
@@ -1458,7 +1464,7 @@ export component MainWindow inherits Window {
                             border-radius: 0.75 * root.ui-unit;
                             background: top-fullscreen.has-hover ? Theme.overlay : transparent;
                             top-fullscreen := TouchArea {
-                                clicked => { root.player-toggle-fullscreen(); }
+                                clicked => { root.toggle-fullscreen(); }
                             }
                              Image {
                                 source: @image-url("assets/images/icons/maximize.svg");
