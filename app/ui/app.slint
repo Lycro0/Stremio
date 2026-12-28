@@ -1340,26 +1340,32 @@ export component MainWindow inherits Window {
                     padding-right: root.ui-unit;
                     alignment: space-between;
 
-                    ButtonSurface {
-                        accessible-name: @tr("Home");
-                        border-radius: 12px;
-                        background: self.has-hover ? Theme.overlay-hover : transparent;
-                        clicked => {
-                            root.profile-menu-open = false;
-                            root.destination(0);
-                        }
+                    Rectangle {
                         width: Theme.vertical-nav-bar-size;
                         height: Theme.horizontal-nav-bar-size;
-                        
-                        Image {
-                            source: @image-url("assets/images/desktop_icon.png");
-                            width: 2.5 * root.ui-unit;
-                            height: 2.5 * root.ui-unit;
+                        ButtonSurface {
+                            accessible-name: @tr("Home");
+                            width: 3.25 * root.ui-unit;
+                            height: self.width;
                             x: (parent.width - self.width) / 2;
                             y: (parent.height - self.height) / 2;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                            opacity: 0.9;
+                            border-radius: 10px;
+                            background: transparent;
+                            clicked => {
+                                root.profile-menu-open = false;
+                                root.destination(0);
+                            }
+                            Image {
+                                source: @image-url("assets/images/home-mark.svg");
+                                width: 2.5 * root.ui-unit;
+                                height: self.width;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                image-fit: contain;
+                                opacity: parent.pressed ? 0.7 : 1;
+                                transform-scale: parent.has-hover ? 1.05 : 1;
+                                animate transform-scale { duration: Theme.motion-fast; easing: ease-out; }
+                            }
                         }
                     }
 

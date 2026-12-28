@@ -2,6 +2,10 @@ import Foundation
 
 @main struct SubtitleSelectionTests {
     static func main() {
+        precondition(CaptionCoordinator.safeSelection(0, count: 0) == -1)
+        precondition(CaptionCoordinator.safeSelection(1, count: 1) == -1)
+        precondition(CaptionCoordinator.safeSelection(-1, count: 2) == -1)
+        precondition(CaptionCoordinator.safeSelection(1, count: 2) == 1)
         typealias C = SubtitleCandidate
         let full = C(index: 1, language: "eng", title: "English")
         let forced = C(index: 0, language: "en", title: "English", forced: true, isDefault: true)

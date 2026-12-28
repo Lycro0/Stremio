@@ -88,14 +88,15 @@ final class DownloadManager: ObservableObject {
 
     func delete(id: String) {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
-        if let tid = items[i].taskID {
-            session.getAllTasks { tasks in tasks.first { $0.taskIdentifier == tid }?.cancel() }
-        }
         let old = items[i]
         var next = items
         next.remove(at: i)
         guard persist(next) else { return }
         items = next
+        // A failed metadata write must not cancel an otherwise live download.
+        if let tid = old.taskID {
+            session.getAllTasks { tasks in tasks.first { $0.taskIdentifier == tid }?.cancel() }
+        }
         resumeData[id] = nil
         if let url = Self.storage.local(old), old.fileName?.hasPrefix("Media/") == true {
             try? FileManager.default.removeItem(at: url)

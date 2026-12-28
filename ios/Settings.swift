@@ -63,7 +63,7 @@ struct SettingsView: View {
                     }
                 }
                 Section("Sources") {
-                    Toggle("Hide media server icons on Home",isOn:$hideServers)
+                    Toggle("Hide media server icons on Home",isOn:$hideServers).tint(NetflixTheme.accent)
                     NavigationLink { MediaServersView() } label: {
                         Label("Media servers (Jellyfin/Emby)", systemImage: "server.rack")
                     }
@@ -172,7 +172,7 @@ struct SettingsView: View {
             case 2, 4:
                 Label(discord.status == 2 ? "Discord linked" : "Discord rejected an update",
                       systemImage: "checkmark.circle.fill")
-                Toggle("Share what I'm watching", isOn: $sharePlayback)
+                Toggle("Share what I'm watching", isOn: $sharePlayback).tint(NetflixTheme.accent)
                     .onChange(of: sharePlayback) { _ in discord.sharingChanged() }
                 Button("Disconnect Discord", role: .destructive) { discord.disconnect() }
             case 5:
@@ -227,13 +227,13 @@ struct PlayerSettingsView: View {
     var body: some View {
         Form {
             Section("Playback") {
-                Toggle("Auto-play next episode", isOn: $autoNext)
-                Toggle("Auto-skip intros", isOn: $skipIntroAuto)
-                Toggle("Gestures (seek, brightness, volume)", isOn: $gestures)
+                Toggle("Auto-play next episode", isOn: $autoNext).tint(NetflixTheme.accent)
+                Toggle("Auto-skip intros", isOn: $skipIntroAuto).tint(NetflixTheme.accent)
+                Toggle("Gestures (seek, brightness, volume)", isOn: $gestures).tint(NetflixTheme.accent)
                 Picker("Default speed", selection: $defaultSpeed) {
                     ForEach(Self.speeds, id: \.self) { Text(String(format: "%gx", $0)).tag($0) }
                 }
-                Toggle("Background playback", isOn: $backgroundPlay)
+                Toggle("Background playback", isOn: $backgroundPlay).tint(NetflixTheme.accent)
                 Picker("Double-tap center", selection: $doubleTapCenter) {
                     Text("Play/Pause").tag("playPause")
                     Text("Zoom").tag("fill")
@@ -259,16 +259,16 @@ struct PlayerSettingsView: View {
                     Text("60 s").tag(60.0)
                     Text("120 s").tag(120.0)
                 }
-                Toggle("HDR & Dolby Vision", isOn: $hdr)
-                Toggle("Always use FFmpeg engine", isOn: $preferFFmpeg)
-                Toggle("Native compatibility routing (experimental)", isOn: $nativeFirst)
+                Toggle("HDR & Dolby Vision", isOn: $hdr).tint(NetflixTheme.accent)
+                Toggle("Always use FFmpeg engine", isOn: $preferFFmpeg).tint(NetflixTheme.accent)
+                Toggle("Native compatibility routing (experimental)", isOn: $nativeFirst).tint(NetflixTheme.accent)
                     .disabled(preferFFmpeg)
-                Toggle("Local remux eligibility (diagnostics only)", isOn: $remuxPlanning)
+                Toggle("Local remux eligibility (diagnostics only)", isOn: $remuxPlanning).tint(NetflixTheme.accent)
                 if remuxPlanning {
                     Text("Reports local MKV candidates in playback stats. No conversion or server is enabled.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                Toggle("Volume boost", isOn: $audioBoost)
+                Toggle("Volume boost", isOn: $audioBoost).tint(NetflixTheme.accent)
                 // Info.plist already opts into ProMotion. iOS schedules AVPlayer playback
                 // and may override display-link pacing. AVDisplayManager is unavailable here.
             }

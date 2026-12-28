@@ -567,7 +567,7 @@ struct Detail: View {
             let inSeason = episodes.filter { $0.season == season }
             let allWatched = !inSeason.isEmpty && inSeason.allSatisfy { DetailProgress.watched($0.id) }
             Menu {
-                Toggle("Play next", isOn: $autoNext)
+                Toggle("Play next", isOn: $autoNext).tint(NetflixTheme.accent)
                 Button {
                     for episode in inSeason { DetailProgress.setWatched(episode.id, !allWatched) }
                     progressTick += 1

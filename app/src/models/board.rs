@@ -389,40 +389,57 @@ pub fn sync(
     ui.set_spotlight_key(key);
     ui.set_spotlight_image(image);
 
-    // Update rows in-place when the section count is stable so the ListView
-    // keeps its current viewport-y. A full model replacement resets scroll
-    // position, which causes a visible snap-back during lazy catalog loading.
-    // Per-section fingerprints skip set_row_data for unchanged rows, avoiding
-    // Slint re-instantiating all cards in rows whose data didn't change.
+    // Keep the same model through lazy loads. Slint can adjust its first
+    // visible row on insert/remove, but replacing the model resets the viewport.
     let existing = ui.get_board_sections();
-    let mut cached_fps = SECTION_FINGERPRINTS
+    let mut cache = SECTION_FINGERPRINTS
         .get_or_init(|| Mutex::new(Vec::new()))
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if existing.row_count() == board_sections.len() {
-        for (index, section) in board_sections.into_iter().enumerate() {
-            let fp = section_data_fingerprint(&section);
-            if cached_fps.get(index) != Some(&fp) {
-                existing.set_row_data(index, section);
-                if index < cached_fps.len() {
-                    cached_fps[index] = fp;
-                } else {
-                    cached_fps.push(fp);
-                }
-            }
-        }
+    if let Some(model) = existing.as_any().downcast_ref::<slint::VecModel<BoardSection>>() {
+        reconcile_sections(model, &mut cache, board_sections);
     } else {
-        *cached_fps = board_sections
-            .iter()
-            .map(section_data_fingerprint)
-            .collect();
-        let sections_model = slint::VecModel::from(board_sections);
-        ui.set_board_sections(slint::ModelRc::new(sections_model));
+        *cache = board_sections.iter().map(section_data_fingerprint).collect();
+        ui.set_board_sections(slint::ModelRc::new(slint::VecModel::from(board_sections)));
     }
+}
+
+// Catalogs are projected in ascending order with Continue Watching at -1.
+// A pending catalog can disappear when its provider reports empty content.
+fn reconcile_sections(
+    model: &slint::VecModel<BoardSection>,
+    cache: &mut Vec<SyncFingerprint>,
+    sections: Vec<BoardSection>,
+) {
+    if cache.len() != model.row_count() {
+        *cache = model.iter().map(|row| section_data_fingerprint(&row)).collect();
+    }
+    let total = sections.len();
+    for (i, section) in sections.into_iter().enumerate() {
+        while model.row_data(i).is_some_and(|old| old.catalog_index < section.catalog_index) {
+            model.remove(i);
+            cache.remove(i);
+        }
+        let fp = section_data_fingerprint(&section);
+        if model.row_data(i).is_none_or(|old| old.catalog_index != section.catalog_index) {
+            model.insert(i, section);
+            cache.insert(i, fp);
+        } else if cache[i] != fp {
+            model.set_row_data(i, section);
+            cache[i] = fp;
+        }
+    }
+    while model.row_count() > total {
+        model.remove(model.row_count() - 1);
+    }
+    cache.truncate(total);
 }
 
 fn section_data_fingerprint(section: &BoardSection) -> SyncFingerprint {
     let mut fp = Fingerprint::new();
+    fp.str(section.addon_base.as_str());
+    fp.str(section.catalog_id.as_str());
+    fp.str(section.r_type.as_str());
     fp.str(section.title.as_str());
     fp.bool(section.loading);
     fp.str(section.error_message.as_str());
@@ -436,9 +453,49 @@ fn section_data_fingerprint(section: &BoardSection) -> SyncFingerprint {
             fp.str(item.media_type.as_str());
             fp.str(item.title.as_str());
             fp.str(item.poster_url.as_str());
+            fp.str(item.video_id.as_str());
+            fp.bool(item.can_play);
+            fp.u64(u64::from(item.progress_value.to_bits()));
             fp.bool(item.show_progress);
             fp.usize(item.new_videos.max(0) as usize);
         }
     }
     fp.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rows(ids: &[i32]) -> Vec<BoardSection> {
+        ids.iter().map(|&catalog_index| BoardSection {
+            catalog_index, ..Default::default()
+        }).collect()
+    }
+
+    #[test]
+    fn lazy_shelves_keep_model_and_cache_aligned() {
+        let model = slint::VecModel::from(rows(&[-1, 0, 1, 2, 3]));
+        let mut cache = Vec::new();
+        for ids in [&[-1, 0, 2, 3, 4][..], &[0, 2, 4], &[-1, 0, 1, 2, 4], &[], &[1]] {
+            reconcile_sections(&model, &mut cache, rows(ids));
+            assert_eq!(model.iter().map(|row| row.catalog_index).collect::<Vec<_>>(), ids);
+            assert_eq!(cache.len(), ids.len());
+        }
+    }
+
+    #[test]
+    fn same_title_new_episode_refreshes_resume_data() {
+        let model = slint::VecModel::from(rows(&[-1]));
+        let mut cache = Vec::new();
+        for episode in ["one", "two"] {
+            let mut next = rows(&[-1]);
+            next[0].items = slint::ModelRc::new(slint::VecModel::from(vec![MediaCardItem {
+                video_id: episode.into(), ..Default::default()
+            }]));
+            reconcile_sections(&model, &mut cache, next);
+            let card = model.row_data(0).unwrap().items.row_data(0).unwrap();
+            assert_eq!(card.video_id.as_str(), episode);
+        }
+    }
 }

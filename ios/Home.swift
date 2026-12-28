@@ -821,7 +821,7 @@ struct HomeView: View {
         }
         guard token == generation, !Task.isCancelled else { return }
         if selection == "Trakt" && !rows.contains(where: \.trakt) { selection = "All" }
-        await loadBecause(recent)
+        await loadBecause(recent, token: token)
     }
 
     @MainActor private func display(_ fresh: [HomeRow], token: Int, newOnly: Bool) async {
@@ -864,22 +864,28 @@ struct HomeView: View {
             for (title, providers) in jobs {
                 group.addTask { (title.id, await HomeLoader.meta(title, providers: providers)) }
             }
-            for await (id, meta) in group { if let meta { heroMeta[id] = meta } }
+            for await (id, meta) in group {
+                guard !Task.isCancelled else { group.cancelAll(); return }
+                if let meta { heroMeta[id] = meta }
+            }
         }
     }
 
     /// "Because you watched X": genre of the most recent library item, via a genre-filterable catalog.
-    @MainActor private func loadBecause(_ source: Title?) async {
+    @MainActor private func loadBecause(_ source: Title?, token: Int) async {
+        guard token == generation, !Task.isCancelled else { return }
         guard let source else { because = nil; return }
         if because?.source.id == source.id { return }
-        guard let meta = await HomeLoader.meta(source, providers: HomeLoader.metaProviders(profile, source)),
-              let genre = meta.genres.first else { because = nil; return }
+        because = nil
+        let meta = await HomeLoader.meta(source, providers: HomeLoader.metaProviders(profile, source))
+        guard token == generation, !Task.isCancelled, let genre = meta?.genres.first else { return }
         var manifests = profile.installed.filter { addon in addon.catalogs.contains { $0.type == source.type } }
             .compactMap(\.manifest)
         let cinema = API.cinema.appendingPathComponent("manifest.json")
         if !manifests.contains(cinema) { manifests.append(cinema) }
         guard let url = await HomeLoader.genreCatalog(manifests, type: source.type, genre: genre),
-              let json = try? await API.fetch(url) else { because = nil; return }
+              token == generation, !Task.isCancelled,
+              let json = try? await API.fetch(url), token == generation, !Task.isCancelled else { return }
         let seen = Set(resume.map(\.id) + added.map(\.id) + [source.id])
         let titles = (json["metas"] as? [API.Object] ?? []).compactMap(Title.init).filter { !seen.contains($0.id) }
         because = titles.isEmpty ? nil : (source, Array(titles.prefix(20)))

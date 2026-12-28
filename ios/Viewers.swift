@@ -264,7 +264,7 @@ private struct ViewerEditor: View {
                 Section {
                     if isNew {
                         Toggle("Device-only library", isOn: Binding(get: { draft.deviceOnly == true },
-                                                                    set: { draft.deviceOnly = $0 }))
+                                                                    set: { draft.deviceOnly = $0 })).tint(NetflixTheme.accent)
                     } else {
                         LabeledContent("Library", value: draft.deviceOnly == true ? "This iPhone" : "Stremio account")
                     }

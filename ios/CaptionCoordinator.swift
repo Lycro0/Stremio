@@ -77,6 +77,10 @@ struct SubtitleCandidate {
 
 /// A user selection is authoritative even if an earlier automatic load finishes late.
 struct CaptionCoordinator: Equatable {
+    // A stream refresh can shrink the option list after a user selects a track.
+    static func safeSelection(_ index: Int32, count: Int) -> Int32 {
+        index >= 0 && Int(index) < count ? index : -1
+    }
     enum Owner: Equatable { case off, embedded(Int32), external }
     private(set) var owner = Owner.off
     private(set) var manual = false

@@ -270,7 +270,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     @Published private(set) var activeSegment: SkipSegment?
     @Published private(set) var nearEnd = false
     private var segments: [SkipSegment] = []
-    private var segmentsRequested = false
+    private var segmentTask: Task<Void, Never>?
     private var autoSkipped: Set<Double> = []
     // Lock screen / Control Center: our own remote command targets and the static Now Playing fields.
     private var remoteTargets: [(MPRemoteCommand, Any)] = []
@@ -467,12 +467,12 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         if clock.position != time { clock.position = time }
         if clock.duration != total { clock.duration = total }
         for handler in tickHandlers { handler(time, total) }
-        if !segmentsRequested, total > 0 {
-            segmentsRequested = true
+        if segmentTask == nil, total > 0 {
             let id = videoID, type = mediaType
-            Task { [weak self] in
+            segmentTask = Task { [weak self] in
                 let found = await SkipSegments.fetch(videoID: id, mediaType: type, duration: total)
-                self?.segments = found
+                guard !Task.isCancelled, let self, self.running else { return }
+                self.segments = found
             }
         }
         updateSegments(time: time, total: total)
@@ -696,7 +696,9 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
             index = selected
         }
         if let group = avLegible, let item = (layer?.player as? KSAVPlayer)?.player.currentItem {
-            item.select(index >= 0 ? group.options[Int(index)] : nil, in: group)
+            let options = group.options
+            index = CaptionCoordinator.safeSelection(index, count: options.count)
+            item.select(index >= 0 ? options[Int(index)] : nil, in: group)
         } else if !avSubtitleSource.isEmpty {
             for (offset, track) in avSubtitleSource.enumerated() { track.isEnabled = Int32(offset) == index }
         } else {
@@ -938,6 +940,8 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         if !finished { engine?.pause() }
         publish(stopping: true)
         running = false
+        segmentTask?.cancel()
+        segmentTask = nil
         engine?.stop()
         engine = nil
         decoderID = nil
@@ -1044,8 +1048,7 @@ private enum Orientation {
 }
 
 private func clockText(_ seconds: Double) -> String {
-    guard seconds.isFinite, seconds >= 0 else { return "--:--" }
-    let total = Int(seconds)
+    guard seconds >= 0, let total = Int(exactly: seconds.rounded(.towardZero)) else { return "--:--" }
     let h = total / 3600, m = (total % 3600) / 60, s = total % 60
     return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
 }
@@ -1331,7 +1334,7 @@ struct Cinema: View {
                 ForEach(session.videoBadges, id: \.self) { badge in
                     Text("Source: \(badge)")
                 }
-                Toggle(isOn: $showStats) { Label("Stats for nerds", systemImage: "chart.bar.doc.horizontal") }
+                Toggle(isOn: $showStats) { Label("Stats for nerds", systemImage: "chart.bar.doc.horizontal") }.tint(NetflixTheme.accent)
                     .onAppear(perform: menuOpened).onDisappear(perform: menuClosed)
             } label: {
                 Image(systemName: "ellipsis.circle").font(.title3).frame(width: 44, height: 44)

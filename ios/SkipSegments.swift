@@ -41,6 +41,7 @@ enum SkipSegments {
     /// close open-ended segments (credits running to the end).
     static func fetch(videoID: String?, mediaType: String, duration: Double? = nil) async -> [SkipSegment] {
         guard let videoID, !videoID.isEmpty else { return [] }
+        let duration = duration.flatMap { $0.isFinite && $0 > 0 && $0 < Double(Int.max / 1000) ? $0 : nil }
         let durationKey = duration.map { String(Int($0)) } ?? "-"
         let key = "\(videoID)|\(mediaType)|\(durationKey)"
         if let cached = await cache.get(key) { return cached }
@@ -72,7 +73,8 @@ enum SkipSegments {
             }
         }
         result.sort { $0.start < $1.start }
-        await cache.set(key, result)
+        guard !Task.isCancelled else { return [] }
+        if !result.isEmpty { await cache.set(key, result) }
         return result
     }
 

@@ -182,13 +182,13 @@ struct SubtitleSettingsPanel: View {
                     }.buttonStyle(.plain).accessibilityLabel(Text(key))
                 }
             }
-            Toggle("Bold", isOn: s.$bold)
+            Toggle("Bold", isOn: s.$bold).tint(NetflixTheme.accent)
             if !s.bold {
                 Picker("Weight", selection: s.$weight) {
                     ForEach(["Regular", "Medium", "Semibold"], id: \.self) { Text($0) }
                 }
             }
-            Toggle("Italic", isOn: s.$italic)
+            Toggle("Italic", isOn: s.$italic).tint(NetflixTheme.accent)
             slider("Letter spacing", s.$tracking, -2...6, 0.25)
             slider("Line spacing", s.$spacing, 0...16, 1)
             Picker("Line alignment", selection: s.$align) {

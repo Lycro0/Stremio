@@ -75,7 +75,7 @@ struct NotificationsCalendarView: View {
                             requesting = true
                             Task { await tracker.setReminders(value); requesting = false }
                         }
-                    )).disabled(requesting).tint(NetflixTheme.positive)
+                    )).disabled(requesting).tint(NetflixTheme.accent)
                     if let message = tracker.message { Text(message).font(.footnote).foregroundStyle(.secondary) }
                 } footer: {
                     Text("Opening Updates clears the badge. Episodes stay here until watched or outside the selected time range. Reminders use the release times supplied by your add-ons.")
@@ -87,7 +87,7 @@ struct NotificationsCalendarView: View {
                             set: { enabled in
                                 if enabled == tracker.isMuted(show.id) { tracker.toggleMute(show.id) }
                             }
-                        )).tint(NetflixTheme.positive)
+                        )).tint(NetflixTheme.accent)
                     }
                 }
                 Section { NavigationLink("Downloads") { DownloadsView() } }
@@ -161,7 +161,7 @@ struct NotificationsCalendarView: View {
     private var today: some View {
         Button("Jump to Today") { selected = Date(); all = false }.fontWeight(.semibold).frame(minHeight: 44)
     }
-    private var allToggle: some View { Toggle("All Upcoming", isOn: $all).tint(NetflixTheme.positive) }
+    private var allToggle: some View { Toggle("All Upcoming", isOn: $all).tint(NetflixTheme.accent) }
 
     @ViewBuilder private var agenda: some View {
         let events = tracker.upcoming.filter { all || local.isDate($0.released, inSameDayAs: selected) }
