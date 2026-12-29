@@ -19,7 +19,19 @@ export component StreamRow inherits Rectangle {
 
     height: 5.6 * root.unit;
     border-radius: Theme.border-radius;
-    background: root.selected || area.has-hover ? Theme.overlay-hover : transparent;
+    background: root.selected || area.has-hover || keys.has-focus ? Theme.overlay-hover : transparent;
+    border-width: keys.has-focus ? 2px : 0px;
+    border-color: Theme.text-primary;
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.play();
+                return accept;
+            }
+            return reject;
+        }
+    }
 
     accessible-role: button;
     accessible-label: root.name + " " + root.description + " " + root.score-details;
@@ -120,7 +132,7 @@ export component StreamRow inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 text: root.score-label;
-                color: root.filtered ? Theme.danger : Theme.accent;
+                color: root.filtered ? #ffb1ae : Theme.text-primary;
                 font-size: 0.78 * root.unit;
                 font-weight: 650;
                 horizontal-alignment: center;
@@ -134,17 +146,18 @@ export component StreamRow inherits Rectangle {
             }
         }
 
-        if (root.selected || area.has-hover) : Rectangle {
+        Rectangle {
             width: 3 * root.unit;
             height: parent.height;
             background: transparent;
 
             play-button := Rectangle {
+                opacity: root.selected || area.has-hover || keys.has-focus ? 1 : 0.55;
                 y: (parent.height - self.height) / 2;
                 width: 3 * root.unit;
                 height: 3 * root.unit;
                 border-radius: self.width / 2;
-                background: Theme.success;
+                background: Theme.text-primary;
 
                 Image {
                     x: (parent.width - self.width) / 2;
@@ -152,7 +165,7 @@ export component StreamRow inherits Rectangle {
                     width: 1.4 * root.unit;
                     height: 1.4 * root.unit;
                     source: @image-url("../assets/images/icons/play.svg");
-                    colorize: Theme.text-primary;
+                    colorize: #000;
                     image-fit: contain;
                 }
             }
@@ -238,7 +251,14 @@ export component EpisodeRow inherits Rectangle {
             background: Theme.overlay-color;
             clip: true;
 
-            FallbackImage {
+            if (root.blur-spoiler) : Image {
+                width: 1.8 * root.unit;
+                height: self.width;
+                source: @image-url("../assets/images/icons/eye-off.svg");
+                colorize: Theme.text-secondary;
+                image-fit: contain;
+            }
+            if (!root.blur-spoiler) : FallbackImage {
                 width: parent.width;
                 height: parent.height;
                 source: root.thumbnail;

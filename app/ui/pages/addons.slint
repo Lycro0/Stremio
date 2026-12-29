@@ -389,14 +389,16 @@ export component AddonsPage inherits Rectangle {
                     icon-size: 1.2 * root.unit;
                     label-font-size: root.unit;
                     primary: true;
-                    accent-color: Theme.success;
-                    hover-color: transparent;
-                    hover-outline-color: Theme.success;
+                    accent-color: Theme.text-primary;
+                    foreground-color: Theme.background;
+                    hover-color: Theme.text-secondary;
                     clicked => { root.add-modal-open = true; }
                 }
 
                 SearchBar {
-                    width: 14 * root.unit;
+                    width: root.active-filter == "Stremio Addons"
+                        ? clamp(root.width - 56 * root.unit, 10 * root.unit, 18 * root.unit)
+                        : 16 * root.unit;
                     height: 3 * root.unit;
                     unit: root.unit;
                     title: @tr("Search addons");
@@ -439,8 +441,10 @@ export component AddonsPage inherits Rectangle {
             vertical-stretch: 1;
             unit: root.unit;
             icon-source: @image-url("../assets/images/icons/addons.svg");
-            title: @tr("No addons found");
-            message: @tr("Try another filter or install an addon by manifest URL.");
+            title: root.search-query == "" ? @tr("No add-ons here yet") : @tr("No matching add-ons");
+            message: root.search-query == ""
+                ? @tr("Browse community add-ons or add one by manifest URL.")
+                : @tr("Try a different name or clear the search field.");
         }
 
         if (!root.loading

@@ -171,10 +171,10 @@ export component SearchField inherits Rectangle {
     }
 
     height: 3.25 * root.unit;
-    border-radius: root.height / 2;
-    background: root.surface-color;
+    border-radius: Theme.compact-radius;
+    background: root.has-focus ? Theme.interactive : root.surface-color;
     border-width: root.has-focus ? 1px : 0px;
-    border-color: Theme.accent;
+    border-color: Theme.focus;
 
     focus-area := TouchArea {
         x: 0px;
@@ -186,8 +186,8 @@ export component SearchField inherits Rectangle {
     }
 
     nav-input := StremioTextInput {
-        x: 2.4 * root.unit;
-        width: max(0px, parent.width - 5.75 * root.unit);
+        x: root.unit;
+        width: max(0px, parent.width - 4.25 * root.unit);
         height: parent.height;
         text <=> root.text;
         placeholder-text: root.placeholder-text;
@@ -203,7 +203,7 @@ export component SearchField inherits Rectangle {
         x: parent.width - 3.25 * root.unit;
         width: 3.25 * root.unit;
         height: parent.height;
-        border-radius: root.height / 2;
+        border-radius: Theme.compact-radius;
         enabled: root.enabled;
         accessible-name: root.text == "" ? @tr("STREMIO_TV_NAV_SEARCH" => "Search") : @tr("Clear search");
         clicked => {

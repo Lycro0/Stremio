@@ -423,7 +423,9 @@ pub fn sync<F: LibraryFilter>(
         fingerprint.str(&item.r#type);
         fingerprint.optional_str(item.behavior_hints.default_video_id.as_deref());
         fingerprint.bool(item.watched());
-        fingerprint.u64(item.progress().to_bits());
+        fingerprint.u64(item.state.time_offset);
+        fingerprint.u64(item.state.duration);
+        fingerprint.optional_str(item.state.video_id.as_deref());
         fingerprint.str(&item.name);
         fingerprint.optional_str(item.poster.as_ref().map(url::Url::as_str));
         fingerprint.usize(
@@ -468,7 +470,13 @@ pub fn sync<F: LibraryFilter>(
                     .unwrap_or_default()
                     .into(),
                 poster: crate::image_cache::get_cached_image(&item.poster),
-                description: item.r#type.as_str().into(),
+                description: super::board::watch_context(
+                    &item.r#type,
+                    &item.id,
+                    item.state.video_id.as_deref(),
+                    item.state.time_offset,
+                    item.state.duration,
+                ).into(),
                 show_checkmark: item.watched(),
                 show_progress: progress > 0.0,
                 progress_value: (progress / 100.0).clamp(0.0, 1.0) as f32,

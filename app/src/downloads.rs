@@ -9,8 +9,10 @@ use std::{
 };
 
 use credential_store::{CredentialError, CredentialRef, CredentialStore, SecretKind, SecretValue};
-use futures::StreamExt;
-use reqwest::{Client, StatusCode, header::RANGE};
+use reqwest::{
+    Client, StatusCode,
+    header::{CONTENT_RANGE, RANGE},
+};
 use serde::{Deserialize, Serialize};
 use slint::ComponentHandle;
 use tokio::{
@@ -151,7 +153,31 @@ pub async fn list_jobs(profile_id: &str) -> Result<Vec<DownloadJob>, DownloadErr
 }
 
 pub async fn job(job_id: &str) -> Result<DownloadJob, DownloadError> {
-    load_job(job_id).await
+    let job = load_job(job_id).await?;
+    let current = crate::profiles::active_profile_id()
+        .await
+        .map_err(|_| DownloadError::Database)?;
+    if job.profile_id != current.as_str() {
+        return Err(DownloadError::Missing);
+    }
+    Ok(job)
+}
+
+async fn forget_completed(job_id: &str) -> Result<(), DownloadError> {
+    let profile = crate::profiles::active_profile_id()
+        .await
+        .map_err(|_| DownloadError::Database)?;
+    let conn = crate::db::get_conn()
+        .await
+        .map_err(|_| DownloadError::Database)?;
+    // Only the completed index entry is removed. A download may be shared by other applications.
+    conn.execute(
+        "DELETE FROM download_jobs WHERE id = ? AND profile_id = ? AND state = 'completed'",
+        (job_id, profile.as_str()),
+    )
+    .await
+    .map_err(|_| DownloadError::Database)?;
+    Ok(())
 }
 
 pub fn setup_ui_callbacks(
@@ -182,6 +208,10 @@ pub fn setup_ui_callbacks(
             let weak = weak.clone();
             let job_id = job_id.to_string();
             tokio::spawn(async move {
+                if job(&job_id).await.is_err() {
+                    project_active_profile(weak).await;
+                    return;
+                }
                 if let Err(error) = manager.pause(&job_id).await {
                     set_downloads_error(&weak, error.to_string());
                 }
@@ -197,6 +227,10 @@ pub fn setup_ui_callbacks(
             let weak = weak.clone();
             let job_id = job_id.to_string();
             tokio::spawn(async move {
+                if job(&job_id).await.is_err() {
+                    project_active_profile(weak).await;
+                    return;
+                }
                 if let Err(error) = manager.resume(&job_id).await {
                     set_downloads_error(&weak, error.to_string());
                 }
@@ -212,10 +246,27 @@ pub fn setup_ui_callbacks(
             let weak = weak.clone();
             let job_id = job_id.to_string();
             tokio::spawn(async move {
+                if job(&job_id).await.is_err() {
+                    project_active_profile(weak).await;
+                    return;
+                }
                 if let Err(error) = manager.cancel(&job_id).await {
                     set_downloads_error(&weak, error.to_string());
                 }
                 project_active_profile(weak).await;
+            });
+        }
+    });
+    ui.on_downloads_forget({
+        let weak = ui.as_weak();
+        move |job_id| {
+            let weak = weak.clone();
+            let job_id = job_id.to_string();
+            tokio::spawn(async move {
+                match forget_completed(&job_id).await {
+                    Ok(()) => project_active_profile(weak).await,
+                    Err(error) => set_downloads_error(&weak, error.to_string()),
+                }
             });
         }
     });
@@ -227,16 +278,14 @@ pub fn setup_ui_callbacks(
             tokio::spawn(async move {
                 match job(&job_id).await {
                     Ok(job) => {
-                        let target = if job.destination.exists() {
-                            job.destination
-                        } else {
-                            job.destination
-                                .parent()
-                                .map(Path::to_path_buf)
-                                .unwrap_or(job.destination)
+                        let Some(target) = job.destination.parent() else {
+                            return;
                         };
-                        if let Err(error) = open::that_detached(target) {
-                            set_downloads_error(&weak, error.to_string());
+                        if open::that_detached(target).is_err() {
+                            set_downloads_error(
+                                &weak,
+                                "Cannot open the downloads folder".to_owned(),
+                            );
                         }
                     }
                     Err(error) => {
@@ -257,8 +306,21 @@ pub fn setup_ui_callbacks(
             tokio::spawn(async move {
                 match job(&job_id).await {
                     Ok(job) if job.state == DownloadState::Completed => {
+                        if !tokio::fs::metadata(&job.destination)
+                            .await
+                            .is_ok_and(|m| m.is_file())
+                        {
+                            set_downloads_error(
+                                &weak,
+                                "File missing. Check the downloads folder.".to_owned(),
+                            );
+                            return;
+                        }
                         let _ = slint::invoke_from_event_loop(move || {
                             if let (Some(ui), Some(playback)) = (weak.upgrade(), playback) {
+                                if job.profile_id != ui.get_profile_picker_selected_id().as_str() {
+                                    return;
+                                }
                                 playback.play_local_file(
                                     &ui,
                                     &navigation,
@@ -390,10 +452,12 @@ fn set_downloads_error(ui_weak: &slint::Weak<crate::MainWindow>, message: String
 }
 
 pub async fn project_active_profile(ui_weak: slint::Weak<crate::MainWindow>) {
+    let mut projected_profile = None;
     let result = async {
         let profile_id = crate::profiles::active_profile_id()
             .await
             .map_err(|_| DownloadError::Database)?;
+        projected_profile = Some(profile_id.as_str().to_owned());
         list_jobs(profile_id.as_str()).await
     }
     .await;
@@ -405,20 +469,31 @@ pub async fn project_active_profile(ui_weak: slint::Weak<crate::MainWindow>) {
                         .bytes_total
                         .filter(|total| *total > 0)
                         .map(|total| job.bytes_downloaded as f32 / total as f32)
-                        .unwrap_or_default()
+                        .unwrap_or(if job.state == DownloadState::Completed {
+                            1.0
+                        } else {
+                            0.0
+                        })
                         .clamp(0.0, 1.0);
                     let status = match job.state {
                         DownloadState::Queued => "Queued".to_owned(),
                         DownloadState::Resolving => "Resolving source…".to_owned(),
-                        DownloadState::Downloading => format!(
-                            "{} / {}",
-                            format_bytes(job.bytes_downloaded),
-                            job.bytes_total
-                                .map(format_bytes)
-                                .unwrap_or_else(|| "Unknown".to_owned())
-                        ),
-                        DownloadState::Paused => "Paused".to_owned(),
-                        DownloadState::Completed => "Completed".to_owned(),
+                        DownloadState::Downloading => match job.bytes_total {
+                            Some(total) if total > 0 => format!(
+                                "{:.0}%  ·  {} of {}  ·  {} left",
+                                progress * 100.0,
+                                format_bytes(job.bytes_downloaded),
+                                format_bytes(total),
+                                format_bytes(total.saturating_sub(job.bytes_downloaded))
+                            ),
+                            _ => format!("{} downloaded", format_bytes(job.bytes_downloaded)),
+                        },
+                        DownloadState::Paused => {
+                            format!("Paused  ·  {} saved", format_bytes(job.bytes_downloaded))
+                        }
+                        DownloadState::Completed => {
+                            format!("Ready offline  ·  {}", format_bytes(job.bytes_downloaded))
+                        }
                         DownloadState::Failed => format!(
                             "Failed: {}",
                             job.error_code.as_deref().unwrap_or("unknown error")
@@ -452,12 +527,7 @@ pub async fn project_active_profile(ui_weak: slint::Weak<crate::MainWindow>) {
                                 | DownloadState::Downloading
                                 | DownloadState::Paused
                         ),
-                        can_delete: matches!(
-                            job.state,
-                            DownloadState::Completed
-                                | DownloadState::Failed
-                                | DownloadState::Cancelled
-                        ),
+                        can_delete: job.state == DownloadState::Completed,
                     }
                 })
                 .collect::<Vec<_>>(),
@@ -467,6 +537,12 @@ pub async fn project_active_profile(ui_weak: slint::Weak<crate::MainWindow>) {
     };
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(ui) = ui_weak.upgrade() {
+            if projected_profile
+                .as_deref()
+                .is_some_and(|id| id != ui.get_profile_picker_selected_id().as_str())
+            {
+                return;
+            }
             ui.set_download_items(slint::ModelRc::new(slint::VecModel::from(items)));
             ui.set_downloads_error(error.unwrap_or_default().into());
             ui.set_downloads_loading(false);
@@ -478,7 +554,7 @@ impl DownloadManager {
     pub fn new(credentials: Arc<dyn CredentialStore>, concurrency: usize) -> Self {
         let client = Client::builder()
             .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(30))
+            .read_timeout(Duration::from_secs(30))
             .user_agent("Stremio-Native/1")
             .build()
             .unwrap_or_default();
@@ -548,7 +624,6 @@ impl DownloadManager {
             .await
             .map_err(|_| DownloadError::Filesystem)?;
         let filename = sanitize_filename(suggested_filename);
-        let destination = collision_safe_path(destination_dir, &filename).await;
         let id = uuid::Uuid::new_v4().to_string();
         let credential_ref = CredentialRef::new(format!("download-source/{id}"))?;
         let source_json = serde_json::to_vec(&source).map_err(|_| DownloadError::InvalidSource)?;
@@ -559,6 +634,18 @@ impl DownloadManager {
                 SecretValue::new(source_json),
             )
             .await?;
+        let destination = match reserve_destination(destination_dir, &filename).await {
+            Ok(path) => path,
+            Err(error) => {
+                let _ = self.credentials.delete(&credential_ref).await;
+                return Err(error);
+            }
+        };
+        let filename = destination
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         let now = chrono::Utc::now().timestamp();
         let job = DownloadJob {
             id,
@@ -576,6 +663,7 @@ impl DownloadManager {
             updated_at: now,
         };
         if let Err(error) = persist_new_job(&job).await {
+            let _ = tokio::fs::remove_file(part_path(&job.destination)).await;
             let _ = self.credentials.delete(&job.credential_ref).await;
             return Err(error);
         }
@@ -584,7 +672,8 @@ impl DownloadManager {
     }
 
     pub async fn pause(&self, job_id: &str) -> Result<(), DownloadError> {
-        if let Some(active) = self.active.lock().await.remove(job_id) {
+        let active = self.active.lock().await.remove(job_id);
+        if let Some(active) = active {
             active.cancellation.cancel();
             let _ = active.task.await;
         }
@@ -603,7 +692,8 @@ impl DownloadManager {
     }
 
     pub async fn cancel(&self, job_id: &str) -> Result<(), DownloadError> {
-        if let Some(active) = self.active.lock().await.remove(job_id) {
+        let active = self.active.lock().await.remove(job_id);
+        if let Some(active) = active {
             active.cancellation.cancel();
             let _ = active.task.await;
         }
@@ -611,7 +701,8 @@ impl DownloadManager {
     }
 
     async fn start(&self, job: DownloadJob) {
-        if self.active.lock().await.contains_key(&job.id) {
+        let mut active = self.active.lock().await;
+        if active.contains_key(&job.id) {
             return;
         }
         let cancellation = CancellationToken::new();
@@ -633,12 +724,12 @@ impl DownloadManager {
                     bytes_total: job.bytes_total,
                 }));
             }
-            manager.active.lock().await.remove(&job.id);
+            let mut active = manager.active.lock().await;
+            if !task_cancellation.is_cancelled() {
+                active.remove(&job.id);
+            }
         });
-        self.active
-            .lock()
-            .await
-            .insert(job_id, ActiveDownload { cancellation, task });
+        active.insert(job_id, ActiveDownload { cancellation, task });
     }
 
     async fn run_job(
@@ -646,11 +737,10 @@ impl DownloadManager {
         job: &DownloadJob,
         cancellation: CancellationToken,
     ) -> Result<(), DownloadError> {
-        let _permit = self
-            .permits
-            .acquire()
-            .await
-            .map_err(|_| DownloadError::Network)?;
+        let _permit = tokio::select! {
+            _ = cancellation.cancelled() => return Ok(()),
+            permit = self.permits.acquire() => permit.map_err(|_| DownloadError::Network)?,
+        };
         update_state(&job.id, DownloadState::Resolving, None).await?;
         let secret = self.credentials.get(&job.credential_ref).await?;
         let source: DownloadSource =
@@ -667,16 +757,29 @@ impl DownloadManager {
         if resume_from > 0 {
             request = request.header(RANGE, format!("bytes={resume_from}-"));
         }
-        let response = request.send().await.map_err(|_| DownloadError::Network)?;
-        if resume_from > 0 && response.status() != StatusCode::PARTIAL_CONTENT {
+        let mut response = tokio::select! {
+            _ = cancellation.cancelled() => return Ok(()),
+            result = request.send() => result.map_err(|_| DownloadError::Network)?,
+        };
+        let bytes_total = if response.status() == StatusCode::PARTIAL_CONTENT {
+            let range = response
+                .headers()
+                .get(CONTENT_RANGE)
+                .and_then(|value| value.to_str().ok())
+                .ok_or(DownloadError::RangeUnsupported)?;
+            let total = complete_range_size(range, resume_from, response.content_length())
+                .ok_or(DownloadError::RangeUnsupported)?;
+            if resume_from > 0 && job.bytes_total.is_some_and(|previous| previous != total) {
+                return Err(DownloadError::RangeUnsupported);
+            }
+            Some(total)
+        } else if resume_from > 0 {
             return Err(DownloadError::RangeUnsupported);
-        }
-        if !response.status().is_success() {
+        } else if response.status() == StatusCode::OK {
+            response.content_length()
+        } else {
             return Err(DownloadError::Network);
-        }
-        let bytes_total = response
-            .content_length()
-            .map(|remaining| remaining.saturating_add(resume_from));
+        };
         update_progress(
             &job.id,
             DownloadState::Downloading,
@@ -691,18 +794,31 @@ impl DownloadManager {
             .await
             .map_err(|_| DownloadError::Filesystem)?;
         let mut downloaded = resume_from;
-        let mut stream = response.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            if cancellation.is_cancelled() {
-                file.flush().await.map_err(|_| DownloadError::Filesystem)?;
-                return Ok(());
+        let mut last_report = std::time::Instant::now();
+        loop {
+            let chunk = tokio::select! {
+                _ = cancellation.cancelled() => break,
+                chunk = response.chunk() => chunk.map_err(|_| DownloadError::Network)?,
+            };
+            let Some(chunk) = chunk else { break };
+            tokio::select! {
+                _ = cancellation.cancelled() => break,
+                _ = self.throttle(chunk.len() as u64) => {}
             }
-            let chunk = chunk.map_err(|_| DownloadError::Network)?;
-            self.throttle(chunk.len() as u64).await;
+            let next = downloaded
+                .checked_add(chunk.len() as u64)
+                .ok_or(DownloadError::Network)?;
+            if bytes_total.is_some_and(|size| next > size) {
+                return Err(DownloadError::Network);
+            }
             file.write_all(&chunk)
                 .await
                 .map_err(|_| DownloadError::Filesystem)?;
-            downloaded = downloaded.saturating_add(chunk.len() as u64);
+            downloaded = next;
+            if last_report.elapsed() < Duration::from_millis(250) {
+                continue;
+            }
+            last_report = std::time::Instant::now();
             update_progress(&job.id, DownloadState::Downloading, downloaded, bytes_total).await?;
             let _ = self.progress.send(Some(DownloadProgress {
                 job_id: job.id.clone(),
@@ -713,6 +829,19 @@ impl DownloadManager {
         }
         file.flush().await.map_err(|_| DownloadError::Filesystem)?;
         drop(file);
+        if cancellation.is_cancelled() {
+            update_progress(&job.id, DownloadState::Downloading, downloaded, bytes_total).await?;
+            return Ok(());
+        }
+        if downloaded == 0 || bytes_total.is_some_and(|total| downloaded != total) {
+            return Err(DownloadError::Network);
+        }
+        if tokio::fs::try_exists(&job.destination)
+            .await
+            .map_err(|_| DownloadError::Filesystem)?
+        {
+            return Err(DownloadError::Filesystem);
+        }
         tokio::fs::rename(&part_path, &job.destination)
             .await
             .map_err(|_| DownloadError::Filesystem)?;
@@ -829,7 +958,7 @@ async fn update_state(
         .await
         .map_err(|_| DownloadError::Database)?;
     conn.execute(
-        "UPDATE download_jobs SET state = ?, error_code = ?, updated_at = ? WHERE id = ?",
+        "UPDATE download_jobs SET state = ?, error_code = ?, updated_at = ? WHERE id = ? AND state != 'completed'",
         (
             state.as_db(),
             error_code,
@@ -916,11 +1045,23 @@ fn sanitize_filename(value: &str) -> String {
     }
 }
 
-async fn collision_safe_path(directory: &Path, filename: &str) -> PathBuf {
-    let path = directory.join(filename);
-    if !tokio::fs::try_exists(&path).await.unwrap_or(true) {
-        return path;
-    }
+/// A request for bytes=N- must return the exact remaining suffix.
+fn complete_range_size(range: &str, offset: u64, length: Option<u64>) -> Option<u64> {
+    let (range, total) = range.strip_prefix("bytes ")?.split_once('/')?;
+    let (start, end) = range.split_once('-')?;
+    let start = start.parse::<u64>().ok()?;
+    let end = end.parse::<u64>().ok()?;
+    let total = total.parse::<u64>().ok()?;
+    (start == offset
+        && start <= end
+        && end.checked_add(1)? == total
+        && length.is_none_or(|len| len == total - start))
+    .then_some(total)
+}
+
+// Reserving the sidecar exclusively prevents concurrent queue entries from
+// appending to each other or adopting a partial file left by another program.
+async fn reserve_destination(directory: &Path, filename: &str) -> Result<PathBuf, DownloadError> {
     let name = Path::new(filename)
         .file_stem()
         .and_then(|value| value.to_str())
@@ -928,16 +1069,30 @@ async fn collision_safe_path(directory: &Path, filename: &str) -> PathBuf {
     let extension = Path::new(filename)
         .extension()
         .and_then(|value| value.to_str());
-    for suffix in 2..=10_000 {
+    for suffix in 1..=10_000 {
         let candidate = match extension {
+            _ if suffix == 1 => directory.join(filename),
             Some(extension) => directory.join(format!("{name} ({suffix}).{extension}")),
             None => directory.join(format!("{name} ({suffix})")),
         };
-        if !tokio::fs::try_exists(&candidate).await.unwrap_or(true) {
-            return candidate;
+        if tokio::fs::try_exists(&candidate)
+            .await
+            .map_err(|_| DownloadError::Filesystem)?
+        {
+            continue;
+        }
+        match tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(part_path(&candidate))
+            .await
+        {
+            Ok(_) => return Ok(candidate),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return Err(DownloadError::Filesystem),
         }
     }
-    directory.join(format!("{}-{filename}", uuid::Uuid::new_v4()))
+    Err(DownloadError::Filesystem)
 }
 
 fn part_path(destination: &Path) -> PathBuf {
@@ -981,6 +1136,58 @@ fn format_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_requires_an_exact_suffix() {
+        assert_eq!(
+            complete_range_size("bytes 40-99/100", 40, Some(60)),
+            Some(100)
+        );
+        assert_eq!(complete_range_size("bytes 40-99/100", 40, None), Some(100));
+        for range in [
+            "bytes 0-99/100",
+            "bytes 40-69/100",
+            "bytes 40-99/*",
+            "bytes 40-39/40",
+            "bytes 40-18446744073709551615/100",
+        ] {
+            assert_eq!(complete_range_size(range, 40, None), None);
+        }
+        assert_eq!(complete_range_size("bytes 40-99/100", 40, Some(59)), None);
+    }
+
+    #[tokio::test]
+    async fn queued_names_preserve_existing_and_partial_files() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        tokio::fs::create_dir(&dir).await.unwrap();
+        tokio::fs::write(dir.join("Title.mp4"), b"original")
+            .await
+            .unwrap();
+        tokio::fs::write(dir.join("Title (2).mp4.part"), b"partial")
+            .await
+            .unwrap();
+        let (a, b) = tokio::join!(
+            reserve_destination(&dir, "Title.mp4"),
+            reserve_destination(&dir, "Title.mp4")
+        );
+        let mut paths = [a.unwrap(), b.unwrap()];
+        paths.sort();
+        assert_eq!(
+            paths,
+            [dir.join("Title (3).mp4"), dir.join("Title (4).mp4")]
+        );
+        assert_eq!(
+            tokio::fs::read(dir.join("Title.mp4")).await.unwrap(),
+            b"original"
+        );
+        assert_eq!(
+            tokio::fs::read(dir.join("Title (2).mp4.part"))
+                .await
+                .unwrap(),
+            b"partial"
+        );
+        tokio::fs::remove_dir_all(dir).await.unwrap();
+    }
 
     #[test]
     fn filenames_are_sanitized_without_losing_extensions() {

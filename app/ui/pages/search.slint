@@ -5,33 +5,7 @@ import { MediaCatalogRow } from "../components/media_carousel.slint";
 import { MetaRowPlaceholder } from "../components/meta_row.slint";
 import { BoardSection } from "board.slint";
 
-component SearchHint inherits Rectangle {
-    in property <length> unit;
-    in property <image> icon-source;
-    in property <string> label;
-    width: 9 * root.unit;
-    height: 9 * root.unit;
-    Image {
-        x: (root.width - self.width) / 2;
-        y: root.unit;
-        width: 2 * root.unit;
-        height: 2 * root.unit;
-        image-fit: contain;
-        source: root.icon-source;
-        colorize: Theme.text-primary;
-    }
-    Text {
-        y: 4 * root.unit;
-        width: root.width;
-        height: 4 * root.unit;
-        text: root.label;
-        color: Theme.text-secondary;
-        font-size: root.unit;
-        horizontal-alignment: center;
-        vertical-alignment: top;
-        wrap: word-wrap;
-    }
-}
+import { PillButton } from "../components/button.slint";
 
 export component SearchPage inherits Rectangle {
     width: 1280px;
@@ -65,48 +39,48 @@ export component SearchPage inherits Rectangle {
         title: @tr("Press Enter to search");
     }
 
+    callback focus-search;
+    callback browse;
+    callback open-addons;
+
     if (root.query == "") : VerticalLayout {
         alignment: center;
-        spacing: 2.5 * root.unit;
-        padding-left: 2 * root.unit;
-        padding-right: 2 * root.unit;
-
+        spacing: root.unit;
         Text {
-            text: @tr("SEARCH_ANYTHING" => "You Can Search Anything...");
+            text: @tr("Find a movie or series");
             color: Theme.text-primary;
-            font-weight: 700;
-            font-size: 1.6 * root.unit;
+            font-size: Theme.page-title * root.unit;
+            font-weight: 750;
             horizontal-alignment: center;
         }
-
+        Text {
+            text: @tr("Search your installed add-ons by title, or paste a Stremio or magnet link.");
+            color: Theme.text-secondary;
+            font-size: 1.08 * root.unit;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
         HorizontalLayout {
+            padding-top: root.unit;
             alignment: center;
-            HorizontalLayout {
-                width: min(46 * root.unit, root.width - 4 * root.unit);
-                height: 10 * root.unit;
-                alignment: center;
-                spacing: min(2 * root.unit, (root.width - 4 * root.unit) / 21);
-
-                SearchHint {
-                    unit: min(root.unit, (root.width - 4 * root.unit) / 42);
-                    icon-source: @image-url("../assets/images/icons/trailer.svg");
-                    label: @tr("SEARCH_CATEGORIES" => "Movies, Series, YouTube & TV");
-                }
-                SearchHint {
-                    unit: min(root.unit, (root.width - 4 * root.unit) / 42);
-                    icon-source: @image-url("../assets/images/icons/actors.svg");
-                    label: @tr("SEARCH_PERSONS" => "Actors, Directors & Writers");
-                }
-                SearchHint {
-                    unit: min(root.unit, (root.width - 4 * root.unit) / 42);
-                    icon-source: @image-url("../assets/images/icons/link.svg");
-                    label: @tr("SEARCH_PROTOCOLS" => "HTTP & Magnet Links");
-                }
-                SearchHint {
-                    unit: min(root.unit, (root.width - 4 * root.unit) / 42);
-                    icon-source: @image-url("../assets/images/icons/imdb-outline.svg");
-                    label: @tr("SEARCH_TYPES" => "IMDB / TVDB links");
-                }
+            spacing: root.unit;
+            PillButton {
+                unit: root.unit;
+                width: 13 * root.unit;
+                label: @tr("Search  ·  Ctrl+F");
+                primary: true;
+                accent-color: Theme.text-primary;
+                foreground-color: Theme.background;
+                hover-color: Theme.text-secondary;
+                show-icon: true;
+                icon-source: @image-url("../assets/images/icons/search-outline.svg");
+                clicked => { root.focus-search(); }
+            }
+            PillButton {
+                unit: root.unit;
+                width: 12 * root.unit;
+                label: @tr("Browse all");
+                clicked => { root.browse(); }
             }
         }
     }
@@ -123,13 +97,24 @@ export component SearchPage inherits Rectangle {
         }
     }
 
-    if (!root.pending-submit && root.query != "" && !root.loading && root.catalog-count == 0) : EmptyState {
-        x: root.unit;
-        width: max(0px, root.width - 2 * root.unit);
-        height: 18 * root.unit;
-        unit: root.unit;
-        icon-source: @image-url("../assets/images/icons/addons-outline.svg");
-        title: @tr("No installed addons support search");
+    if (!root.pending-submit && root.query != "" && !root.loading && root.catalog-count == 0) : VerticalLayout {
+        alignment: center;
+        EmptyState {
+            height: 13 * root.unit;
+            unit: root.unit;
+            icon-source: @image-url("../assets/images/icons/addons-outline.svg");
+            title: @tr("No search providers");
+            message: @tr("Install an add-on with a searchable catalog.");
+        }
+        HorizontalLayout {
+            alignment: center;
+            PillButton {
+                unit: root.unit;
+                width: 15 * root.unit;
+                label: @tr("Manage add-ons");
+                clicked => { root.open-addons(); }
+            }
+        }
     }
 
     if (!root.pending-submit && root.query != "" && !root.loading && root.catalog-count > 0 && root.sections.length == 0) : EmptyState {
@@ -139,6 +124,7 @@ export component SearchPage inherits Rectangle {
         unit: root.unit;
         icon-source: @image-url("../assets/images/icons/search-outline.svg");
         title: @tr("SEARCH_NO_RESULTS" => "No results were found");
+        message: @tr("Try a shorter title or check the spelling.");
     }
 
     if (!root.pending-submit && root.query != "" && root.sections.length > 0) : ListView {

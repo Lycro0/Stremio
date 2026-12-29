@@ -3,21 +3,12 @@ import { Theme } from "../theme.slint";
 export component SkeletonBlock inherits Rectangle {
     in property <length> radius: Theme.border-radius;
     in property <color> base-color: Theme.skeleton-base;
-    property <bool> shimmer: false;
-
-    init => { root.shimmer = true; }
 
     border-radius: root.radius;
     background: root.base-color;
-    opacity: root.shimmer ? 0.4 : 0.85;
+    // Keep placeholder geometry stable without animating every offscreen poster.
+    opacity: 0.85;
     clip: true;
-
-    animate opacity {
-        duration: 900ms;
-        easing: ease-in-out;
-        iteration-count: -1;
-        direction: alternate;
-    }
 }
 
 export component SearchHint inherits Rectangle {
@@ -75,24 +66,25 @@ export component EmptyState inherits Rectangle {
         HorizontalLayout {
             alignment: center;
             Image {
-                width: 10 * root.unit;
-                height: 10 * root.unit;
+                width: min(4 * root.unit, root.height / 4);
+                height: self.width;
                 source: root.icon-source;
                 colorize: Theme.text-primary;
-                opacity: 0.3;
+                opacity: 0.65;
                 image-fit: contain;
             }
         }
         Text {
             text: root.title;
-            color: Theme.text-secondary;
-            font-size: 1.6 * root.unit;
+            color: Theme.text-primary;
+            font-weight: 700;
+            font-size: 1.5 * root.unit;
             horizontal-alignment: center;
             wrap: word-wrap;
         }
         if (root.message != "") : Text {
             text: root.message;
-            color: Theme.text-muted;
+            color: Theme.text-secondary;
             font-size: root.unit;
             horizontal-alignment: center;
             wrap: word-wrap;

@@ -1058,9 +1058,19 @@ pub fn sync(
             *get_active_season()
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = preferred_season;
+            let resumed_index = meta_details
+                .library_item
+                .as_ref()
+                .and_then(|item| item.state.video_id.as_deref())
+                .and_then(|id| {
+                    series_videos(meta_item, preferred_season)
+                        .iter()
+                        .position(|video| video.id == id)
+                })
+                .unwrap_or_default();
             *get_active_episode_idx()
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()) = 0;
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = resumed_index;
             if let Ok(mut query) = get_search_query().lock() {
                 query.clear();
             }
@@ -1093,10 +1103,11 @@ pub fn sync(
             let search_query = get_search_query()
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .trim()
                 .to_lowercase();
             let now = chrono::Utc::now();
 
-            for video in &videos_for_active_season {
+            for (source_index, video) in videos_for_active_season.iter().enumerate() {
                 let ep_num = video
                     .series_info
                     .as_ref()
@@ -1140,7 +1151,10 @@ pub fn sync(
                     .thumbnail
                     .as_ref()
                     .and_then(|url_str| url::Url::parse(url_str).ok());
-                let (thumb_key, thumb_img) = slot_image(thumb_url.as_ref(), ArtworkSlot::Episode);
+                // Video delegates request uncached images when they enter the viewport.
+                let (thumb_key, thumb_img) =
+                    crate::image_cache::cached_slot_image(thumb_url.as_ref(), ArtworkSlot::Episode);
+                episode_fingerprint.usize(source_index);
 
                 episode_fingerprint.str(&video.id);
                 episode_fingerprint.str(&video.title);
@@ -1154,6 +1168,7 @@ pub fn sync(
                 episode_fingerprint.u64(u64::from(progress.to_bits()));
 
                 slint_episodes.push(EpisodeItem {
+                    source_index: source_index as i32,
                     id: video.id.as_str().into(),
                     title: video.title.as_str().into(),
                     released: released_str.into(),

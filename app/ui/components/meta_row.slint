@@ -19,14 +19,14 @@ export component SeeAllButton inherits ButtonSurface {
     Rectangle {
         x: (parent.width - self.width) / 2;
         y: 0px;
-        width: 5.25 * root.unit;
+        width: 6 * root.unit;
         height: parent.height;
         background: transparent;
 
         text-label := Text {
             x: 0px;
             y: 0px;
-            width: 3.25 * root.unit;
+            width: 4.25 * root.unit;
             height: parent.height;
             text: root.label;
             color: Theme.primary-foreground;
@@ -37,7 +37,7 @@ export component SeeAllButton inherits ButtonSurface {
             overflow: elide;
         }
         Image {
-            x: 3.75 * root.unit;
+            x: 4.5 * root.unit;
             y: (parent.height - self.height) / 2;
             width: 1.5 * root.unit;
             height: 1.5 * root.unit;
@@ -62,6 +62,15 @@ export component MetaRow inherits Rectangle {
     in property <bool> show-edge-fades: false;
     in-out property <length> content-scroll-offset: 0px;
     callback see-all-requested;
+    in property <length> page-step: root.width;
+    private property <bool> overflow-row: root.message == "" && root.content-width > root.width + 1px;
+    private property <length> controls: root.overflow-row ? 6 * root.unit : 0px;
+    function page(direction: int) {
+        root.content-scroll-offset = (root.content-scroll-offset - direction * root.page-step)
+            .clamp(min(0px, root.width - root.content-width), 0px);
+    }
+    changed width => { root.page(0); }
+    changed content-width => { root.page(0); }
 
     height: 3 * root.unit + root.content-height;
     background: transparent;
@@ -75,27 +84,47 @@ export component MetaRow inherits Rectangle {
         background: transparent;
 
         Text {
-            x: root.unit;
+            x: 4px;
             y: 0px;
-            width: parent.width - 2 * root.unit
-                - (root.show-see-all ? 12 * root.unit : 0px);
+            width: parent.width - root.unit - root.controls
+                - (root.show-see-all ? 8 * root.unit : 0px);
             height: parent.height;
             text: root.title;
             color: Theme.primary-foreground;
-            font-size: 1.6 * root.unit;
-            font-weight: 500;
+            font-size: Theme.section-title * root.unit;
+            font-weight: 700;
             vertical-alignment: center;
             overflow: elide;
         }
-
-        if (root.show-see-all) : SeeAllButton {
-            // Preserve a full two-unit safe area so the chevron and its hover
-            // surface never meet the page clip at the right edge.
-            x: parent.width - self.width - 2 * root.unit;
+        if root.show-see-all : SeeAllButton {
+            x: parent.width - self.width - root.controls - 0.5 * root.unit;
             y: (parent.height - self.height) / 2;
             unit: root.unit;
             label: root.see-all-label;
             clicked => { root.see-all-requested(); }
+        }
+        if root.overflow-row : HorizontalLayout {
+            x: parent.width - self.width;
+            y: 0px;
+            height: parent.height;
+            width: root.controls;
+            spacing: 0.25 * root.unit;
+            for direction in [-1, 1] : ButtonSurface {
+                enabled: direction < 0 ? !content-scroll.at-left : !content-scroll.at-right;
+                accessible-name: (direction < 0 ? @tr("Previous titles") : @tr("Next titles")) + " · " + root.title;
+                horizontal-stretch: 1;
+                border-radius: Theme.compact-radius;
+                background: self.has-hover ? Theme.interactive : transparent;
+                clicked => { root.page(direction); }
+                Image {
+                    width: 1.5 * root.unit;
+                    height: self.width;
+                    source: direction < 0 ? @image-url("../assets/images/icons/chevron-back.svg")
+                        : @image-url("../assets/images/icons/chevron-forward.svg");
+                    colorize: Theme.text-primary;
+                    image-fit: contain;
+                }
+            }
         }
     }
 

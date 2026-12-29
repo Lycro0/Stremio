@@ -71,7 +71,19 @@ export global Theme {
     in-out property <color> focus: Theme.surface-light;
     in-out property <color> title-bar: #000000;
 
-    // Official geometry. rem based values follow root-font-size; focus and
+    // V3 desktop. Geometry is in logical pixels. Type scales with the window's
+    // existing unit, while strokes stay crisp at every display density.
+    out property <color> elevated: Theme.text-primary.mix(Theme.background, 0.07);
+    out property <color> interactive: Theme.text-primary.mix(Theme.background, 0.11);
+    out property <length> art-radius: 8px;
+    out property <length> billboard-radius: 12px;
+    out property <length> narrative-inset: 32px;
+    out property <duration> hover: 140ms;
+    out property <float> page-title: 2.15;
+    out property <float> section-title: 1.45;
+    out property <float> metadata: 0.9;
+
+    // Geometry. rem based values follow root-font-size; focus and
     // scrollbar widths intentionally remain device independent pixel values.
     in-out property <length> border-radius: 0.75 * Theme.root-font-size;
     in-out property <length> compact-radius: 0.5 * Theme.root-font-size;

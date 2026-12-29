@@ -4,6 +4,7 @@ import { MediaCardItem } from "../components/media_card.slint";
 import { MediaCatalogRow } from "../components/media_carousel.slint";
 import { MetaRowPlaceholder } from "../components/meta_row.slint";
 import { EmptyState } from "../components/feedback.slint";
+import { Billboard } from "../components/billboard.slint";
 import { PillButton } from "../components/button.slint";
 
 export struct BoardSection {
@@ -82,6 +83,17 @@ export component BoardPage inherits Rectangle {
     in property <[MediaCardItem]> continue-watching: [];
     in property <[BoardSection]> sections: [];
     in property <image> spotlight-image;
+    in property <image> spotlight-logo;
+    in property <string> spotlight-facts;
+    in property <string> spotlight-synopsis;
+    in property <bool> spotlight-can-save;
+    in property <int> spotlight-index;
+    in property <int> spotlight-row;
+    in-out property <length> home-scroll-y;
+    in-out property <length> browse-scroll-y;
+    callback spotlight-changed(int);
+    callback spotlight-save(string, string);
+    private property <length> inset: min(Theme.narrative-inset, 2 * root.unit);
     in property <bool> loading: false;
     in property <bool> show-server-warning: false;
 
@@ -93,6 +105,7 @@ export component BoardPage inherits Rectangle {
     callback item-selected(string, string, string);
     callback play-clicked(string);
     callback remove-continue-watching(string);
+    callback watched-changed(string, bool);
     callback see-all-continue-watching;
     callback see-all-clicked(int);
     callback catalog-visible(int);
@@ -102,7 +115,7 @@ export component BoardPage inherits Rectangle {
     callback open-server-settings;
 
     in property <length> unit: Theme.root-font-size;
-    property <length> card-width: min(13 * root.unit, max(9 * root.unit, root.width / 8));
+    property <length> card-width: min(17 * root.unit, max(10 * root.unit, (root.width - 2 * root.inset) / 7.4));
     property <length> card-height: (root.card-width - 8px) * Theme.poster-shape-ratio + 3 * root.unit;
 
     background: transparent;
@@ -157,17 +170,26 @@ export component BoardPage inherits Rectangle {
     // Board rows are virtualized vertically. This prevents every poster in
     // every off-screen catalogue from becoming part of the active image set.
     if (root.sections.length > 0) : ListView {
-        x: root.unit;
-        width: max(0px, root.width - 2 * root.unit);
+        x: root.inset;
+        width: max(0px, root.width - 2 * root.inset);
         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+        property <bool> viewing-collections: root.browsing;
+        init => { self.viewport-y = root.browsing ? root.browse-scroll-y : root.home-scroll-y; }
+        changed viewing-collections => {
+            self.viewport-y = root.browsing ? root.browse-scroll-y : root.home-scroll-y;
+        }
+        scrolled => {
+            if (root.browsing) { root.browse-scroll-y = self.viewport-y; }
+            else { root.home-scroll-y = self.viewport-y; }
+        }
 
         y: root.browsing ? 5 * root.unit : 0px;
         height: max(0px, root.height - self.y);
         for section[idx] in root.sections : Rectangle {
             // Keep the spotlight inside the first virtual row so it scrolls off screen.
             private property <bool> spotlight: idx == 0 && !root.browsing
-                && section.items.length > 0 && root.width >= 39 * root.unit;
-            private property <length> hero-height: self.spotlight ? min(26 * root.unit, max(15 * root.unit, root.height * 0.46)) : 0px;
+                && root.width >= 39 * root.unit;
+            private property <length> hero-height: self.spotlight ? min(35 * root.unit, max(17 * root.unit, root.height * 0.54)) : 0px;
             property <string> p-shape: section.poster-shape != "" ? section.poster-shape : "poster";
             property <length> section-card-height: p-shape == "landscape"
                 ? (root.card-width - 8px) * Theme.landscape-shape-ratio + 3 * root.unit
@@ -181,104 +203,46 @@ export component BoardPage inherits Rectangle {
             clip: true;
             background: transparent;
 
-            init => {
-                if (section.catalog-index >= 0) {
-                    root.catalog-visible(section.catalog-index);
-                }
+            private property <int> visible-catalog: section.catalog-index;
+            init => { if (self.visible-catalog >= 0) { root.catalog-visible(self.visible-catalog); } }
+            changed visible-catalog => {
+                if (self.visible-catalog >= 0) { root.catalog-visible(self.visible-catalog); }
             }
 
-            if (spotlight) : Rectangle {
-                // Slint centres fixed-height children unless y is explicit.
-                // Reserve the top of this row for the banner alone.
+            if spotlight : Rectangle {
                 y: 0px;
-                x: root.unit;
-                width: max(0px, parent.width - 2 * root.unit);
+                x: 4px;
+                width: max(0px, parent.width - 8px);
                 height: parent.hero-height - root.unit;
-                clip: true;
-                border-radius: 16px;
-                border-width: 1px;
-                border-color: #ffffff1f;
-                background: @linear-gradient(112deg, #090909 0%, #191919 52%, #292929 100%);
-                private property <length> art-width: (self.height - 2 * root.unit) * 2 / 3;
-
-                private property <bool> wide: root.spotlight-image.width > root.spotlight-image.height;
-                if (wide) : Rectangle {
-                    Image {
-                        source: root.spotlight-image;
-                        width: parent.width;
-                        height: parent.height;
-                        image-fit: cover;
-                    }
-                    Rectangle {
-                        background: @linear-gradient(90deg, #000000ed 0%, #000000a8 38%, #00000000 87%);
-                    }
-                }
-                if (!wide && section.items[0].poster.width > 0) : Rectangle {
-                    width: parent.art-width;
-                    height: parent.height - 2 * root.unit;
-                    x: parent.width - self.width - 2 * root.unit;
-                    y: root.unit;
-                    clip: true;
-                    border-radius: 8px;
-                    Image {
-                        source: section.items[0].poster;
-                        width: parent.width;
-                        height: parent.height;
-                        image-fit: contain;
-                    }
-                }
-
-                VerticalLayout {
-                    x: 1.75 * root.unit;
-                    width: max(0px, parent.width - parent.art-width - 5 * root.unit);
+                private property <bool> ready: root.spotlight-row >= 0 && root.spotlight-row < root.sections.length
+                    && root.spotlight-index >= 0 && root.spotlight-index < root.sections[root.spotlight-row].items.length;
+                if ready : Billboard {
+                    width: parent.width;
                     height: parent.height;
-                    spacing: 0.85 * root.unit;
-                    alignment: center;
+                    unit: root.unit;
+                    card: root.sections[root.spotlight-row].items[root.spotlight-index];
+                    index: root.spotlight-index;
+                    count: root.sections[root.spotlight-row].items.length;
+                    continuing: root.sections[root.spotlight-row].is-continue-watching;
+                    logo: root.spotlight-logo;
+                    backdrop: root.spotlight-image;
+                    facts: root.spotlight-facts;
+                    synopsis: root.spotlight-synopsis;
+                    can-save: root.spotlight-can-save;
+                    changed-title(index) => { root.spotlight-changed(index); }
+                    details => { root.item-selected(self.card.id, self.card.media-type, self.card.video-id); }
+                    resume => { root.play-clicked(self.card.id); }
+                    save => { root.spotlight-save(self.card.id, self.card.media-type); }
+                }
+                if !ready : Rectangle {
+                    border-radius: Theme.billboard-radius;
+                    background: Theme.elevated;
                     Text {
-                        text: section.is-continue-watching ? @tr("PICK UP WHERE YOU LEFT OFF") : @tr("SPOTLIGHT");
-                        font-size: 0.75 * root.unit;
-                        font-weight: 750;
-                        letter-spacing: 0.09 * root.unit;
+                        text: section.loading ? @tr("Loading titles…") : @tr("No preview available");
                         color: Theme.text-secondary;
-                        overflow: elide;
-                    }
-                    Text {
-                        text: section.items[0].title;
-                        font-size: min(3 * root.unit, max(1.75 * root.unit, root.width / 34));
-                        font-weight: 800;
-                        color: Theme.text-primary;
-                        overflow: elide;
-                    }
-                    HorizontalLayout {
-                        spacing: 0.65 * root.unit;
-                        alignment: start;
-                        if (section.is-continue-watching && section.items[0].can-play) : PillButton {
-                            width: 8 * root.unit;
-                            height: 3 * root.unit;
-                            unit: root.unit;
-                            primary: true;
-                            accent-color: #ffffff;
-                            hover-color: #dddddd;
-                            foreground-color: #000000;
-                            show-icon: true;
-                            icon-source: @image-url("../assets/images/icons/play.svg");
-                            label: @tr("Resume");
-                            clicked => { root.play-clicked(section.items[0].id); }
-                        }
-                        PillButton {
-                            width: 8 * root.unit;
-                            height: 3 * root.unit;
-                            unit: root.unit;
-                            primary: !section.is-continue-watching || !section.items[0].can-play;
-                            accent-color: #ffffff;
-                            foreground-color: self.primary ? #000000 : #ffffff;
-                            surface-color: #ffffff2e;
-                            hover-color: self.primary ? #dddddd : #ffffff45;
-                            label: @tr("Details");
-                            clicked => {
-                                root.item-selected(section.items[0].id, section.items[0].media-type, section.items[0].video-id);
-                            }
-                        }
+                        font-size: root.unit;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
                     }
                 }
             }
@@ -304,7 +268,8 @@ export component BoardPage inherits Rectangle {
                 show-play-button: section.is-continue-watching;
                 library-context-menu: section.is-continue-watching;
                 continue-watching-context-menu: section.is-continue-watching;
-                show-watched-context-action: false;
+                show-watched-context-action: section.is-continue-watching;
+                watched-change-requested(id, watched) => { root.watched-changed(id, watched); }
                 enable-hover-preview: root.enable-hover-preview;
                 hover-preview-delay: root.hover-preview-delay;
                 hover-preview-requested(id, media-type, x, y, width, height) => {

@@ -301,6 +301,9 @@ pub(crate) fn fingerprint_catalog_projection(
                         fingerprint.str(&item.name);
                         fingerprint.optional_str(item.poster.as_ref().map(url::Url::as_str));
                         fingerprint.optional_str(item.background.as_ref().map(url::Url::as_str));
+                        fingerprint.optional_str(item.logo.as_ref().map(url::Url::as_str));
+                        fingerprint.optional_str(item.runtime.as_deref());
+                        fingerprint.optional_str(item.description.as_deref());
                         fingerprint.optional_str(item.release_info.as_deref());
                         fingerprint.optional_str(item.behavior_hints.default_video_id.as_deref());
                     }
@@ -335,13 +338,16 @@ pub(crate) fn project_catalog_section(
 
     let mut cards = Vec::with_capacity(CATALOG_PREVIEW_SIZE);
     if project_items {
+        let mut seen = std::collections::HashSet::with_capacity(CATALOG_PREVIEW_SIZE);
         for item in catalog
             .iter()
             .filter_map(|page| page.content.as_ref().and_then(Loadable::ready))
             .flatten()
             .take(CATALOG_PREVIEW_SIZE)
         {
-            cards.push(catalog_media_card(item));
+            if seen.insert((item.r#type.as_str(), item.id.as_str())) {
+                cards.push(catalog_media_card(item));
+            }
         }
     }
 
@@ -537,6 +543,10 @@ pub(crate) fn refresh_cached_media_images(ui: &MainWindow, urls: &[String]) -> u
 
     if let Some(image) = images.get(ui.get_spotlight_key().as_str()) {
         ui.set_spotlight_image(image.clone());
+        updated += 1;
+    }
+    if let Some(logo) = images.get(ui.get_spotlight_logo_key().as_str()) {
+        ui.set_spotlight_logo(logo.clone());
         updated += 1;
     }
     let detail_poster_url = ui.get_detail_poster_url();

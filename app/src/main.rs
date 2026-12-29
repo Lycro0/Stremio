@@ -875,12 +875,20 @@ fn setup_live_profile_switch(
                             ui.set_show_profile_picker(false);
                             ui.set_profile_picker_error("".into());
                             ui.set_profile_picker_selected_id(target_id_for_ui.as_str().into());
+                            ui.set_download_items(Default::default());
+                            ui.set_downloads_loading(true);
+                            ui.set_downloads_error(Default::default());
                             ui.set_profile_manager_owner_pin("".into());
                             ui.set_profile_manager_error("".into());
                             ui.set_show_details(false);
                             ui.set_show_player(false);
                             ui.set_search_query("".into());
                             models::search::reset(&ui);
+                            models::board::reset(&ui);
+                            models::discover::clear_sync_state();
+                            ui.set_discover_rows(Default::default());
+                            ui.set_discover_has_preview(false);
+                            ui.set_clips_selected(false);
                             models::library::clear_sync_state();
                             ui.set_library_filter("".into());
                             ui.set_library_scroll_y(0.0);
@@ -1874,6 +1882,7 @@ async fn select_startup_profile(
             .unwrap_or_default()
             .into(),
     );
+    ui.set_profile_picker_startup(true);
     ui.set_show_profile_picker(true);
 
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<(String, String, bool)>();
@@ -1915,6 +1924,7 @@ async fn select_startup_profile(
                 ui.set_profile_picker_selected_id(selected.as_str().into());
                 ui.set_profile_picker_error("".into());
                 ui.set_show_profile_picker(false);
+                ui.set_profile_picker_startup(false);
                 return Ok(selected.clone());
             }
             Err(error) => {

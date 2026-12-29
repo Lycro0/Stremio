@@ -27,6 +27,8 @@ export component DownloadsPage inherits Rectangle {
     callback cancel(string);
     callback play(string);
     callback reveal(string);
+    callback forget(string);
+    private property <string> pending-removal;
     callback retry;
 
     background: transparent;
@@ -94,14 +96,14 @@ export component DownloadsPage inherits Rectangle {
 
             for item in root.items : item-wrapper := Rectangle {
                 width: parent.width;
-                height: 8.2 * root.unit;
+                height: 9.2 * root.unit;
                 background: transparent;
 
                 card := Rectangle {
                     x: 0px;
                     y: 0px;
                     width: parent.width;
-                    height: 7.6 * root.unit;
+                    height: 8.4 * root.unit;
                     border-radius: Theme.border-radius;
                     border-width: 1px;
                     border-color: row-area.has-hover ? Theme.primary-accent.with-alpha(0.35) : Theme.card-border;
@@ -119,7 +121,7 @@ export component DownloadsPage inherits Rectangle {
                         spacing: 0.5 * root.unit;
 
                         HorizontalLayout {
-                            height: 2.4 * root.unit;
+                            height: 3 * root.unit;
                             spacing: 0.75 * root.unit;
 
                             Text {
@@ -144,16 +146,17 @@ export component DownloadsPage inherits Rectangle {
                                 label: @tr("RESUME" => "Resume");
                                 clicked => { root.resume(item.id); }
                             }
-                            if (item.can-play) : PillButton {
+                            if (item.can-play && root.pending-removal != item.id) : PillButton {
                                 width: 6.5 * root.unit;
                                 unit: root.unit;
                                 label: @tr("CTX_PLAY" => "Play");
                                 clicked => { root.play(item.id); }
                             }
-                            PillButton {
-                                width: 7.5 * root.unit;
+                            if (root.pending-removal != item.id) : PillButton {
+                                width: 9 * root.unit;
                                 unit: root.unit;
-                                label: @tr("REVEAL" => "Reveal");
+                                label: @tr("Open folder");
+                                outlined: true;
                                 clicked => { root.reveal(item.id); }
                             }
                             if (item.can-cancel) : PillButton {
@@ -163,20 +166,38 @@ export component DownloadsPage inherits Rectangle {
                                 outlined: true;
                                 clicked => { root.cancel(item.id); }
                             }
-                            if (item.can-delete) : PillButton {
-                                width: 7.5 * root.unit;
+                            if (item.can-delete && root.pending-removal != item.id) : PillButton {
+                                width: 12 * root.unit;
                                 unit: root.unit;
-                                label: @tr("DELETE" => "Delete");
+                                label: @tr("Remove from list");
                                 outlined: true;
-                                clicked => { root.cancel(item.id); }
+                                clicked => { root.pending-removal = item.id; }
+                            }
+                            if (item.can-delete && root.pending-removal == item.id) : PillButton {
+                                width: 9 * root.unit;
+                                unit: root.unit;
+                                label: @tr("Remove");
+                                outlined: true;
+                                clicked => {
+                                    root.pending-removal = "";
+                                    root.forget(item.id);
+                                }
+                            }
+                            if (item.can-delete && root.pending-removal == item.id) : PillButton {
+                                width: 9 * root.unit;
+                                unit: root.unit;
+                                label: @tr("Keep");
+                                clicked => { root.pending-removal = ""; }
                             }
                         }
 
                         Text {
                             height: 1.4 * root.unit;
-                            text: item.filename + "  ·  " + item.status;
+                            text: root.pending-removal == item.id
+                                ? @tr("Remove this entry? The file stays in your downloads folder.")
+                                : item.status + "  ·  " + item.filename;
                             color: Theme.text-secondary;
-                            font-size: 0.88 * root.unit;
+                            font-size: root.unit;
                             overflow: elide;
                             vertical-alignment: center;
                         }
@@ -193,7 +214,7 @@ export component DownloadsPage inherits Rectangle {
                                 width: parent.width * item.progress.clamp(0, 1);
                                 height: parent.height;
                                 border-radius: parent.border-radius;
-                                background: Theme.accent;
+                                background: item.can-play ? Theme.success : Theme.accent;
                             }
                         }
                     }

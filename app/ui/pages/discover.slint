@@ -243,8 +243,9 @@ export component DiscoverPage inherits Rectangle {
                             height: 2.75 * root.unit;
                             unit: root.unit;
                             label: @tr("Install");
-                            surface-color: Theme.secondary-accent;
-                            hover-color: Theme.secondary-accent.brighter(0.2);
+                            surface-color: Theme.text-primary;
+                            foreground-color: Theme.background;
+                            hover-color: Theme.text-secondary;
                             clicked => { root.install-selected-addon(); }
                         }
                     }
@@ -262,8 +263,10 @@ export component DiscoverPage inherits Rectangle {
                 vertical-stretch: 1;
                 unit: root.unit;
                 icon-source: @image-url("../assets/images/icons/discover.svg");
-                title: @tr("No items found");
-                message: @tr("Try changing the catalog filters.");
+                title: root.available-types.length == 0 ? @tr("No catalogs available") : @tr("No items found");
+                message: root.available-types.length == 0
+                    ? @tr("Install a catalog add-on or reconnect to your provider.")
+                    : @tr("Try changing the catalog filters.");
             }
 
             if (!root.loading && root.rows.length > 0) : catalog-scroll := ListView {

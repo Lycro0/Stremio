@@ -140,7 +140,7 @@ export component LibraryPage inherits Rectangle {
                     clicked => { root.local-rescan(); }
                 }
 
-                if (!root.local-mode && root.width < 68 * root.unit) : SelectField {
+                if (!root.local-mode && root.width < 76 * root.unit) : SelectField {
                     unit: root.unit;
                     field-width: 13 * root.unit;
                     value: root.active-sort;
@@ -157,12 +157,12 @@ export component LibraryPage inherits Rectangle {
                     }
                 }
 
-                if (!root.local-mode && root.width >= 68 * root.unit) : HorizontalLayout {
+                if (!root.local-mode && root.width >= 76 * root.unit) : HorizontalLayout {
                     spacing: 0.5 * root.unit;
                     for sort-label in ["Last Watched", "A–Z", "Z–A", "Most Watched", "Watched", "Not Watched"] : ButtonSurface {
                         height: 3.25 * root.unit;
                         min-width: 7 * root.unit;
-                        border-radius: self.height / 2;
+                        border-radius: Theme.compact-radius;
                         background: sort-label == root.active-sort
                             ? Theme.primary-accent
                             : (self.has-hover ? Theme.overlay-hover : Theme.overlay-color);

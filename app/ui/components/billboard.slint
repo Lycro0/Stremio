@@ -1,0 +1,211 @@
+import { Theme } from "../theme.slint";
+import { ButtonSurface, PillButton } from "button.slint";
+import { MediaCardItem } from "media_card.slint";
+
+// The row owns the dimensions. Changing imagery or selecting another title
+// never changes the height of the surrounding virtual list.
+export component Billboard inherits Rectangle {
+    in property <length> unit;
+    in property <MediaCardItem> card;
+    in property <int> index;
+    in property <int> count;
+    in property <bool> continuing;
+    in property <bool> can-save;
+    in property <image> backdrop;
+    in property <image> logo;
+    in property <string> facts;
+    in property <string> synopsis;
+    callback changed-title(int);
+    callback details;
+    callback resume;
+    callback save;
+
+    private property <bool> wide: root.backdrop.width >= 640 && root.backdrop.width > root.backdrop.height;
+    private property <length> inset: min(3 * root.unit, root.width * 0.04);
+    private property <bool> short: root.height < 20 * root.unit;
+    private property <bool> show-synopsis: !root.short && root.synopsis != "";
+    private property <bool> playable: root.continuing && root.card.can-play;
+    private property <string> metadata: root.continuing && root.card.description != root.card.media-type
+        ? root.card.description + (root.facts != "" ? "  ·  " + root.facts : "")
+        : root.facts;
+
+    clip: true;
+    border-radius: Theme.billboard-radius;
+    background: @linear-gradient(110deg, #0c0c0d 0%, #202022 65%, #151516 100%);
+
+    if root.wide : Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.backdrop;
+        image-fit: cover;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        background: @linear-gradient(90deg, #050505f0 0%, #060606c0 28%, #0000006b 52%, #00000000 78%);
+    }
+    Rectangle {
+        background: @linear-gradient(180deg, #00000000 43%, #00000028 64%, #000000df 100%);
+    }
+    if !root.wide && root.card.poster.width > 0 : Rectangle {
+        height: parent.height - 2 * root.unit;
+        width: min(self.height * 0.75, parent.width * 0.29);
+        x: parent.width * 0.73 - self.width / 2;
+        y: root.unit;
+        clip: true;
+        border-radius: Theme.art-radius;
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.card.poster;
+            image-fit: contain;
+        }
+    }
+    VerticalLayout {
+        x: root.inset;
+        y: root.unit;
+        height: parent.height - 2 * root.unit;
+        width: min(44 * root.unit, parent.width * 0.52);
+        alignment: center;
+        spacing: root.short ? 0.45 * root.unit : 0.75 * root.unit;
+        HorizontalLayout {
+            height: 1.25 * root.unit;
+            spacing: 0.6 * root.unit;
+            alignment: start;
+            Rectangle {
+                width: 4px;
+                height: parent.height;
+                border-radius: 2px;
+                background: Theme.accent;
+            }
+            Text {
+                text: root.continuing ? @tr("CONTINUE WATCHING") : @tr("SPOTLIGHT");
+                color: #eeeeee;
+                font-weight: 700;
+                font-size: 0.8 * root.unit;
+                letter-spacing: 0.11 * root.unit;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        if root.logo.width >= 180 && !root.short : Image {
+            height: min(6 * root.unit, root.height * 0.22);
+            width: min(parent.width, 23 * root.unit);
+            horizontal-alignment: left;
+            image-fit: contain;
+            source: root.logo;
+            accessible-role: text;
+            accessible-label: root.card.title;
+        }
+        if root.logo.width < 180 || root.short : Text {
+            text: root.card.title;
+            font-size: min(4 * root.unit, max(2.2 * root.unit, root.height * 0.145));
+            font-weight: 800;
+            color: #ffffff;
+            overflow: elide;
+        }
+        if root.metadata != "" : Text {
+            text: root.metadata;
+            color: #eeeeee;
+            font-size: 1.02 * root.unit;
+            font-weight: 650;
+            overflow: elide;
+        }
+        if root.show-synopsis : Text {
+            text: root.synopsis;
+            height: 2.85 * root.unit;
+            font-size: 1.05 * root.unit;
+            color: #eeeeee;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+        if root.card.show-progress : Rectangle {
+            height: 4px;
+            width: min(parent.width, 19 * root.unit);
+            border-radius: 2px;
+            background: #ffffff3d;
+            clip: true;
+            Rectangle {
+                x: 0px;
+                width: root.card.progress-value.clamp(0, 1) * parent.width;
+                background: Theme.accent;
+            }
+        }
+        HorizontalLayout {
+            height: 3 * root.unit;
+            spacing: 0.75 * root.unit;
+            alignment: start;
+            if root.playable : PillButton {
+                unit: root.unit;
+                width: 9 * root.unit;
+                height: 3 * root.unit;
+                label: @tr("Resume");
+                primary: true;
+                accent-color: white;
+                hover-color: #dddddd;
+                foreground-color: black;
+                show-icon: true;
+                icon-source: @image-url("../assets/images/icons/play.svg");
+                clicked => { root.resume(); }
+            }
+            PillButton {
+                unit: root.unit;
+                width: 9 * root.unit;
+                height: 3 * root.unit;
+                primary: !root.playable;
+                label: @tr("Details");
+                accent-color: white;
+                hover-color: self.primary ? #dddddd : #464648;
+                foreground-color: self.primary ? black : white;
+                surface-color: #303032eb;
+                show-icon: true;
+                icon-source: @image-url("../assets/images/icons/details.svg");
+                clicked => { root.details(); }
+            }
+            if root.can-save : PillButton {
+                unit: root.unit;
+                width: 10 * root.unit;
+                height: 3 * root.unit;
+                label: @tr("Save");
+                accessible-name: @tr("Add to library");
+                show-icon: true;
+                icon-source: @image-url("../assets/images/icons/add.svg");
+                surface-color: #303032eb;
+                hover-color: #464648;
+                clicked => { root.save(); }
+            }
+        }
+    }
+
+    if root.count > 1 : HorizontalLayout {
+        width: 10 * root.unit;
+        height: 3 * root.unit;
+        x: parent.width - self.width - 1.5 * root.unit;
+        y: parent.height - self.height - 1.5 * root.unit;
+        spacing: 0.5 * root.unit;
+        Text {
+            text: (root.index + 1) + " / " + root.count;
+            color: white;
+            font-size: Theme.metadata * root.unit;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        for step in [-1, 1] : ButtonSurface {
+            width: 2.75 * root.unit;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: self.has-hover ? #ffffff : #161619db;
+            accessible-name: step < 0 ? @tr("Previous title") : @tr("Next title");
+            clicked => { root.changed-title(mod(root.index + step + root.count, root.count)); }
+            Image {
+                source: step < 0 ? @image-url("../assets/images/icons/chevron-back.svg")
+                    : @image-url("../assets/images/icons/chevron-forward.svg");
+                colorize: parent.has-hover ? black : white;
+                width: 1.45 * root.unit;
+                height: self.width;
+                image-fit: contain;
+            }
+        }
+    }
+}

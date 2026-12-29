@@ -33,7 +33,7 @@ export component ButtonSurface inherits Rectangle {
     accessible-label: root.accessible-name;
     accessible-enabled: root.enabled;
     accessible-action-default => {
-        if (root.enabled) {
+        if (root.enabled && root.interaction-enabled) {
             root.clicked();
         }
     }
@@ -125,27 +125,27 @@ export component PillButton inherits ButtonSurface {
     in property <bool> outlined: false;
     in property <brush> accent-color: Theme.primary-accent;
     in property <brush> surface-color: Theme.overlay-color;
-    in property <brush> hover-color: root.primary ? root.accent-color : Theme.overlay-hover;
+    in property <brush> hover-color: root.primary ? Theme.accent-hover : Theme.overlay-pressed;
     in property <brush> foreground-color: Theme.primary-foreground;
     in property <brush> hover-foreground-color: root.foreground-color;
     in property <brush> outline-color: root.primary ? root.accent-color : Theme.surface-light;
     in property <brush> hover-outline-color: root.outline-color;
-    in property <bool> show-hover-outline: true;
+    in property <bool> show-hover-outline: false;
     in property <float> idle-opacity: 1;
 
     height: 3.5 * root.unit;
-    border-radius: root.height / 2;
+    border-radius: min(root.height / 3, Theme.compact-radius);
     border-width: root.has-focus || root.outlined
         || (root.has-hover && root.show-hover-outline)
         ? Theme.focus-outline-size
         : 0px;
-    border-color: root.has-hover ? root.hover-outline-color : root.outline-color;
+    border-color: root.has-focus ? Theme.focus : root.has-hover ? root.hover-outline-color : root.outline-color;
     background: root.has-hover
         ? root.hover-color
         : (root.primary ? root.accent-color : root.surface-color);
     accessible-name: root.label;
     opacity: root.enabled
-        ? ((root.has-hover || root.has-focus) ? 1 : root.idle-opacity)
+        ? (root.pressed ? 0.74 : (root.has-hover || root.has-focus) ? 1 : root.idle-opacity)
         : 0.5;
 
     animate background { duration: Theme.motion-fast; }
@@ -153,9 +153,9 @@ export component PillButton inherits ButtonSurface {
 
     HorizontalLayout {
         alignment: center;
-        spacing: 0.75 * root.unit;
-        padding-left: 1.25 * root.unit;
-        padding-right: 1.25 * root.unit;
+        spacing: 0.5 * root.unit;
+        padding-left: 0.75 * root.unit;
+        padding-right: 0.75 * root.unit;
 
         if (root.show-icon && root.use-svg-icon) : VerticalLayout {
             alignment: center;
@@ -218,7 +218,7 @@ export component MenuButton inherits ButtonSurface {
     in property <brush> hover-color: Theme.overlay-color;
 
     height: 4 * root.unit;
-    border-radius: root.height / 2;
+    border-radius: min(root.height / 3, Theme.compact-radius);
     border-width: root.has-focus ? Theme.focus-outline-size : 0px;
     background: root.selected
         ? root.selected-color

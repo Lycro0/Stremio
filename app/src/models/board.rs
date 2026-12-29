@@ -26,6 +26,87 @@ use url::Url;
 
 static LAST_SYNC_STATE: OnceLock<Mutex<Option<SyncFingerprint>>> = OnceLock::new();
 
+/// Only infer episode coordinates from an exact, unambiguous series identifier.
+/// Providers with opaque, absolute or date-based IDs keep their original labels.
+pub(super) fn watch_context(
+    kind: &str,
+    id: &str,
+    video: Option<&str>,
+    offset: u64,
+    duration: u64,
+) -> String {
+    let mut parts = Vec::with_capacity(2);
+    if kind == "series"
+        && let Some(suffix) = video.and_then(|v| v.strip_prefix(id))
+            .and_then(|v| v.strip_prefix(':'))
+        && let Some((season, episode)) = suffix.split_once(':')
+        && let (Ok(season), Ok(episode)) = (season.parse::<u16>(), episode.parse::<u32>())
+        && episode > 0
+    {
+        parts.push(format!("S{season} E{episode}"));
+    }
+    if offset > 0 && duration > offset {
+        parts.push(format!("{} min left", (duration - offset).div_ceil(60_000)));
+    }
+    if parts.is_empty() { kind.to_owned() } else { parts.join("  ·  ") }
+}
+
+fn find_preview<'a>(
+    board: &'a CatalogsWithExtra,
+    id: &str,
+    kind: &str,
+) -> Option<&'a stremio_core::types::resource::MetaItemPreview> {
+    board.catalogs.iter().flatten()
+        .filter_map(|page| page.content.as_ref().and_then(stremio_core::models::common::Loadable::ready))
+        .flatten()
+        .find(|meta| meta.id == id && meta.r#type == kind)
+}
+
+fn project_spotlight(
+    ui: &MainWindow,
+    board: &CatalogsWithExtra,
+    card: Option<&MediaCardItem>,
+    in_library: bool,
+) {
+    use crate::image_cache::{ArtworkSlot, slot_image};
+    let meta = card.and_then(|card| find_preview(board, &card.id, &card.media_type));
+    let (key, image) = slot_image(meta.and_then(|m| m.background.as_ref()), ArtworkSlot::Backdrop);
+    ui.set_spotlight_key(key);
+    ui.set_spotlight_image(image);
+    let (logo_key, logo) = slot_image(meta.and_then(|m| m.logo.as_ref()), ArtworkSlot::Logo);
+    ui.set_spotlight_logo_key(logo_key);
+    ui.set_spotlight_logo(logo);
+    let mut facts = Vec::new();
+    if let Some(meta) = meta {
+        facts.extend([meta.release_info.as_deref(), meta.runtime.as_deref()]
+            .into_iter().flatten().filter(|s| !s.trim().is_empty()));
+        facts.extend(meta.links.iter()
+            .filter(|l| l.category.eq_ignore_ascii_case("genre") || l.category.eq_ignore_ascii_case("genres"))
+            .map(|l| l.name.as_str()).filter(|s| !s.trim().is_empty()).take(3));
+    }
+    ui.set_spotlight_facts(facts.join("  ·  ").into());
+    let synopsis = meta.and_then(|m| m.description.as_deref()).unwrap_or_default();
+    ui.set_spotlight_synopsis(synopsis.chars().take(420).collect::<String>().into());
+    ui.set_spotlight_can_save(meta.is_some() && !in_library);
+}
+
+pub fn reset(ui: &MainWindow) {
+    crate::models::clear_sync_fingerprint(&LAST_SYNC_STATE);
+    ui.set_board_sections(Default::default());
+    ui.set_board_continue_watching(Default::default());
+    ui.set_board_scroll_y(0.0);
+    ui.set_browse_scroll_y(0.0);
+    ui.set_spotlight_index(0);
+    ui.set_spotlight_row(0);
+    ui.set_spotlight_image(Default::default());
+    ui.set_spotlight_key(Default::default());
+    ui.set_spotlight_logo(Default::default());
+    ui.set_spotlight_logo_key(Default::default());
+    ui.set_spotlight_facts(Default::default());
+    ui.set_spotlight_synopsis(Default::default());
+    ui.set_spotlight_can_save(false);
+}
+
 pub fn setup(
     ui: &MainWindow,
     runtime: &Arc<Runtime<DesktopEnv, AppModel>>,
@@ -36,6 +117,39 @@ pub fn setup(
 
     ui.on_board_catalog_visible(move |index| {
         queue_visible_catalog(&catalog_loader, index);
+    });
+
+    ui.on_spotlight_changed({
+        let runtime = runtime.clone();
+        let ui_weak = ui_weak.clone();
+        move |index| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let Some(row) = ui.get_board_sections().row_data(ui.get_spotlight_row() as usize) else { return };
+            let Some(card) = row.items.row_data(index as usize) else { return };
+            let Ok(model) = runtime.model() else { return };
+            let saved = model.ctx.library.items.get(card.id.as_str()).is_some_and(|it| !it.removed);
+            ui.set_spotlight_index(index);
+            project_spotlight(&ui, &model.board, Some(&card), saved);
+        }
+    });
+
+    ui.on_spotlight_save({
+        let runtime = runtime.clone();
+        let ui_weak = ui_weak.clone();
+        move |id, kind| {
+            let preview = runtime.model().ok().and_then(|model| {
+                find_preview(&model.board, &id, &kind).cloned()
+            });
+            if let Some(preview) = preview {
+                runtime.dispatch(RuntimeAction {
+                    field: None,
+                    action: Action::Ctx(ActionCtx::AddToLibrary(preview)),
+                });
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_spotlight_can_save(false);
+                }
+            }
+        }
     });
 
     ui.on_board_item_selected({
@@ -250,7 +364,8 @@ pub fn sync(
         fingerprint.optional_str(library_item.behavior_hints.default_video_id.as_deref());
         fingerprint.str(&library_item.name);
         fingerprint.optional_str(library_item.poster.as_ref().map(Url::as_str));
-        fingerprint.u64(library_item.progress().to_bits());
+        fingerprint.u64(library_item.state.time_offset);
+        fingerprint.u64(library_item.state.duration);
         fingerprint.usize(item.notifications);
     }
     for addon in addons {
@@ -311,7 +426,13 @@ pub fn sync(
                 title: library_item.name.as_str().into(),
                 poster_url: poster_url.into(),
                 poster: crate::image_cache::get_cached_image_url(poster_url),
-                description: library_item.r#type.as_str().into(),
+                description: watch_context(
+                    &library_item.r#type,
+                    &library_item.id,
+                    library_item.state.video_id.as_deref(),
+                    library_item.state.time_offset,
+                    library_item.state.duration,
+                ).into(),
                 show_checkmark: false,
                 show_progress: prog > 0.0,
                 progress_value: (prog / 100.0).clamp(0.0, 1.0) as f32,
@@ -374,24 +495,28 @@ pub fn sync(
         board_sections
     };
 
-    // Resolve only the visible lead title. Never reuse the next row’s art
-    // for a Continue Watching item absent from the current catalogs.
-    let lead = board_sections.first().and_then(|row| row.items.row_data(0));
-    let background = lead.as_ref().and_then(|card| {
-        board.catalogs.iter()
-            .flatten()
-            .filter_map(|page| page.content.as_ref().and_then(stremio_core::models::common::Loadable::ready))
-            .flatten()
-            .filter(|item| item.id.as_str() == card.id.as_str() && item.r#type.as_str() == card.media_type.as_str())
-            .find_map(|item| item.background.as_ref())
+    // Reuse the active title while providers complete. Keep the billboard
+    // in the first virtual row even when that provider is pending or failed.
+    let existing = ui.get_board_sections();
+    let previous = existing.row_data(ui.get_spotlight_row() as usize)
+        .and_then(|row| row.items.row_data(ui.get_spotlight_index() as usize));
+    let row_index = board_sections.iter().position(|row| row.items.row_count() > 0).unwrap_or(0);
+    let row = board_sections.get(row_index);
+    let index = previous.as_ref().and_then(|previous| {
+        row?.items.iter().position(|card| card.id == previous.id && card.media_type == previous.media_type)
+    }).unwrap_or(0);
+    let lead = row.and_then(|row| row.items.row_data(index));
+    let saved = lead.as_ref().is_some_and(|card| {
+        runtime.model().ok().is_some_and(|model| {
+            model.ctx.library.items.get(card.id.as_str()).is_some_and(|item| !item.removed)
+        })
     });
-    let (key, image) = crate::image_cache::slot_image(background, crate::image_cache::ArtworkSlot::Backdrop);
-    ui.set_spotlight_key(key);
-    ui.set_spotlight_image(image);
+    ui.set_spotlight_row(row_index as i32);
+    ui.set_spotlight_index(index as i32);
+    project_spotlight(ui, board, lead.as_ref(), saved);
 
     // Keep the same model through lazy loads. Slint can adjust its first
     // visible row on insert/remove, but replacing the model resets the viewport.
-    let existing = ui.get_board_sections();
     let mut cache = SECTION_FINGERPRINTS
         .get_or_init(|| Mutex::new(Vec::new()))
         .lock()
@@ -452,6 +577,7 @@ fn section_data_fingerprint(section: &BoardSection) -> SyncFingerprint {
             fp.str(item.id.as_str());
             fp.str(item.media_type.as_str());
             fp.str(item.title.as_str());
+            fp.str(item.description.as_str());
             fp.str(item.poster_url.as_str());
             fp.str(item.video_id.as_str());
             fp.bool(item.can_play);
@@ -466,6 +592,16 @@ fn section_data_fingerprint(section: &BoardSection) -> SyncFingerprint {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn watch_context_requires_matching_series_and_valid_progress() {
+        assert_eq!(watch_context("series", "tt1", Some("tt1:0:7"), 1, 60_002), "S0 E7  ·  2 min left");
+        assert_eq!(watch_context("series", "tt1", Some("tt11:2:1"), 0, 0), "series");
+        assert_eq!(watch_context("series", "tt1", Some("tt1:2:1:cut"), 20, 10), "series");
+        assert_eq!(watch_context("movie", "tt1", Some("tt1:1:1"), 150, 60_150), "1 min left");
+        assert_eq!(watch_context("series", "id", Some("id:1:13"), 7, 0), "S1 E13");
+        assert_eq!(watch_context("movie", "tt1", None, u64::MAX, 12), "movie");
+    }
 
     fn rows(ids: &[i32]) -> Vec<BoardSection> {
         ids.iter().map(|&catalog_index| BoardSection {

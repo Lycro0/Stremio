@@ -45,18 +45,14 @@ component TrackItem inherits ButtonSurface {
     in property <string> secondary-label: "";
     in property <bool> active;
     in property <bool> available: true;
-    // Mirrors stremio-web's `.language-option` (3.5rem) and `.variant-option`
-    // (4rem): 1.5rem side padding, a 1.1rem label over an optional 0.9rem
-    // origin line with a 0.25rem gap, and a 0.5rem selected dot sitting inside
-    // the same padding with a 1rem gap. The web does not re-weight the label on
-    // selection — the dot alone marks it.
     in property <length> row-height: secondary-label == "" ? 56px : 64px;
     height: row-height;
     border-radius: Theme.border-radius;
     background: root.has-hover
         ? (active ? Theme.overlay-hover : Theme.overlay)
         : (active ? Theme.overlay-hover : transparent);
-    accessible-name: root.label;
+    accessible-name: root.label + (root.secondary-label == "" ? "" : ", " + root.secondary-label)
+        + (active ? ", " + @tr("Selected") : "");
     enabled: root.available;
     opacity: root.available ? 1.0 : 0.45;
 
@@ -73,7 +69,8 @@ component TrackItem inherits ButtonSurface {
         Text {
             text: label;
             color: Theme.text-primary;
-            font-size: 17.6px;
+            font-size: 16px;
+            font-weight: root.active ? 700 : 500;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -87,13 +84,41 @@ component TrackItem inherits ButtonSurface {
         }
     }
 
-    if (active) : Rectangle {
-        x: parent.width - 32px;
-        y: (parent.height - 8px) / 2;
-        width: 8px;
-        height: 8px;
-        border-radius: 4px;
-        background: Theme.secondary-accent;
+    if (active) : Image {
+        x: parent.width - 36px;
+        y: (parent.height - self.height) / 2;
+        width: 20px;
+        height: 20px;
+        source: @image-url("../assets/images/icons/checkmark.svg");
+        colorize: Theme.primary-foreground;
+        image-fit: contain;
+    }
+}
+
+component PlaybackInfoRow inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    height: 34px;
+    HorizontalLayout {
+        spacing: 12px;
+        Text {
+            width: 108px;
+            text: root.label;
+            color: Theme.text-secondary;
+            font-size: 14px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.value;
+            color: Theme.text-primary;
+            font-weight: 600;
+            font-size: 14px;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            overflow: elide;
+        }
     }
 }
 
@@ -125,15 +150,13 @@ component PlayerMenuSubTrigger inherits DropdownMenuSubTrigger {
     opacity: 1;
 }
 
-// stremio-web's SideDrawerButton is a 7.5rem circle positioned 4rem beyond
-// the right viewport edge. The visible 3.5rem handle stays centered vertically.
 component PlayerSideDrawerButton inherits ButtonSurface {
     in property <bool> drawer-open: false;
 
-    width: 120px;
-    height: 200px;
+    width: 72px;
+    height: 80px;
     border-radius: self.height / 2;
-    focus-outline-size: 0px;
+    focus-outline-size: 2px;
     background: Theme.modal-background;
     drop-shadow-blur: 10px;
     drop-shadow-color: Theme.scrim;
@@ -144,8 +167,8 @@ component PlayerSideDrawerButton inherits ButtonSurface {
     Image {
         x: 8px;
         y: (parent.height - self.height) / 2;
-        width: 40px;
-        height: 40px;
+        width: 32px;
+        height: 32px;
         source: root.drawer-open
             ? @image-url("../assets/images/icons/chevron-forward.svg")
             : @image-url("../assets/images/icons/chevron-back.svg");
@@ -206,19 +229,28 @@ component SubtitleStepper inherits Rectangle {
                     background: self.has-hover ? Theme.overlay-pressed : Theme.overlay-hover;
                     Text { text: "−"; color: Theme.text-primary; font-size: 20px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     clicked => {
-                        root.value = max(root.minimum, root.value - root.step);
+                        root.value = max(root.minimum, round((root.value - root.step) * 100) / 100);
                         root.changed(root.value);
                     }
                 }
 
-                Text {
+                ButtonSurface {
                     horizontal-stretch: 1;
-                    text: value == 0.0 && unit == "s" ? "--" : round(value * 100.0) / 100.0 + unit;
-                    color: Theme.text-primary;
-                    font-size: 15px;
-                    font-weight: 600;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                    enabled: !root.disabled && root.unit == "s" && root.value != 0;
+                    accessible-name: @tr("Reset") + " " + root.label + ", " + readout.text;
+                    background: self.enabled && self.has-hover ? Theme.overlay-pressed : transparent;
+                    clicked => {
+                        root.value = 0;
+                        root.changed(0);
+                    }
+                    readout := Text {
+                        text: round(root.value * 100.0) / 100.0 + root.unit;
+                        color: Theme.text-primary;
+                        font-size: 15px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
                 }
 
                 ButtonSurface {
@@ -230,7 +262,7 @@ component SubtitleStepper inherits Rectangle {
                     background: self.has-hover ? Theme.overlay-pressed : Theme.overlay-hover;
                     Text { text: "+"; color: Theme.text-primary; font-size: 20px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                     clicked => {
-                        root.value = min(root.maximum, root.value + root.step);
+                        root.value = min(root.maximum, round((root.value + root.step) * 100) / 100);
                         root.changed(root.value);
                     }
                 }
@@ -300,6 +332,7 @@ export component PlayerPage inherits Rectangle {
     in property <[EpisodeItem]> episodes: [];
     in-out property <string> active-video-id: "";
     in-out property <int> active-episode-idx: 0;
+    in property <bool> auto-next: true;
     in property <bool> has-next-episode: false;
     in-out property <bool> show-next-video-popup: false;
     in property <string> next-episode-title: "";
@@ -428,8 +461,13 @@ export component PlayerPage inherits Rectangle {
     in-out property <length> context-menu-x: root.width * 0.52;
     in-out property <length> context-menu-y: root.height * 0.48;
     in-out property <bool> controls-visible: true;
+    private property <bool> menu-open: show-subtitles-menu || show-audio-menu || show-speed-menu
+        || show-stats-menu || show-options-menu || show-tools-menu || show-streams-menu
+        || show-playlist-drawer || show-upscaler-menu || show-cast-menu || show-context-menu;
+    private property <bool> display-remaining: false;
+    private property <bool> pending-click: false;
     property <bool> buffer-pulse: false;
-    property <length> buffer-logo-size: min(240px, min(root.width / 3, root.height / 3));
+    property <length> buffer-logo-size: min(120px, min(root.width / 4, root.height / 4));
     property <float> buffer-visual-progress: stream-progress > 0.0
         ? stream-progress
         : buffering-percent;
@@ -549,6 +587,8 @@ export component PlayerPage inherits Rectangle {
             && !root.next-popup-dismissed) {
             root.show-next-video-popup = true;
             root.next-video-countdown = max(0, ceil(actual-remaining));
+        } else {
+            root.show-next-video-popup = false;
         }
     }
 
@@ -689,7 +729,19 @@ export component PlayerPage inherits Rectangle {
         }
     }
 
-    // Interactive Screen Area (to toggle controls visibility)
+    // Slint delivers clicked before double-clicked. Defer a single click so
+    // toggling fullscreen does not pause and resume the decoder.
+    Timer {
+        running: root.pending-click;
+        interval: 250ms;
+        triggered => {
+            root.pending-click = false;
+            if (!root.menu-open && root.error-message == "") {
+                root.toggle-pause();
+            }
+        }
+    }
+
     screen-touch := TouchArea {
         width: 100%;
         height: 100%;
@@ -701,11 +753,7 @@ export component PlayerPage inherits Rectangle {
                 root.activity();
                 return;
             }
-            if (!show-subtitles-menu && !show-audio-menu && !show-speed-menu &&
-                !show-stats-menu && !show-options-menu && !show-tools-menu
-                && !show-streams-menu && !show-playlist-drawer && !show-upscaler-menu) {
-                toggle-pause();
-            }
+            root.pending-click = !root.menu-open;
             show-subtitles-menu = false;
             show-audio-menu = false;
             show-speed-menu = false;
@@ -720,6 +768,18 @@ export component PlayerPage inherits Rectangle {
             
             controls-visible = true;
             root.activity();
+        }
+        double-clicked => {
+            if (root.pending-click) {
+                root.pending-click = false;
+                root.toggle-fullscreen();
+            }
+        }
+        scroll-event(event) => {
+            if (root.menu-open || event.delta-y == 0px) { return reject; }
+            root.change-volume(max(0, min(2, root.volume + (event.delta-y > 0px ? 0.05 : -0.05))));
+            root.activity();
+            return accept;
         }
         pointer-event(event) => {
             if (event.kind == PointerEventKind.move) {
@@ -796,7 +856,24 @@ export component PlayerPage inherits Rectangle {
     // Match the web player: buffering is a transparent, pulsing Stremio mark.
     // The foreground fill follows torrent/cache progress while the faded mark
     // remains visible behind it. Video is never covered by an opaque scrim.
-    if (!has-video-frame) : Rectangle {
+    if (has-video-frame && buffering && !pip-active && error-message == "") : Rectangle {
+        width: 180px;
+        height: 44px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.scrim.with-alpha(0.82);
+        border-radius: 22px;
+        z: 20;
+        Text {
+            text: @tr("Buffering") + (root.buffering-percent > 0 ? "  " + round(root.buffering-percent) + "%" : "…");
+            color: Theme.text-primary;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            font-size: 16px;
+            font-weight: 600;
+        }
+    }
+    if (!has-video-frame && error-message == "") : Rectangle {
         width: 100%;
         height: 100%;
         background: transparent;
@@ -867,8 +944,8 @@ export component PlayerPage inherits Rectangle {
             Text {
                 text: item-title;
                 color: Theme.text-primary;
-                font-size: 19px;
-                font-weight: 500;
+                font-size: 21px;
+                font-weight: 700;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -907,7 +984,7 @@ export component PlayerPage inherits Rectangle {
     // The web player exposes this handle for every ready metadata item, not
     // only for series. For movies it opens the compact metadata-only drawer.
     if (controls-visible && !pip-active && item-title != "") : PlayerSideDrawerButton {
-        x: parent.width - 56px;
+        x: parent.width - 48px;
         y: (parent.height - self.height) / 2;
         drawer-open: root.show-playlist-drawer;
         z: 173;
@@ -1195,7 +1272,8 @@ export component PlayerPage inherits Rectangle {
             minimum: 0;
             maximum: 1;
             step: 0.001;
-            value: progress;
+            value <=> root.progress;
+            accessible-label: @tr("Playback position");
             buffered: buffered-percent / 100;
             track-inset: 10px;
             track-size: 4px;
@@ -1288,26 +1366,42 @@ export component PlayerPage inherits Rectangle {
             }
         }
 
-        Text {
+        ButtonSurface {
             x: parent.width - 120px;
             y: 48px;
             width: 88px;
             height: 40px;
-            text: total-time-str;
-            color: Theme.primary-foreground;
-            font-size: 17px;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+            enabled: root.duration-seconds > 0;
+            border-radius: 20px;
+            background: self.has-hover ? Theme.overlay-hover : transparent;
+            accessible-name: duration-label.text + ", " + (root.display-remaining ? @tr("Show duration") : @tr("Show time left"));
+            clicked => { root.display-remaining = !root.display-remaining; }
+            duration-label := Text {
+                text: root.display-remaining && root.duration-seconds > 0
+                    ? "−" + ceil(max(0, root.duration-seconds * (1 - root.progress)) / 60) + " min"
+                    : root.total-time-str;
+                color: Theme.primary-foreground;
+                font-size: 16px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
         }
 
         // Playback and volume controls are independently anchored to the left.
         HorizontalLayout {
             x: 32px;
             y: 96px;
-            width: (is-series ? 152px : 100px) + (root.width > 900px ? 164px : 0px);
+            width: (is-series ? 152px : 100px) + (root.width > 900px ? 164px : 0px)
+                + (root.width >= 980px ? 104px : 0px);
             height: 48px;
             spacing: 4px;
             alignment: start;
+
+            if (root.width >= 980px) : PlayerIconButton {
+                icon-source: @image-url("../assets/images/icons/skip-back.svg");
+                tooltip: @tr("Back") + " " + root.seek-step-seconds + "s";
+                clicked => { root.seek-relative(-root.seek-step-seconds); }
+            }
 
             PlayerIconButton {
                 surface-color: #ffffff;
@@ -1318,6 +1412,12 @@ export component PlayerPage inherits Rectangle {
                     : @image-url("../assets/images/icons/pause.svg");
                 tooltip: paused ? @tr("PLAYER_PLAY" => "Play") + " (Space)" : @tr("PLAYER_PAUSE" => "Pause") + " (Space)";
                 clicked => { toggle-pause(); }
+            }
+
+            if (root.width >= 980px) : PlayerIconButton {
+                icon-source: @image-url("../assets/images/icons/skip-forward.svg");
+                tooltip: @tr("Forward") + " " + root.seek-step-seconds + "s";
+                clicked => { root.seek-relative(root.seek-step-seconds); }
             }
 
             if (is-series) : PlayerIconButton {
@@ -1347,6 +1447,7 @@ export component PlayerPage inherits Rectangle {
                 maximum: 2;
                 step: 0.01;
                 value: muted ? 0.0 : volume;
+                accessible-label: @tr("Volume");
                 track-inset: 8px;
                 track-size: 4px;
                 thumb-size: 16px;
@@ -2072,9 +2173,9 @@ export component PlayerPage inherits Rectangle {
     }
 
     if (controls-visible && show-subtitles-menu) : subtitles-menu := PopupMenuSurface {
-        x: parent.width - subtitles-menu.width - 64px;
+        x: parent.width - subtitles-menu.width - 32px;
         y: parent.height - subtitles-menu.height - 120px;
-        width: min(1040px, parent.width - 128px);
+        width: min(1080px, parent.width - 64px);
         height: min(400px, parent.height - 208px);
         background: Theme.card-background;
         border-radius: Theme.border-radius;
@@ -2087,7 +2188,7 @@ export component PlayerPage inherits Rectangle {
 
             // Official Stremio menu: languages (16rem).
             VerticalLayout {
-                width: 256px;
+                width: 232px;
                 spacing: 0px;
 
                 HorizontalLayout {
@@ -2139,7 +2240,7 @@ export component PlayerPage inherits Rectangle {
 
             // Official Stremio menu: variants (16rem).
             VerticalLayout {
-                width: 256px;
+                width: 232px;
                 spacing: 0px;
 
                 HorizontalLayout {
@@ -2213,7 +2314,7 @@ export component PlayerPage inherits Rectangle {
 
             // Official Stremio menu: per-track settings (17rem).
             VerticalLayout {
-                width: 256px;
+                width: 232px;
                 spacing: 0px;
 
                 HorizontalLayout {
@@ -2236,12 +2337,12 @@ export component PlayerPage inherits Rectangle {
 
                     VerticalLayout {
                         SubtitleStepper {
-                            label: @tr("DELAY" => "Delay");
+                            label: @tr("Delay · + later");
                             unit: "s";
-                            value: subtitle-delay-seconds;
-                            step: 0.25;
-                            minimum: -10.0;
-                            maximum: 10.0;
+                            value <=> root.subtitle-delay-seconds;
+                            step: 0.05;
+                            minimum: -30.0;
+                            maximum: 30.0;
                             disabled: active-subtitle-idx < 0;
                             changed(value) => {
                                 subtitle-delay-seconds = value;
@@ -2251,8 +2352,8 @@ export component PlayerPage inherits Rectangle {
                         SubtitleStepper {
                             label: @tr("SIZE" => "Size");
                             unit: "%";
-                            value: subtitle-size-percent;
-                            step: 25.0;
+                            value <=> root.subtitle-size-percent;
+                            step: 5.0;
                             minimum: 50.0;
                             maximum: 200.0;
                             disabled: active-subtitle-idx < 0;
@@ -2264,7 +2365,7 @@ export component PlayerPage inherits Rectangle {
                         SubtitleStepper {
                             label: @tr("PLAYER_SUBTITLES_VERTICAL_POSITION" => "Vertical Position");
                             unit: "%";
-                            value: subtitle-offset-percent;
+                            value <=> root.subtitle-offset-percent;
                             step: 1.0;
                             minimum: 0.0;
                             maximum: 100.0;
@@ -2331,7 +2432,7 @@ export component PlayerPage inherits Rectangle {
                         SubtitleStepper {
                             label: @tr("SIZE" => "Size");
                             unit: "%";
-                            value: secondary-subtitle-size-percent;
+                            value <=> root.secondary-subtitle-size-percent;
                             step: 5.0;
                             minimum: 50.0;
                             maximum: 200.0;
@@ -2344,7 +2445,7 @@ export component PlayerPage inherits Rectangle {
                         SubtitleStepper {
                             label: @tr("PLAYER_SUBTITLES_VERTICAL_POSITION" => "Vertical Position");
                             unit: "%";
-                            value: secondary-subtitle-offset-percent;
+                            value <=> root.secondary-subtitle-offset-percent;
                             step: 1.0;
                             minimum: 0.0;
                             maximum: 100.0;
@@ -2387,12 +2488,12 @@ export component PlayerPage inherits Rectangle {
             }
 
             SubtitleStepper {
-                label: @tr("DELAY" => "Delay");
+                label: @tr("Delay · + later");
                 unit: "s";
-                value: audio-delay-seconds;
-                step: 0.25;
-                minimum: -10.0;
-                maximum: 10.0;
+                value <=> root.audio-delay-seconds;
+                step: 0.05;
+                minimum: -30.0;
+                maximum: 30.0;
                 disabled: active-audio-idx < 0;
                 changed(value) => {
                     audio-delay-seconds = value;
@@ -2547,70 +2648,49 @@ export component PlayerPage inherits Rectangle {
         x: parent.width - stats-menu.width - 32px;
         y: parent.height - stats-menu.height - 112px;
         width: min(480px, parent.width - 64px);
-        height: 175px;
+        height: min(parent.height - 160px, root.download-speed != "" || root.info-hash != "" ? 442px : 258px);
         background: Theme.card-background;
         border-radius: Theme.border-radius;
         border-width: 1px;
         border-color: Theme.divider;
         z: 180;
 
-        VerticalLayout {
-            padding: 24px;
-            spacing: 20px;
-            alignment: start;
-
-            // Title
-            Text {
-                text: @tr("PLAYER_STATISTICS" => "Statistics");
-                color: Theme.surface-light;
-                font-size: 18px;
-                font-weight: 700;
-            }
-
-            // Stats row: Peers, Speed, Completed - inline label + value
-            HorizontalLayout {
-                spacing: 20px;
-                alignment: start;
-
-                HorizontalLayout {
-                    spacing: 6px;
-                    Text { text: @tr("PLAYER_PEERS" => "Peers"); color: Theme.text-muted; font-size: 15px; font-weight: 500; vertical-alignment: center; }
-                    Text { text: download-speed != "" ? peer-count : "0"; color: Theme.surface-light; font-size: 15px; font-weight: 700; vertical-alignment: center; }
-                }
-
-                HorizontalLayout {
-                    spacing: 6px;
-                    Text { text: @tr("PLAYER_SPEED" => "Speed"); color: Theme.text-muted; font-size: 15px; font-weight: 500; vertical-alignment: center; }
-                    Text { text: download-speed != "" ? download-speed : "0 KB/s"; color: Theme.surface-light; font-size: 15px; font-weight: 700; vertical-alignment: center; }
-                }
-
-                HorizontalLayout {
-                    spacing: 6px;
-                    Text { text: @tr("PLAYER_COMPLETED" => "Completed"); color: Theme.text-muted; font-size: 15px; font-weight: 500; vertical-alignment: center; }
-                    Text { text: download-speed != "" ? round(stream-progress * 100.0) / 100.0 + " %" : "0 %"; color: Theme.surface-light; font-size: 15px; font-weight: 700; vertical-alignment: center; }
-                }
-            }
-
-            // Info hash section
+        ScrollView {
+            viewport-width: self.width;
+            horizontal-scrollbar-policy: always-off;
             VerticalLayout {
-                spacing: 6px;
+                padding: 20px;
                 alignment: start;
-                Text { text: @tr("PLAYER_INFO_HASH" => "Info hash"); color: Theme.text-muted; font-size: 14px; font-weight: 500; }
                 Text {
-                    text: info-hash != "" ? info-hash : "N/A";
-                    color: Theme.surface-light;
-                    font-size: 15px;
-                    font-weight: 500;
-                    overflow: elide;
+                    height: 40px;
+                    text: @tr("Playback information");
+                    color: Theme.text-primary;
+                    font-size: 18px;
+                    font-weight: 700;
+                }
+                PlaybackInfoRow { label: @tr("Video"); value: root.video-format != "" ? root.video-format + (root.hdr-content ? " · HDR" : "") : "—"; }
+                PlaybackInfoRow { label: @tr("Audio"); value: root.audio-format != "" ? root.audio-format : "—"; }
+                PlaybackInfoRow { label: @tr("Container"); value: root.file-format != "" ? root.file-format : "—"; }
+                PlaybackInfoRow { label: @tr("Hardware"); value: root.hardware-decoder != "" ? root.hardware-decoder : "—"; }
+                PlaybackInfoRow { label: @tr("Buffered"); value: round(root.buffered-percent * 10) / 10 + "%"; }
+                if (root.download-speed != "") : PlaybackInfoRow { label: @tr("Peers"); value: root.peer-count; }
+                if (root.download-speed != "") : PlaybackInfoRow { label: @tr("Download"); value: root.download-speed; }
+                if (root.upload-speed != "") : PlaybackInfoRow { label: @tr("Upload"); value: root.upload-speed; }
+                if (root.download-speed != "") : PlaybackInfoRow { label: @tr("Completed"); value: round(root.stream-progress * 10) / 10 + "%"; }
+                if (root.info-hash != "") : Text {
+                    height: 44px;
+                    text: @tr("Info hash") + "  " + root.info-hash;
+                    color: Theme.text-secondary;
+                    font-size: 13px;
+                    wrap: char-wrap;
                 }
             }
         }
     }
 
-    // NextVideoPopup Overlay ("Up Next" card) matching stremio-web/src/routes/Player/NextVideoPopup
-    if (controls-visible && show-next-video-popup && has-next-episode) : next-video-popup := PopupMenuSurface {
+    if (show-next-video-popup && has-next-episode && !pip-active && !root.menu-open && error-message == "") : next-video-popup := PopupMenuSurface {
         x: parent.width - next-video-popup.width - 32px;
-        y: parent.height - next-video-popup.height - 112px;
+        y: parent.height - next-video-popup.height - (root.controls-visible ? 160px : 32px);
         width: min(560px, parent.width - 64px);
         height: 180px;
         background: Theme.card-background;
@@ -2623,7 +2703,7 @@ export component PlayerPage inherits Rectangle {
             padding: 0px;
             spacing: 0px;
 
-            Rectangle {
+            if (root.next-episode-poster.width > 0) : Rectangle {
                 width: 150px;
                 height: 100%;
                 background: Theme.overlay;
@@ -2646,7 +2726,7 @@ export component PlayerPage inherits Rectangle {
                     spacing: 4px;
                     Text {
                         text: next-series-name != "" ? @tr("Next episode from") + " " + next-series-name : @tr("Up Next");
-                        color: Theme.accent;
+                        color: Theme.text-secondary;
                         font-size: 14px;
                         font-weight: 600;
                         overflow: elide;
@@ -2665,6 +2745,7 @@ export component PlayerPage inherits Rectangle {
                     alignment: end;
 
                     ButtonSurface {
+                        accessible-name: root.auto-next ? @tr("Stop autoplay") : @tr("Dismiss");
                         height: 40px;
                         border-radius: 20px;
                         background: self.has-hover ? Theme.overlay-pressed : Theme.overlay-hover;
@@ -2673,7 +2754,7 @@ export component PlayerPage inherits Rectangle {
                             padding-right: 20px;
                             alignment: center;
                             Text {
-                                text: @tr("Dismiss");
+                                text: root.auto-next ? @tr("Stop autoplay") : @tr("Dismiss");
                                 color: Theme.text-primary;
                                 font-size: 14px;
                                 font-weight: 500;
@@ -2690,13 +2771,14 @@ export component PlayerPage inherits Rectangle {
                     ButtonSurface {
                         height: 40px;
                         border-radius: 20px;
+                        accessible-name: @tr("Watch now") + " " + root.next-episode-title;
                         background: Theme.accent;
                         HorizontalLayout {
                             padding-left: 24px;
                             padding-right: 24px;
                             alignment: center;
                             Text {
-                                text: @tr("Watch Now") + " (" + next-video-countdown + "s)";
+                                text: @tr("Watch now") + (root.auto-next ? " (" + next-video-countdown + "s)" : "");
                                 color: Theme.surface-light;
                                 font-size: 14px;
                                 font-weight: 700;

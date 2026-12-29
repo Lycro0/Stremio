@@ -178,40 +178,70 @@ export component AppTray inherits SystemTrayIcon {
 }
 
 component DestinationButton inherits ButtonSurface {
-    in property <image> symbol;
+    in property <length> unit;
     in property <string> caption;
     in property <bool> selected;
     accessible-name: root.caption;
-    horizontal-stretch: 1;
-    border-radius: self.height / 2;
-    background: root.selected ? #ffffff20 : root.has-hover ? #ffffff12 : transparent;
-    animate background { duration: 150ms; }
-    Image {
-        x: (parent.width - self.width)/2;
-        y: 5px;
-        width: 22px;
-        height: 22px;
-        source: root.symbol;
-        image-fit: contain;
-        colorize: root.selected ? #ffffff : #b3b3b3;
-    }
+    height: 3.5 * root.unit;
+    border-radius: Theme.compact-radius;
+    background: root.pressed ? Theme.overlay-pressed : transparent;
     Text {
-        y: 28px;
-        height: 16px;
         width: 100%;
+        height: 100%;
         horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
         text: root.caption;
-        font-weight: 600;
-        font-size: 11px;
-        color: root.selected ? #ffffff : #b3b3b3;
+        font-weight: root.selected ? 750 : 550;
+        font-size: 1.05 * root.unit;
+        color: root.selected || root.has-hover || root.has-focus ? Theme.text-primary : Theme.text-secondary;
+        animate color { duration: Theme.hover; }
     }
-    if root.selected : Rectangle {
-        width: 16px;
-        height: 2px;
-        x: (parent.width - self.width)/2;
-        y: parent.height - 5px;
+    Rectangle {
+        width: root.selected ? 2 * root.unit : 0px;
+        height: 3px;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - 4px;
         background: Theme.accent;
         border-radius: 1px;
+        animate width { duration: Theme.hover; easing: ease-out; }
+    }
+}
+
+component UtilityButton inherits ButtonSurface {
+    in property <length> unit;
+    in property <image> symbol;
+    in property <bool> selected;
+    width: 3 * root.unit;
+    height: 3.5 * root.unit;
+    border-radius: Theme.compact-radius;
+    background: root.has-hover ? Theme.overlay-hover : transparent;
+    Image {
+        width: 1.5 * root.unit;
+        height: self.width;
+        source: root.symbol;
+        colorize: root.selected || root.has-hover ? Theme.text-primary : Theme.text-secondary;
+        image-fit: contain;
+    }
+    if root.selected : Rectangle {
+        y: parent.height - 4px;
+        width: 1.25 * root.unit;
+        height: 3px;
+        background: Theme.accent;
+    }
+    if root.has-hover || root.has-focus : Rectangle {
+        y: parent.height + 4px;
+        width: max(8 * root.unit, tip.preferred-width + root.unit);
+        height: 2.25 * root.unit;
+        border-radius: Theme.compact-radius;
+        background: Theme.modal-background;
+        tip := Text {
+            text: root.accessible-name;
+            color: Theme.text-primary;
+            font-size: Theme.metadata * root.unit;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
 }
 
@@ -437,6 +467,17 @@ export component MainWindow inherits Window {
     in-out property <[MediaCardItem]> board-continue-watching: [];
     in-out property <image> spotlight-image;
     in-out property <string> spotlight-key;
+    in-out property <image> spotlight-logo;
+    in-out property <string> spotlight-logo-key;
+    in-out property <string> spotlight-facts;
+    in-out property <string> spotlight-synopsis;
+    in-out property <bool> spotlight-can-save;
+    in-out property <int> spotlight-index;
+    in-out property <int> spotlight-row;
+    in-out property <length> board-scroll-y;
+    in-out property <length> browse-scroll-y;
+    callback spotlight-changed(int);
+    callback spotlight-save(string, string);
     in-out property <[BoardSection]> board-sections: [];
     private property <bool> browse-all: true;
     private property <bool> all-visible: root.effective-active-tab == 1 && root.browse-all
@@ -629,6 +670,7 @@ export component MainWindow inherits Window {
     }
     private property <int> search-focus-request: 0;
     function destination(index: int) {
+        root.profile-menu-open = false;
         root.theme-studio-open = false;
         root.hover-preview-close();
         root.clips-selected = index == 1;
@@ -967,6 +1009,8 @@ export component MainWindow inherits Window {
     in-out property <bool> is-fullscreen: false;
     in-out property <[ProfileItem]> local-profiles: [];
     in-out property <bool> show-profile-picker: false;
+    in-out property <bool> profile-picker-startup: false;
+    private property <int> profile-settings-request;
     in-out property <string> profile-picker-selected-id: "";
     in-out property <string> profile-picker-error: "";
     in-out property <bool> show-profile-manager: false;
@@ -1096,6 +1140,7 @@ export component MainWindow inherits Window {
     callback downloads-cancel(string);
     callback downloads-play(string);
     callback downloads-reveal(string);
+    callback downloads-forget(string);
     callback downloads-refresh();
     callback onboarding-completed();
     callback play-url-magnet-from-clipboard();
@@ -1139,6 +1184,7 @@ export component MainWindow inherits Window {
     callback player-cast-device(string);
     callback player-play-episode(int, string);
     callback player-next-episode();
+    callback player-dismiss-next-video-popup();
     callback player-season-changed(int);
     callback player-season-step(int);
     callback player-mark-season-watched(int);
@@ -1241,33 +1287,33 @@ export component MainWindow inherits Window {
         KeyBinding { keys: @keys(Control + "3"); enabled: !root.effective-show-player && !root.show-profile-picker; activated => { root.destination(2); } }
         KeyBinding { keys: @keys(Control + "4"); enabled: !root.effective-show-player && !root.show-profile-picker; activated => { root.destination(3); } }
         KeyBinding { keys: @keys(Control + F); enabled: !root.effective-show-player && !root.show-profile-picker; activated => { root.destination(2); } }
-        KeyBinding { keys: @keys("1"); enabled: !root.effective-show-player; activated => { root.destination(0); } }
-        KeyBinding { keys: @keys("2"); enabled: !root.effective-show-player; activated => { root.browse-all = true; root.tab-changed(1); } }
+        KeyBinding { keys: @keys("1"); enabled: !root.effective-show-player && !root.show-profile-picker; activated => { root.destination(0); } }
+        KeyBinding { keys: @keys("2"); enabled: !root.effective-show-player && !root.show-profile-picker; activated => { root.browse-all = true; root.tab-changed(1); } }
         KeyBinding {
             keys: @keys("3");
-            enabled: !root.effective-show-player;
+            enabled: !root.effective-show-player && !root.show-profile-picker;
             activated => {
                 root.library-continue-watching-mode = false;
                 root.tab-changed(2);
             }
         }
-        KeyBinding { keys: @keys("4"); enabled: !root.effective-show-player; activated => { root.tab-changed(5); } }
-        KeyBinding { keys: @keys("5"); enabled: !root.effective-show-player; activated => { root.tab-changed(3); } }
-        KeyBinding { keys: @keys("6"); enabled: !root.effective-show-player; activated => { root.tab-changed(4); } }
-        KeyBinding { keys: @keys("7"); enabled: !root.effective-show-player; activated => { root.tab-changed(7); } }
-        KeyBinding { keys: @keys("0"); enabled: !root.effective-show-player; activated => { root.tab-changed(6); } }
-        KeyBinding { keys: @keys(Backspace); enabled: !root.effective-show-player; activated => { root.navigation-back(); } }
-        KeyBinding { keys: @keys(Control + Backspace); enabled: !root.effective-show-player; activated => { root.navigation-forward(); } }
+        KeyBinding { keys: @keys("4"); enabled: !root.effective-show-player && !root.show-profile-picker; activated => { root.tab-changed(5); } }
+        KeyBinding { keys: @keys("5"); enabled: !root.effective-show-player && !root.show-profile-picker; activated => { root.tab-changed(3); } }
+        KeyBinding { keys: @keys("6"); enabled: !root.effective-show-player && !root.show-profile-picker; activated => { root.tab-changed(4); } }
+        KeyBinding { keys: @keys("7"); enabled: !root.effective-show-player && !root.show-profile-picker; activated => { root.tab-changed(7); } }
+        KeyBinding { keys: @keys("0"); enabled: !root.effective-show-player && !root.show-profile-picker; activated => { root.tab-changed(6); } }
+        KeyBinding { keys: @keys(Backspace); enabled: !root.effective-show-player && !root.show-profile-picker; activated => { root.navigation-back(); } }
+        KeyBinding { keys: @keys(Control + Backspace); enabled: !root.effective-show-player && !root.show-profile-picker; activated => { root.navigation-forward(); } }
         KeyBinding {
             keys: @keys(Control + "/");
-            enabled: !root.effective-show-player;
+            enabled: !root.effective-show-player && !root.show-profile-picker;
             activated => {
                 root.shortcuts-modal-open = !root.shortcuts-modal-open;
             }
         }
         KeyBinding {
             keys: @keys(Control + G);
-            enabled: !root.effective-show-player;
+            enabled: !root.effective-show-player && !root.show-profile-picker;
             activated => { root.gamepad-modal-open = !root.gamepad-modal-open; }
         }
         KeyBinding {
@@ -1333,20 +1379,20 @@ export component MainWindow inherits Window {
             spacing: 0;
             padding: 0;
 
-            // Official horizontal navigation bar.
+            // Keep destinations and search together, leaving the entire page below for artwork.
             Rectangle {
-                height: 5.5 * root.ui-unit;
+                height: 5 * root.ui-unit;
                 visible: !root.effective-show-details;
                 background: transparent;
                 z: 100;
 
                 HorizontalLayout {
                     padding-right: root.ui-unit;
-                    alignment: space-between;
+                    spacing: 0.25 * root.ui-unit;
 
                     Rectangle {
-                        width: Theme.vertical-nav-bar-size;
-                        height: Theme.horizontal-nav-bar-size;
+                        width: 6 * root.ui-unit;
+                        height: 5 * root.ui-unit;
                         ButtonSurface {
                             accessible-name: @tr("Home");
                             width: 3.25 * root.ui-unit;
@@ -1373,18 +1419,56 @@ export component MainWindow inherits Window {
                         }
                     }
 
+                    HorizontalLayout {
+                        padding-top: 0.75 * root.ui-unit;
+                        padding-bottom: 0.75 * root.ui-unit;
+                        DestinationButton {
+                            unit: root.ui-unit;
+                            width: 5.5 * root.ui-unit;
+                            caption: @tr("Home");
+                            selected: root.effective-active-tab == 0 && !root.clips-selected;
+                            clicked => { root.destination(0); }
+                        }
+                        DestinationButton {
+                            unit: root.ui-unit;
+                            width: 7 * root.ui-unit;
+                            caption: @tr("Discover");
+                            selected: root.effective-active-tab == 1;
+                            clicked => { root.browse-all = true; root.tab-changed(1); }
+                        }
+                        DestinationButton {
+                            unit: root.ui-unit;
+                            width: 5 * root.ui-unit;
+                            caption: @tr("Clips");
+                            selected: root.clips-visible;
+                            clicked => { root.destination(1); }
+                        }
+                        DestinationButton {
+                            unit: root.ui-unit;
+                            width: 6.5 * root.ui-unit;
+                            caption: @tr("Library");
+                            selected: root.effective-active-tab == 2;
+                            clicked => { root.destination(3); }
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+
                     // Search bar in top navbar
                     HorizontalLayout {
                         alignment: center;
                         padding-top: 1 * root.ui-unit;
                         padding-bottom: 1 * root.ui-unit;
-                        padding-left: 2 * root.ui-unit;
-                        padding-right: 2 * root.ui-unit;
+                        padding-left: 0px;
+                        padding-right: 0.5 * root.ui-unit;
                         
                         search-input := SearchBox {
                             focus-request: root.search-focus-request;
-                            width: min(28 * root.ui-unit, max(8 * root.ui-unit, root.width - 31 * root.ui-unit));
-                            height: 3.5 * root.ui-unit;
+                            placeholder-text: root.effective-active-tab == 2 && root.library-active-type != "Local"
+                                ? @tr("Filter library") : @tr("Search  ·  Ctrl+F");
+                            width: min((self.has-focus ? 30 : 22) * root.ui-unit,
+                                max(12 * root.ui-unit, root.width - 54 * root.ui-unit));
+                            animate width { duration: Theme.hover; easing: ease-out; }
+                            height: 3 * root.ui-unit;
                             unit: root.ui-unit;
                             text <=> root.search-query;
                             suggestions: root.search-suggestions;
@@ -1415,87 +1499,43 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         spacing: 0.5 * root.ui-unit;
                         alignment: center;
-                        padding-top: 0.5 * root.ui-unit;
+                        padding-top: 0.75 * root.ui-unit;
+                        padding-bottom: 0.75 * root.ui-unit;
 
-                        ButtonSurface {
-                            width: 2.7 * root.ui-unit;
-                            height: 3.5 * root.ui-unit;
-                            accessible-name: "Discover";
-                            border-radius: 12px;
-                            background: self.has-hover ? Theme.overlay-hover : transparent;
-                            clicked => { root.browse-all = true; root.tab-changed(1); }
-                            Image {
-                                source: @image-url("assets/images/icons/discover.svg");
-                                width: 1.45 * root.ui-unit;
-                                height: self.width;
-                                x: (parent.width - self.width)/2;
-                                y: (parent.height - self.height)/2;
-                                colorize: #ffffff;
-                                image-fit: contain;
-                            }
-                        }
-                        ButtonSurface {
-                            width: 2.7 * root.ui-unit;
-                            height: 3.5 * root.ui-unit;
-                            accessible-name: "Calendar";
-                            border-radius: 12px;
-                            background: self.has-hover ? Theme.overlay-hover : transparent;
+                        UtilityButton {
+                            unit: root.ui-unit;
+                            accessible-name: @tr("Calendar");
+                            symbol: @image-url("assets/images/icons/calendar.svg");
+                            selected: root.effective-active-tab == 5;
                             clicked => { root.tab-changed(5); }
-                            Image {
-                                source: @image-url("assets/images/icons/calendar.svg");
-                                width: 1.45 * root.ui-unit;
-                                height: self.width;
-                                x: (parent.width - self.width)/2;
-                                y: (parent.height - self.height)/2;
-                                colorize: #ffffff;
-                                image-fit: contain;
-                            }
                         }
-                        ButtonSurface {
-                            width: 2.7 * root.ui-unit;
-                            height: 3.5 * root.ui-unit;
-                            accessible-name: "Downloads";
-                            border-radius: 12px;
-                            background: self.has-hover ? Theme.overlay-hover : transparent;
+                        UtilityButton {
+                            unit: root.ui-unit;
+                            accessible-name: @tr("Downloads");
+                            symbol: @image-url("assets/images/icons/download.svg");
+                            selected: root.effective-active-tab == 7;
                             clicked => { root.tab-changed(7); }
-                            Image {
-                                source: @image-url("assets/images/icons/download.svg");
-                                width: 1.45 * root.ui-unit;
-                                height: self.width;
-                                x: (parent.width - self.width)/2;
-                                y: (parent.height - self.height)/2;
-                                colorize: #ffffff;
-                                image-fit: contain;
-                            }
+                        }
+                        UtilityButton {
+                            unit: root.ui-unit;
+                            accessible-name: @tr("Settings");
+                            symbol: @image-url("assets/images/icons/settings.svg");
+                            selected: root.effective-active-tab == 4;
+                            clicked => { root.tab-changed(4); }
+                        }
+                        UtilityButton {
+                            unit: root.ui-unit;
+                            accessible-name: root.is-fullscreen ? @tr("Exit fullscreen") : @tr("Enter fullscreen");
+                            symbol: root.is-fullscreen ? @image-url("assets/images/icons/minimize.svg") : @image-url("assets/images/icons/maximize.svg");
+                            clicked => { root.toggle-fullscreen(); }
                         }
                         ButtonSurface {
-                            width: 3.5 * root.ui-unit;
-                            height: 3.5 * root.ui-unit;
-                            border-radius: 0.75 * root.ui-unit;
-                            accessible-name: root.is-fullscreen ? @tr("Exit fullscreen") : @tr("Enter fullscreen");
-                            background: self.has-hover ? Theme.overlay : transparent;
-                            clicked => { root.toggle-fullscreen(); }
-                            Image {
-                                colorize: #ffffff;
-                                source: root.is-fullscreen ? @image-url("assets/images/icons/minimize.svg") : @image-url("assets/images/icons/maximize.svg");
-                                width: 2 * root.ui-unit;
-                                height: 2 * root.ui-unit;
-                                x: (parent.width - self.width) / 2;
-                                y: (parent.height - self.height) / 2;
-                                opacity: 0.6;
-                                image-fit: contain;
-                            }
-                        }
-
-                        Rectangle {
                             width: 5.5 * root.ui-unit;
                             height: 3.5 * root.ui-unit;
-                            border-radius: 0.75 * root.ui-unit;
-                            background: profile-area.has-hover ? Theme.overlay : transparent;
-
-                            profile-area := TouchArea {
-                                clicked => { root.profile-menu-open = !root.profile-menu-open; }
-                            }
+                            border-radius: Theme.compact-radius;
+                            accessible-name: @tr("Profile menu");
+                            background: self.has-hover ? Theme.overlay : transparent;
+                            clicked => { root.profile-menu-open = !root.profile-menu-open; }
 
                             Rectangle {
                                 x: 0.55 * root.ui-unit;
@@ -1568,7 +1608,7 @@ export component MainWindow inherits Window {
 
                 if (root.profile-menu-open) : Rectangle {
                     x: parent.width - 23 * root.ui-unit;
-                    y: 6.5 * root.ui-unit;
+                    y: 5 * root.ui-unit;
                     width: 22 * root.ui-unit;
                     height: layout.preferred-height;
                     border-radius: 0.75 * root.ui-unit;
@@ -1655,6 +1695,7 @@ export component MainWindow inherits Window {
                         Rectangle { height: 1px; background: Theme.overlay; }
 
                         MenuButton {
+                            height: 3 * root.ui-unit;
                             unit: root.ui-unit;
                             label: root.is-fullscreen ? @tr("EXIT_FULLSCREEN" => "Exit fullscreen mode") : @tr("ENTER_FULLSCREEN" => "Enter fullscreen mode");
                             show-icon: true;
@@ -1668,6 +1709,7 @@ export component MainWindow inherits Window {
                         Rectangle { height: 1px; background: Theme.overlay; }
 
                         MenuButton {
+                            height: 3 * root.ui-unit;
                             unit: root.ui-unit;
                             label: @tr("Switch profile");
                             show-icon: true;
@@ -1679,6 +1721,7 @@ export component MainWindow inherits Window {
                             }
                         }
                         MenuButton {
+                            height: 3 * root.ui-unit;
                             unit: root.ui-unit;
                             label: @tr("SETTINGS" => "Settings");
                             show-icon: true;
@@ -1689,6 +1732,7 @@ export component MainWindow inherits Window {
                             }
                         }
                         MenuButton {
+                            height: 3 * root.ui-unit;
                             unit: root.ui-unit;
                             label: @tr("ADDONS" => "Addons");
                             show-icon: true;
@@ -1699,6 +1743,7 @@ export component MainWindow inherits Window {
                             }
                         }
                         MenuButton {
+                            height: 3 * root.ui-unit;
                             unit: root.ui-unit;
                             label: @tr("PLAY_URL_MAGNET_LINK" => "Play URL/Magnet link");
                             show-icon: true;
@@ -1709,6 +1754,7 @@ export component MainWindow inherits Window {
                             }
                         }
                         MenuButton {
+                            height: 3 * root.ui-unit;
                             unit: root.ui-unit;
                             label: @tr("HELP_FEEDBACK" => "Help & Feedback");
                             show-icon: true;
@@ -1722,6 +1768,7 @@ export component MainWindow inherits Window {
                         Rectangle { height: 1px; background: Theme.overlay; }
 
                         MenuButton {
+                            height: 3 * root.ui-unit;
                             unit: root.ui-unit;
                             label: @tr("TERMS_OF_SERVICE" => "Terms of Service");
                             show-icon: false;
@@ -1731,6 +1778,7 @@ export component MainWindow inherits Window {
                             }
                         }
                         MenuButton {
+                            height: 3 * root.ui-unit;
                             unit: root.ui-unit;
                             label: @tr("PRIVACY_POLICY" => "Privacy Policy");
                             show-icon: false;
@@ -1740,6 +1788,7 @@ export component MainWindow inherits Window {
                             }
                         }
                         if (username != "" && username != "Guest") : MenuButton {
+                            height: 3 * root.ui-unit;
                             unit: root.ui-unit;
                             label: @tr("USER_PANEL" => "User Panel");
                             show-icon: false;
@@ -1797,10 +1846,8 @@ export component MainWindow inherits Window {
                 padding: 0;
                 vertical-stretch: 1;
 
-                Sidebar {
+                if !root.effective-show-details && root.home-layout-preset == "Classic Home" : Sidebar {
                     unit: root.ui-unit;
-                    visible: !root.effective-show-details
-                        && root.home-layout-preset == "Classic Home";
                     active-tab: root.effective-active-tab;
                     server-status: server-status;
                     username: username;
@@ -1859,6 +1906,16 @@ export component MainWindow inherits Window {
                     }
                     if ((root.effective-active-tab == 0 && !root.clips-selected) || root.all-visible) : BoardPage {
                         spotlight-image: root.spotlight-image;
+                        spotlight-logo: root.spotlight-logo;
+                        spotlight-facts: root.spotlight-facts;
+                        spotlight-synopsis: root.spotlight-synopsis;
+                        spotlight-can-save: root.spotlight-can-save;
+                        spotlight-index: root.spotlight-index;
+                        spotlight-row: root.spotlight-row;
+                        spotlight-changed(index) => { root.spotlight-changed(index); }
+                        spotlight-save(id, kind) => { root.spotlight-save(id, kind); }
+                        home-scroll-y <=> root.board-scroll-y;
+                        browse-scroll-y <=> root.browse-scroll-y;
                         browsing: root.all-visible;
                         browse-filter => { root.browse-all = false; }
                         width: parent.width;
@@ -1885,6 +1942,7 @@ export component MainWindow inherits Window {
                             board-play-clicked(id);
                         }
                         remove-continue-watching(id) => { remove-continue-watching(id); }
+                        watched-changed(id, watched) => { root.library-watched-changed(id, watched); }
                         see-all-continue-watching() => {
                             root.library-continue-watching-mode = true;
                             board-see-all-continue-watching();
@@ -2211,6 +2269,7 @@ export component MainWindow inherits Window {
                         active-profile-id: root.profile-picker-selected-id;
                         profile-error-message: root.profile-manager-error != "" ? root.profile-manager-error : root.profile-picker-error;
                         profile-owner-pin: root.profile-manager-owner-pin;
+                        profile-request: root.profile-settings-request;
                         configured-integrations: root.configured-integrations;
                         integrations-status: root.integrations-status;
                         operations-status: root.operations-status;
@@ -2346,6 +2405,9 @@ export component MainWindow inherits Window {
                     }
 
                     if (root.effective-active-tab == 6) : SearchPage {
+                        focus-search => { root.search-focus-request += 1; }
+                        browse => { root.browse-all = true; root.tab-changed(1); }
+                        open-addons => { root.tab-changed(3); }
                         pending-submit: !root.debug-preview-enabled && root.search-query != ""
                             && root.search-query != root.submitted-search-query;
                         width: parent.width;
@@ -2389,48 +2451,8 @@ export component MainWindow inherits Window {
                         cancel(id) => { root.downloads-cancel(id); }
                         play(id) => { root.downloads-play(id); }
                         reveal(id) => { root.downloads-reveal(id); }
+                        forget(id) => { root.downloads-forget(id); }
                         retry => { root.downloads-refresh(); }
-                    }
-                }
-            }
-            Rectangle {
-                height: 76px;
-                Rectangle {
-                    width: min(parent.width - 24px, 460px);
-                    x: (parent.width - self.width)/2;
-                    y: 5px;
-                    height: 62px;
-                    background: #202022f2;
-                    border-radius: 31px;
-                    border-width: 1px;
-                    border-color: #ffffff24;
-                    HorizontalLayout {
-                        padding: 5px;
-                        spacing: 2px;
-                        DestinationButton {
-                            caption: "Home";
-                            symbol: @image-url("assets/images/icons/home.svg");
-                            selected: root.effective-active-tab == 0 && !root.clips-selected;
-                            clicked => { root.destination(0); }
-                        }
-                        DestinationButton {
-                            caption: "Clips";
-                            symbol: @image-url("assets/images/icons/play.svg");
-                            selected: root.clips-visible;
-                            clicked => { root.destination(1); }
-                        }
-                        DestinationButton {
-                            caption: "Search";
-                            symbol: @image-url("assets/images/icons/search-outline.svg");
-                            selected: root.effective-active-tab == 6;
-                            clicked => { root.destination(2); }
-                        }
-                        DestinationButton {
-                            caption: "My Stremio";
-                            symbol: @image-url("assets/images/icons/library.svg");
-                            selected: root.effective-active-tab == 2;
-                            clicked => { root.destination(3); }
-                        }
                     }
                 }
             }
@@ -2477,6 +2499,8 @@ export component MainWindow inherits Window {
         }
 
         if (root.effective-show-details) : DetailsPage {
+            hide-spoilers: root.settings-hide-spoilers;
+            poster-requested(url) => { root.request-poster(url); }
             x: 0px;
             y: 0px;
             width: 100%;
@@ -2683,12 +2707,12 @@ export component MainWindow inherits Window {
             active-subtitle-idx: player-active-subtitle-idx;
             active-secondary-subtitle-idx: player-active-secondary-subtitle-idx;
             active-audio-idx: player-active-audio-idx;
-            subtitle-delay-seconds: player-subtitle-delay-seconds;
-            subtitle-size-percent: player-subtitle-size-percent;
-            subtitle-offset-percent: player-subtitle-offset-percent;
-            secondary-subtitle-size-percent: player-secondary-subtitle-size-percent;
-            secondary-subtitle-offset-percent: player-secondary-subtitle-offset-percent;
-            audio-delay-seconds: player-audio-delay-seconds;
+            subtitle-delay-seconds <=> root.player-subtitle-delay-seconds;
+            subtitle-size-percent <=> root.player-subtitle-size-percent;
+            subtitle-offset-percent <=> root.player-subtitle-offset-percent;
+            secondary-subtitle-size-percent <=> root.player-secondary-subtitle-size-percent;
+            secondary-subtitle-offset-percent <=> root.player-secondary-subtitle-offset-percent;
+            audio-delay-seconds <=> root.player-audio-delay-seconds;
             is-series: root.debug-preview-enabled && root.debug-preview-page == 8
                 ? true : player-is-series;
             available-seasons: player-seasons;
@@ -2706,6 +2730,7 @@ export component MainWindow inherits Window {
             series-logo: root.player-series-logo;
             active-season-watched: root.player-active-season-watched;
             next-episode-poster: root.player-next-episode-poster;
+            auto-next: root.settings-binge-watching;
             next-popup-duration-seconds: root.settings-next-video-popup-duration.to-float();
             playback-speed: player-playback-speed;
             video-scale-mode: player-video-scale-mode;
@@ -2817,6 +2842,7 @@ export component MainWindow inherits Window {
             cast-device-selected(id) => { player-cast-device(id); }
             play-episode(idx, video-id) => { player-play-episode(idx, video-id); }
             play-next-episode => { player-next-episode(); }
+            dismiss-next-video-popup => { player-dismiss-next-video-popup(); }
             season-changed(season) => { player-season-changed(season); }
             season-step(direction) => { player-season-step(direction); }
             mark-season-watched(season) => { player-mark-season-watched(season); }
@@ -2878,7 +2904,18 @@ export component MainWindow inherits Window {
             profiles: root.local-profiles;
             active-id: root.profile-picker-selected-id;
             error-message: root.profile-picker-error;
-            startup: root.loading;
+            startup: root.profile-picker-startup;
+            cancel => {
+                root.profile-picker-error = "";
+                root.show-profile-picker = false;
+            }
+            manage => {
+                root.show-profile-picker = false;
+                root.profile-picker-error = "";
+                root.settings-active-category = 1;
+                root.tab-changed(4);
+                root.profile-settings-request += 1;
+            }
             selected(id, pin, remove) => { root.profile-picker-selected(id, pin, remove); }
         }
 
@@ -3253,8 +3290,14 @@ export component MainWindow inherits Window {
     // Render over the already-loading board. Never block network or profile initialisation.
     private property <bool> opening-card: true;
     private property <bool> opening-visible: true;
+    changed show-profile-picker => {
+        if (root.show-profile-picker) { root.opening-visible = false; }
+    }
+    changed loading => {
+        if (!root.loading) { root.opening-visible = false; }
+    }
     Timer {
-        interval: 1200ms;
+        interval: 800ms;
         running: root.opening-visible;
         triggered => { root.opening-visible = false; }
     }
@@ -3263,7 +3306,7 @@ export component MainWindow inherits Window {
         running: root.opening-card && !root.opening-visible;
         triggered => { root.opening-card = false; }
     }
-    if root.opening-card && !root.debug-preview-enabled && !root.effective-show-player : Rectangle {
+    if root.opening-card && !root.debug-preview-enabled && !root.effective-show-player && !root.show-profile-picker : Rectangle {
         z: 9000;
         width: parent.width;
         height: parent.height;
@@ -3358,7 +3401,7 @@ export component MainWindow inherits Window {
                 }
                 if (state == "downloads-cancelled") {
                     root.download-items = [
-                        { id: "mock-1", title: "Spider-Man: Far from Home", filename: "Spider-Man_ Far from Home.mp4", destination: "C:/Downloads", status: "Cancelled", progress: 0.15, can-pause: false, can-resume: true, can-play: false, can-cancel: false, can-delete: true }
+                        { id: "mock-1", title: "Spider-Man: Far from Home", filename: "Spider-Man_ Far from Home.mp4", destination: "C:/Downloads", status: "Cancelled", progress: 0.15, can-pause: false, can-resume: true, can-play: false, can-cancel: false, can-delete: false }
                     ];
                 }
                 if (state == "downloads-empty" || state == "downloads-loading" || state == "downloads-error") {

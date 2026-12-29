@@ -82,6 +82,7 @@ export component MediaCard inherits Rectangle {
         : (root.poster-shape == "square"
             ? root.poster-width
             : root.poster-width * Theme.poster-shape-ratio);
+    out property <bool> keyboard-focused: card-button.has-focus;
     property <bool> highlighted: card-button.has-hover || card-button.has-focus
         || root.selected || root.menu-open;
 
@@ -133,7 +134,7 @@ export component MediaCard inherits Rectangle {
     card-button := ButtonSurface {
         width: parent.width;
         height: parent.height;
-        accessible-name: root.item.title;
+        accessible-name: root.item.title + (root.item.description != "" ? " · " + root.item.description : "");
         border-width: 0px;
         focus-outline-size: 0px;
         clicked => { root.clicked(); }
@@ -186,7 +187,7 @@ export component MediaCard inherits Rectangle {
         width: root.poster-width;
         height: root.poster-height;
         background: Theme.overlay-color;
-        border-radius: 8px;
+        border-radius: Theme.art-radius;
         clip: true;
 
         if (root.item.poster.width == 0 || (root.enable-lazy-loading && !root.is-visible)) : Image {
@@ -244,9 +245,9 @@ export component MediaCard inherits Rectangle {
             height: 1.5 * root.unit;
             border-radius: self.width / 2;
             background: Theme.background.with-alpha(0.6);
-            opacity: root.highlighted ? 1 : 0;
-            interaction-enabled: root.highlighted;
-            accessible-name: @tr("WARNING_STREAMING_SERVER_DISMISS" => "Dismiss");
+            opacity: root.highlighted || self.has-hover || self.has-focus ? 1 : 0;
+            interaction-enabled: true;
+            accessible-name: @tr("Remove from Continue Watching") + " · " + root.item.title;
             clicked => { root.remove-clicked(); }
 
             animate opacity { duration: Theme.motion-fast; easing: ease-in; }
@@ -266,12 +267,12 @@ export component MediaCard inherits Rectangle {
         if (root.show-play-button) : play-button := ButtonSurface {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            width: 4 * root.unit;
-            height: 4 * root.unit;
+            width: min(3.5 * root.unit, parent.width * 0.4);
+            height: self.width;
             border-radius: self.width / 2;
             border-width: root.highlighted ? 0px : 0.15 * root.unit;
             border-color: Theme.primary-foreground;
-            background: root.highlighted
+            background: root.highlighted || self.has-focus || self.has-hover
                 ? #ffffff
                 : Theme.background.with-alpha(0.4);
             accessible-name: @tr("PLAYER_PLAY" => "Play");
@@ -283,7 +284,7 @@ export component MediaCard inherits Rectangle {
                 width: 2.25 * root.unit;
                 height: 2.25 * root.unit;
                 source: @image-url("../assets/images/icons/play.svg");
-                colorize: root.highlighted ? #000000 : #ffffff;
+                colorize: root.highlighted || parent.has-focus || parent.has-hover ? #000000 : #ffffff;
                 image-fit: contain;
             }
         }
@@ -358,22 +359,32 @@ export component MediaCard inherits Rectangle {
         x: root.inset;
         y: root.poster-height + root.inset;
         width: root.poster-width;
-        height: root.compact-shelf ? 2 * root.unit : 4 * root.unit;
-        opacity: !root.compact-shelf || root.highlighted || root.item.poster.width == 0 || root.show-play-button ? 1 : 0;
+        height: root.compact-shelf ? 2.65 * root.unit : 4 * root.unit;
+        opacity: 1;
         animate opacity { duration: 150ms; easing: ease-out; }
         background: transparent;
 
         Text {
-            x: root.show-menu-button ? 0px : 0.5 * root.unit;
-            width: parent.width - (root.show-menu-button ? 2.5 * root.unit : root.unit);
-            height: parent.height;
+            x: 0px;
+            y: 0.2 * root.unit;
+            width: parent.width - (root.show-menu-button ? 2.5 * root.unit : 0px);
+            height: 1.3 * root.unit;
             text: root.item.title;
             color: Theme.primary-foreground;
-            font-size: root.compact-shelf ? 0.875 * root.unit : root.unit;
-            font-weight: 600;
-            horizontal-alignment: center;
+            font-size: root.compact-shelf ? 0.94 * root.unit : root.unit;
+            font-weight: 650;
             vertical-alignment: center;
-            wrap: word-wrap;
+            overflow: elide;
+        }
+        if root.item.description != "" : Text {
+            x: 0px;
+            y: 1.5 * root.unit;
+            width: parent.width - (root.show-menu-button ? 2.5 * root.unit : 0px);
+            height: 1.1 * root.unit;
+            text: root.item.description;
+            color: Theme.text-secondary;
+            font-size: 0.82 * root.unit;
+            vertical-alignment: center;
             overflow: elide;
         }
 

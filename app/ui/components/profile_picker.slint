@@ -1,4 +1,4 @@
-import { ListView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { ButtonSurface, PillButton } from "button.slint";
 import { NativeTextField } from "text_input.slint";
@@ -62,102 +62,169 @@ export component ProfilePicker inherits Rectangle {
     in property <string> error-message;
     callback selected(string, string, bool);
 
-    background: #080808;
+    callback cancel;
+    callback manage;
+    private property <length> tile: min(208px, max(148px, root.width / 7));
+    private property <int> columns: max(1, min(root.profiles.length, floor((root.width - 80px) / root.tile)));
+    private property <int> rows: ceil(root.profiles.length / root.columns);
+    private property <length> row-height: 0.75 * root.tile + 62px;
+    private property <length> portrait-size: root.tile * 0.72;
+    private property <length> available: root.height - (root.locked ? 346px : 230px);
+
+    function back() {
+        root.pin = "";
+        if (root.locked && root.profiles.length > 1) {
+            root.choice = -1;
+        } else if (!root.startup) { root.cancel(); }
+    }
+    function unlock(remove: bool) {
+        if (root.locked && root.pin != "") {
+            root.selected(root.profiles[root.choice].id, root.pin, remove);
+            root.pin = "";
+        }
+    }
+    background: Theme.background;
+    TouchArea {}
     VerticalLayout {
-        width: min(360px, root.width - 48px);
-        x: (root.width - self.width) / 2;
-        height: min(root.height - 32px, 580px);
-        y: (root.height - self.height) / 2;
-        spacing: 12px;
+        width: parent.width;
+        height: parent.height;
         alignment: center;
+        spacing: 16px;
+
         Text {
-            height: 48px;
+            height: 62px;
             text: @tr("Who's watching?");
             color: Theme.text-primary;
-            font-size: 30px;
-            font-weight: 700;
+            font-size: min(48px, max(34px, root.width / 34));
+            font-weight: 750;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
-        ListView {
-            height: min(root.profiles.length * 120px, max(120px, parent.height - 314px));
-            viewport-width: self.width;
-            for profile[i] in root.profiles : ButtonSurface {
-                height: 120px;
-                width: parent.width;
-                accessible-name: profile.name;
-                border-radius: 16px;
-                background: self.has-hover ? Theme.overlay-hover : transparent;
+
+        ScrollView {
+            height: min(root.rows * root.row-height, max(root.row-height, root.available));
+            width: root.width;
+            viewport-width: root.width;
+            viewport-height: root.rows * root.row-height;
+            horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+            for profile[i] in root.profiles : tile-button := ButtonSurface {
+                private property <int> row-number: floor(i / root.columns);
+                private property <int> count: min(root.columns, root.profiles.length - self.row-number * root.columns);
+                private property <bool> highlighted: self.has-hover || self.has-focus || i == root.choice;
+                x: (root.width - self.count * root.tile) / 2 + mod(i, root.columns) * root.tile;
+                y: self.row-number * root.row-height;
+                width: root.tile;
+                height: root.row-height;
+                border-radius: Theme.border-radius;
+                border-width: 0px;
+                accessible-name: profile.name + (profile.has-pin ? " · " + @tr("PIN required") : "");
                 clicked => {
                     root.choice = i;
                     root.pin = "";
                     if (!profile.has-pin) { root.selected(profile.id, "", false); }
                 }
                 Rectangle {
-                    width: 84px;
-                    height: 84px;
-                    x: (parent.width - self.width) / 2;
-                    y: 2px;
-                    border-radius: 42px;
-                    border-width: 2px;
-                    border-color: root.choice == i || parent.has-focus ? Theme.accent : transparent;
+                    y: 8px;
+                    width: root.portrait-size;
+                    height: self.width;
+                    border-radius: self.width / 2;
+                    border-width: 3px;
+                    border-color: tile-button.has-focus ? Theme.focus
+                        : tile-button.highlighted ? Theme.accent : transparent;
+                    transform-origin: { x: self.width / 2, y: self.height / 2 };
+                    transform-scale: tile-button.pressed ? 0.97 : tile-button.highlighted ? 1.025 : 1;
+                    animate border-color, transform-scale { duration: Theme.hover; easing: ease-out; }
                     ProfileAvatar {
-                        x: 4px;
-                        y: 4px;
-                        width: 76px;
-                        height: 76px;
+                        width: parent.width - 12px;
+                        height: self.width;
                         avatar: profile.avatar;
                         portrait: profile.portrait;
                         initial: profile.initial;
                     }
+                    if profile.has-pin : Rectangle {
+                        width: 32px;
+                        height: 32px;
+                        x: parent.width - 34px;
+                        y: parent.height - 34px;
+                        background: Theme.interactive;
+                        border-radius: 16px;
+                        Image {
+                            source: @image-url("../assets/images/icons/lock.svg");
+                            colorize: Theme.text-primary;
+                            width: 17px;
+                            height: 17px;
+                            image-fit: contain;
+                        }
+                    }
                 }
                 Text {
-                    y: 88px;
-                    width: parent.width;
+                    y: root.portrait-size + 16px;
+                    width: parent.width - 12px;
                     height: 28px;
                     text: profile.name;
-                    color: Theme.text-primary;
+                    color: tile-button.highlighted ? Theme.text-primary : Theme.text-secondary;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                     font-weight: 600;
-                    font-size: 17px;
+                    font-size: 18px;
                     overflow: elide;
                 }
-            }
-        }
-        if root.locked : NativeTextField {
-            width: parent.width;
-            unit: 16px;
-            text <=> root.pin;
-            input-type: InputType.password;
-            placeholder-text: @tr("Profile PIN");
-            accepted => {
-                if (root.pin != "") { root.selected(root.profiles[root.choice].id, root.pin, false); }
             }
         }
         if root.error-message != "" : Text {
             height: 36px;
             text: root.error-message;
-            color: Theme.danger;
-            font-size: 13px;
+            color: Theme.secondary-variant-light;
+            font-size: 14px;
             horizontal-alignment: center;
             wrap: word-wrap;
+            overflow: elide;
         }
-        if root.locked : PillButton {
-            width: parent.width;
-            unit: 16px;
-            label: @tr("Unlock");
-            primary: true;
-            enabled: root.pin != "";
-            clicked => { root.selected(root.profiles[root.choice].id, root.pin, false); }
+        if root.locked : HorizontalLayout {
+            alignment: center;
+            spacing: 12px;
+            NativeTextField {
+                width: 230px;
+                unit: 14px;
+                text <=> root.pin;
+                input-type: InputType.password;
+                placeholder-text: @tr("Profile PIN");
+                init => { self.focus-input(); }
+                accepted => { root.unlock(false); }
+            }
+            PillButton {
+                width: 112px;
+                unit: 14px;
+                label: @tr("Unlock");
+                primary: true;
+                enabled: root.pin != "";
+                clicked => { root.unlock(false); }
+            }
         }
-        if root.locked && root.startup : PillButton {
-            width: parent.width;
-            unit: 14px;
-            label: @tr("Unlock and remove PIN");
-            outlined: true;
-            enabled: root.pin != "";
-            clicked => { root.selected(root.profiles[root.choice].id, root.pin, true); }
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: center;
+            if !root.startup || (root.locked && root.profiles.length > 1) : PillButton {
+                width: 124px;
+                unit: 14px;
+                label: @tr("Cancel");
+                clicked => { root.back(); }
+            }
+            if !root.startup && !root.locked : PillButton {
+                width: 188px;
+                unit: 14px;
+                label: @tr("Manage profiles");
+                show-icon: true;
+                icon-source: @image-url("../assets/images/icons/edit.svg");
+                clicked => { root.manage(); }
+            }
+            if root.locked && root.startup : PillButton {
+                width: 226px;
+                unit: 14px;
+                label: @tr("Unlock and remove PIN");
+                enabled: root.pin != "";
+                clicked => { root.unlock(true); }
+            }
         }
     }
 }

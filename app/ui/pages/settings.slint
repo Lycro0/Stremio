@@ -1,6 +1,6 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme, IconData } from "../theme.slint";
-import { IconAction, MenuButton, PillButton } from "../components/button.slint";
+import { ButtonSurface, IconAction, MenuButton, PillButton } from "../components/button.slint";
 import { SelectField } from "../components/select.slint";
 import { NativeTextField } from "../components/text_input.slint";
 import { ToggleSwitch } from "../components/toggle.slint";
@@ -80,18 +80,17 @@ component SettingsSection inherits VerticalLayout {
     in property <length> unit: 16px;
     in property <string> title;
 
-    width: 50 * root.unit;
-    padding-top: 3 * root.unit;
-    padding-bottom: 3 * root.unit;
+    padding-top: 1.5 * root.unit;
+    padding-bottom: 2 * root.unit;
     spacing: 0px;
     alignment: start;
 
     Text {
-        height: 5.4 * root.unit;
+        height: 4.5 * root.unit;
         text: root.title;
         color: Theme.text-primary;
-        font-size: 1.8 * root.unit;
-        font-weight: 400;
+        font-size: Theme.page-title * root.unit;
+        font-weight: 750;
         vertical-alignment: top;
     }
 
@@ -103,10 +102,36 @@ component SettingsSection inherits VerticalLayout {
     }
 }
 
-component SettingsLink inherits Rectangle {
+component SectionButton inherits ButtonSurface {
+    in property <length> unit;
+    in property <bool> selected;
+    in property <string> label;
+    width: 16 * root.unit;
+    border-radius: Theme.compact-radius;
+    background: root.selected ? Theme.interactive : self.has-hover ? Theme.overlay-hover : transparent;
+    accessible-name: root.label;
+    if root.selected : Rectangle {
+        x: 0px;
+        width: 3px;
+        height: 56%;
+        border-radius: 1px;
+        background: Theme.accent;
+    }
+    Text {
+        width: parent.width - 2 * root.unit;
+        text: root.label;
+        color: root.selected || root.has-hover ? Theme.text-primary : Theme.text-secondary;
+        font-weight: root.selected ? 700 : 500;
+        font-size: 0.95 * root.unit;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+component SettingsLink inherits ButtonSurface {
     in property <length> unit: 16px;
     in property <string> label;
-    callback clicked;
+    accessible-name: root.label;
 
     height: 3.5 * root.unit;
     background: transparent;
@@ -115,16 +140,13 @@ component SettingsLink inherits Rectangle {
         alignment: start;
         Text {
             text: root.label;
-            color: touch.has-hover ? Theme.accent.brighter(15%) : Theme.accent;
+            color: root.has-hover ? Theme.text-primary : Theme.secondary-variant-light;
             font-size: root.unit;
             font-weight: 500;
             vertical-alignment: center;
         }
     }
 
-    touch := TouchArea {
-        clicked => { root.clicked(); }
-    }
 }
 
 export component SettingsOption inherits Rectangle {
@@ -152,7 +174,7 @@ export component SettingsOption inherits Rectangle {
             if (root.description != "") : Text {
                 text: root.description;
                 color: Theme.text-primary;
-                opacity: 0.45;
+                opacity: 0.72;
                 font-size: 0.85 * root.unit;
                 wrap: word-wrap;
                 overflow: elide;
@@ -378,6 +400,20 @@ export component SettingsPage inherits Rectangle {
 
     in property <length> unit: Theme.root-font-size;
     in-out property <int> active-category: 0;
+    in property <int> profile-request;
+    // A command can arrive while Settings is mounted or while it is being
+    // created. Wait one event turn for the section positions to resolve.
+    init => { if (root.active-category == 1 && root.profile-request > 0) { jump-to-profiles.restart(); } }
+    changed profile-request => { jump-to-profiles.restart(); }
+    jump-to-profiles := Timer {
+        running: false;
+        interval: 1ms;
+        triggered => {
+            self.stop();
+            scroll.viewport-y = -profiles-sec.y;
+            root.active-category = 1;
+        }
+    }
     background: transparent;
 
     private property <length> profiles-pos: profiles-sec.y;
@@ -405,21 +441,22 @@ export component SettingsPage inherits Rectangle {
         spacing: 0px;
 
         VerticalLayout {
-            width: 20 * root.unit;
-            padding-top: 3 * root.unit;
-            padding-bottom: 3 * root.unit;
-            padding-left: 1.5 * root.unit;
-            padding-right: 1.5 * root.unit;
-            spacing: 0.5 * root.unit;
+            width: 18 * root.unit;
+            padding-top: 1.5 * root.unit;
+            padding-bottom: root.unit;
+            padding-left: 1.25 * root.unit;
+            padding-right: 0.75 * root.unit;
+            spacing: 0.25 * root.unit;
+            alignment: start;
 
-            MenuButton { unit: root.unit; label: @tr("SETTINGS_NAV_GENERAL" => "General"); selected: root.active-category == 0; clicked => { scroll.viewport-y = 0px; root.active-category = 0; } }
-            MenuButton { unit: root.unit; label: @tr("PROFILES_TITLE" => "Account & Profiles"); selected: root.active-category == 1; clicked => { scroll.viewport-y = -profiles-sec.y; root.active-category = 1; } }
-            MenuButton { unit: root.unit; label: @tr("INTEGRATIONS_TITLE" => "Integrations & Addons"); selected: root.active-category == 2; clicked => { scroll.viewport-y = -integrations-sec.y; root.active-category = 2; } }
-            MenuButton { unit: root.unit; label: @tr("INTERFACE" => "Interface"); selected: root.active-category == 3; clicked => { scroll.viewport-y = -interface-sec.y; root.active-category = 3; } }
-            MenuButton { unit: root.unit; label: @tr("SETTINGS_NAV_PLAYER" => "Player"); selected: root.active-category == 4; clicked => { scroll.viewport-y = -player-sec.y; root.active-category = 4; } }
-            MenuButton { unit: root.unit; label: @tr("SETTINGS_NAV_STREAMING" => "Streaming"); selected: root.active-category == 5; clicked => { scroll.viewport-y = -streaming-sec.y; root.active-category = 5; } }
-            MenuButton { unit: root.unit; label: @tr("OPERATIONS_TITLE" => "Backup & Diagnostics"); selected: root.active-category == 6; clicked => { scroll.viewport-y = -operations-sec.y; root.active-category = 6; } }
-            MenuButton { unit: root.unit; label: @tr("SETTINGS_NAV_SHORTCUTS" => "Shortcuts"); selected: root.active-category == 7; clicked => { scroll.viewport-y = -shortcuts-sec.y; root.active-category = 7; } }
+            SectionButton { unit: root.unit; height: min(3.5 * root.unit, root.height / 14); label: @tr("SETTINGS_NAV_GENERAL" => "General"); selected: root.active-category == 0; clicked => { scroll.viewport-y = 0px; root.active-category = 0; } }
+            SectionButton { unit: root.unit; height: min(3.5 * root.unit, root.height / 14); label: @tr("PROFILES_TITLE" => "Account & Profiles"); selected: root.active-category == 1; clicked => { scroll.viewport-y = -profiles-sec.y; root.active-category = 1; } }
+            SectionButton { unit: root.unit; height: min(3.5 * root.unit, root.height / 14); label: @tr("INTEGRATIONS_TITLE" => "Integrations & Addons"); selected: root.active-category == 2; clicked => { scroll.viewport-y = -integrations-sec.y; root.active-category = 2; } }
+            SectionButton { unit: root.unit; height: min(3.5 * root.unit, root.height / 14); label: @tr("INTERFACE" => "Interface"); selected: root.active-category == 3; clicked => { scroll.viewport-y = -interface-sec.y; root.active-category = 3; } }
+            SectionButton { unit: root.unit; height: min(3.5 * root.unit, root.height / 14); label: @tr("SETTINGS_NAV_PLAYER" => "Player"); selected: root.active-category == 4; clicked => { scroll.viewport-y = -player-sec.y; root.active-category = 4; } }
+            SectionButton { unit: root.unit; height: min(3.5 * root.unit, root.height / 14); label: @tr("SETTINGS_NAV_STREAMING" => "Streaming"); selected: root.active-category == 5; clicked => { scroll.viewport-y = -streaming-sec.y; root.active-category = 5; } }
+            SectionButton { unit: root.unit; height: min(3.5 * root.unit, root.height / 14); label: @tr("OPERATIONS_TITLE" => "Backup & Diagnostics"); selected: root.active-category == 6; clicked => { scroll.viewport-y = -operations-sec.y; root.active-category = 6; } }
+            SectionButton { unit: root.unit; height: min(3.5 * root.unit, root.height / 14); label: @tr("SETTINGS_NAV_SHORTCUTS" => "Shortcuts"); selected: root.active-category == 7; clicked => { scroll.viewport-y = -shortcuts-sec.y; root.active-category = 7; } }
             Rectangle { vertical-stretch: 1; }
             VerticalLayout {
                 spacing: 0.5 * root.unit;
@@ -427,7 +464,7 @@ export component SettingsPage inherits Rectangle {
                     height: 1.5 * root.unit;
                     text: @tr("SETTINGS_APP_VERSION" => "App Version") + ": " + root.application-version;
                     color: Theme.text-primary;
-                    opacity: 0.3;
+                    opacity: 0.75;
                     font-size: 0.8 * root.unit;
                     overflow: elide;
                 }
@@ -435,7 +472,7 @@ export component SettingsPage inherits Rectangle {
                     height: 1.5 * root.unit;
                     text: @tr("SETTINGS_BUILD_VERSION" => "Build Version") + ": " + root.build-version;
                     color: Theme.text-primary;
-                    opacity: 0.3;
+                    opacity: 0.75;
                     font-size: 0.8 * root.unit;
                     overflow: elide;
                 }
@@ -443,7 +480,7 @@ export component SettingsPage inherits Rectangle {
                     height: 1.5 * root.unit;
                     text: @tr("SETTINGS_SERVER_VERSION" => "Server Version") + ": " + root.server-version;
                     color: Theme.text-primary;
-                    opacity: 0.3;
+                    opacity: 0.75;
                     font-size: 0.8 * root.unit;
                     overflow: elide;
                 }
@@ -451,7 +488,7 @@ export component SettingsPage inherits Rectangle {
                     height: 1.5 * root.unit;
                     text: @tr("SETTINGS_SHELL_VERSION" => "Shell Version") + ": " + root.shell-version;
                     color: Theme.text-primary;
-                    opacity: 0.3;
+                    opacity: 0.75;
                     font-size: 0.8 * root.unit;
                     overflow: elide;
                 }
@@ -459,14 +496,20 @@ export component SettingsPage inherits Rectangle {
         }
 
         scroll := ScrollView {
+            min-width: 0px;
             horizontal-stretch: 1;
+            horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+            viewport-width: self.width;
             scrolled => {
                 root.update-active-category(-self.viewport-y);
             }
 
             VerticalLayout {
-                padding-left: 3 * root.unit;
-                padding-right: 3 * root.unit;
+                x: 0px;
+                y: 0px;
+                width: min(72 * root.unit, scroll.width);
+                padding-left: 2 * root.unit;
+                padding-right: 2 * root.unit;
                 spacing: 0px;
                 alignment: start;
 
@@ -536,6 +579,7 @@ export component SettingsPage inherits Rectangle {
                         label: @tr("SETTINGS_DISCORD" => "Show watching activity on Discord");
                         description: @tr("Show what you are watching in your Discord profile.");
                         ToggleSwitch {
+                            accessible-name: @tr("SETTINGS_DISCORD" => "Show watching activity on Discord");
                             unit: root.unit;
                             checked: root.discord-rpc-enabled;
                             toggled => { root.change-discord-rpc-enabled(self.checked); }
@@ -669,6 +713,7 @@ export component SettingsPage inherits Rectangle {
                     title: @tr("PROFILES_TITLE" => "Account & Profiles");
                     ProfileManager {
                         width: 100%;
+                        unit: root.unit;
                         profiles: root.local-profiles;
                         active-id: root.active-profile-id;
                         owner-pin <=> root.profile-owner-pin;
@@ -718,17 +763,20 @@ export component SettingsPage inherits Rectangle {
                     SettingsOption {
                         unit: root.unit;
                         label: @tr("SETTINGS_GAMEPAD" => "Enable gamepad support");
-                        ToggleSwitch { unit: root.unit; checked: root.gamepad-support; toggled => { root.change-gamepad-support(self.checked); } }
+                        ToggleSwitch {
+                            accessible-name: @tr("SETTINGS_GAMEPAD" => "Enable gamepad support"); unit: root.unit; checked: root.gamepad-support; toggled => { root.change-gamepad-support(self.checked); } }
                     }
                     SettingsOption {
                         unit: root.unit;
                         label: @tr("SETTINGS_BLUR_UNWATCHED_IMAGE" => "Blur unwatched episodes image");
-                        ToggleSwitch { unit: root.unit; checked: root.hide-spoilers; toggled => { root.change-hide-spoilers(self.checked); } }
+                        ToggleSwitch {
+                            accessible-name: @tr("SETTINGS_BLUR_UNWATCHED_IMAGE" => "Blur unwatched episodes image"); unit: root.unit; checked: root.hide-spoilers; toggled => { root.change-hide-spoilers(self.checked); } }
                     }
                     SettingsOption {
                         unit: root.unit;
                         label: @tr("SETTINGS_QUIT_ON_CLOSE" => "Quit on close");
-                        ToggleSwitch { unit: root.unit; checked: root.quit-on-close; toggled => { root.change-quit-on-close(self.checked); } }
+                        ToggleSwitch {
+                            accessible-name: @tr("SETTINGS_QUIT_ON_CLOSE" => "Quit on close"); unit: root.unit; checked: root.quit-on-close; toggled => { root.change-quit-on-close(self.checked); } }
                     }
                     SettingsOption {
                         unit: root.unit;
@@ -745,7 +793,8 @@ export component SettingsPage inherits Rectangle {
                     SettingsOption {
                         unit: root.unit;
                         label: @tr("SETTINGS_FULLSCREEN_EXIT" => "Escape key exit full screen");
-                        ToggleSwitch { unit: root.unit; checked: root.esc-exit-fullscreen; toggled => { root.esc-exit-fullscreen = self.checked; } }
+                        ToggleSwitch {
+                            accessible-name: @tr("SETTINGS_FULLSCREEN_EXIT" => "Escape key exit full screen"); unit: root.unit; checked: root.esc-exit-fullscreen; toggled => { root.esc-exit-fullscreen = self.checked; } }
                     }
                 }
 
@@ -775,7 +824,8 @@ export component SettingsPage inherits Rectangle {
                     SettingsOption {
                         unit: root.unit;
                         label: @tr("SETTINGS_SUBTITLES_AUTO_SELECT" => "Automatic subtitles selection");
-                        ToggleSwitch { unit: root.unit; checked: root.subtitles-auto-select; toggled => { root.change-subtitles-auto-select(self.checked); } }
+                        ToggleSwitch {
+                            accessible-name: @tr("SETTINGS_SUBTITLES_AUTO_SELECT" => "Automatic subtitles selection"); unit: root.unit; checked: root.subtitles-auto-select; toggled => { root.change-subtitles-auto-select(self.checked); } }
                     }
                     SettingsOption {
                         unit: root.unit;
@@ -816,7 +866,8 @@ export component SettingsPage inherits Rectangle {
                     SettingsOption {
                         unit: root.unit;
                         label: @tr("Bold subtitles");
-                        ToggleSwitch { unit: root.unit; checked: root.subtitles-bold; toggled => { root.change-subtitles-bold(self.checked); } }
+                        ToggleSwitch {
+                            accessible-name: @tr("Bold subtitles"); unit: root.unit; checked: root.subtitles-bold; toggled => { root.change-subtitles-bold(self.checked); } }
                     }
                     SettingsOption {
                         unit: root.unit;
@@ -1101,6 +1152,7 @@ export component SettingsPage inherits Rectangle {
                         label: @tr("Air absorption");
                         description: @tr("Roll off high frequencies as sources move farther away.");
                         ToggleSwitch {
+                            accessible-name: @tr("Air absorption");
                             unit: root.unit;
                             checked: root.omniphony-audio.air-absorption;
                             toggled => { root.change-omniphony-bool("air_absorption", self.checked); }
@@ -1112,6 +1164,7 @@ export component SettingsPage inherits Rectangle {
                         label: @tr("Early reflections");
                         description: @tr("Use six first-order listening-room reflections for externalization.");
                         ToggleSwitch {
+                            accessible-name: @tr("Early reflections");
                             unit: root.unit;
                             checked: root.omniphony-audio.reflections-enabled;
                             toggled => { root.change-omniphony-bool("reflections_enabled", self.checked); }
@@ -1179,6 +1232,7 @@ export component SettingsPage inherits Rectangle {
                         label: @tr("Late reverb");
                         description: @tr("Add a short listening-room tail to improve externalization and distance cues.");
                         ToggleSwitch {
+                            accessible-name: @tr("Late reverb");
                             unit: root.unit;
                             checked: root.omniphony-audio.reverb-enabled;
                             toggled => { root.change-omniphony-bool("reverb_enabled", self.checked); }
@@ -1281,6 +1335,7 @@ export component SettingsPage inherits Rectangle {
                         unit: root.unit;
                         label: @tr("Invert head rotation");
                         ToggleSwitch {
+                            accessible-name: @tr("Invert head rotation");
                             unit: root.unit;
                             checked: root.omniphony-audio.tracking-invert;
                             toggled => { root.change-omniphony-bool("tracking_invert", self.checked); }
@@ -1321,12 +1376,14 @@ export component SettingsPage inherits Rectangle {
                     SettingsOption {
                         unit: root.unit;
                         label: @tr("AUTO_PLAY" => "Auto-Play Next Episode");
-                        ToggleSwitch { unit: root.unit; checked: root.binge-watching; toggled => { root.change-binge-watching(self.checked); } }
+                        ToggleSwitch {
+                            accessible-name: @tr("AUTO_PLAY" => "Auto-Play Next Episode"); unit: root.unit; checked: root.binge-watching; toggled => { root.change-binge-watching(self.checked); } }
                     }
                     SettingsOption {
                         unit: root.unit;
                         label: @tr("SETTINGS_PLAY_IN_BACKGROUND" => "Play in background");
-                        ToggleSwitch { unit: root.unit; checked: root.play-in-background; toggled => { root.change-play-in-background(self.checked); } }
+                        ToggleSwitch {
+                            accessible-name: @tr("SETTINGS_PLAY_IN_BACKGROUND" => "Play in background"); unit: root.unit; checked: root.play-in-background; toggled => { root.change-play-in-background(self.checked); } }
                     }
                     SettingsOption {
                         unit: root.unit;
@@ -1403,12 +1460,14 @@ export component SettingsPage inherits Rectangle {
                     SettingsOption {
                         unit: root.unit;
                         label: @tr("SETTINGS_PAUSE_MINIMIZED" => "Pause playback when minimized");
-                        ToggleSwitch { unit: root.unit; checked: root.pause-on-minimize; toggled => { root.change-pause-on-minimize(self.checked); } }
+                        ToggleSwitch {
+                            accessible-name: @tr("SETTINGS_PAUSE_MINIMIZED" => "Pause playback when minimized"); unit: root.unit; checked: root.pause-on-minimize; toggled => { root.change-pause-on-minimize(self.checked); } }
                     }
                     SettingsOption {
                         unit: root.unit;
                         label: @tr("SETTINGS_ASS_SUBTITLES_STYLING" => "Style ASS subtitles");
                         ToggleSwitch {
+                            accessible-name: @tr("SETTINGS_ASS_SUBTITLES_STYLING" => "Style ASS subtitles");
                             unit: root.unit;
                             checked: root.ass-subtitles-styling;
                             toggled => { root.change-ass-subtitles-styling(self.checked); }
@@ -1419,6 +1478,7 @@ export component SettingsPage inherits Rectangle {
                         label: @tr("SETTINGS_HWDEC" => "Hardware-accelerated decoding");
                         description: @tr("Use the GPU for video decoding. A restart may be required.");
                         ToggleSwitch {
+                            accessible-name: @tr("SETTINGS_HWDEC" => "Hardware-accelerated decoding");
                             unit: root.unit;
                             checked: root.hardware-acceleration;
                             toggled => { root.change-hardware-acceleration(self.checked); }
@@ -1430,6 +1490,7 @@ export component SettingsPage inherits Rectangle {
                         description: @tr("Keeps a lightweight paused decoder ready while a video is open.")
                             + " " + root.thumbnail-preview-status;
                         ToggleSwitch {
+                            accessible-name: @tr("Timeline thumbnail previews");
                             unit: root.unit;
                             checked: root.thumbnail-previews;
                             toggled => {
@@ -1453,22 +1514,26 @@ export component SettingsPage inherits Rectangle {
                     SettingsOption {
                         unit: root.unit;
                         label: @tr("Show Skip Intro Button");
-                        ToggleSwitch { unit: root.unit; checked: root.tidb-show-intro; toggled => { root.change-tidb-show-intro(self.checked); } }
+                        ToggleSwitch {
+                            accessible-name: @tr("Show Skip Intro Button"); unit: root.unit; checked: root.tidb-show-intro; toggled => { root.change-tidb-show-intro(self.checked); } }
                     }
                     SettingsOption {
                         unit: root.unit;
                         label: @tr("Show Skip Recap Button");
-                        ToggleSwitch { unit: root.unit; checked: root.tidb-show-recap; toggled => { root.change-tidb-show-recap(self.checked); } }
+                        ToggleSwitch {
+                            accessible-name: @tr("Show Skip Recap Button"); unit: root.unit; checked: root.tidb-show-recap; toggled => { root.change-tidb-show-recap(self.checked); } }
                     }
                     SettingsOption {
                         unit: root.unit;
                         label: @tr("Show Skip Credits Button");
-                        ToggleSwitch { unit: root.unit; checked: root.tidb-show-credits; toggled => { root.change-tidb-show-credits(self.checked); } }
+                        ToggleSwitch {
+                            accessible-name: @tr("Show Skip Credits Button"); unit: root.unit; checked: root.tidb-show-credits; toggled => { root.change-tidb-show-credits(self.checked); } }
                     }
                     SettingsOption {
                         unit: root.unit;
                         label: @tr("Show Skip Preview Button");
-                        ToggleSwitch { unit: root.unit; checked: root.tidb-show-preview; toggled => { root.change-tidb-show-preview(self.checked); } }
+                        ToggleSwitch {
+                            accessible-name: @tr("Show Skip Preview Button"); unit: root.unit; checked: root.tidb-show-preview; toggled => { root.change-tidb-show-preview(self.checked); } }
                     }
                 }
 
@@ -1514,14 +1579,18 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                     }
-                    SettingsOption { unit: root.unit; label: @tr("Enable DHT"); ToggleSwitch { unit: root.unit; checked: root.streaming-dht; toggled => { root.change-dht-enabled(self.checked); } } }
-                    SettingsOption { unit: root.unit; label: @tr("Enable peer exchange"); ToggleSwitch { unit: root.unit; checked: root.streaming-pex; toggled => { root.change-pex-enabled(self.checked); } } }
-                    SettingsOption { unit: root.unit; label: @tr("Enable local peer discovery"); ToggleSwitch { unit: root.unit; checked: root.streaming-lsd; toggled => { root.change-lsd-enabled(self.checked); } } }
+                    SettingsOption { unit: root.unit; label: @tr("Enable DHT"); ToggleSwitch {
+                            accessible-name: @tr("Enable DHT"); unit: root.unit; checked: root.streaming-dht; toggled => { root.change-dht-enabled(self.checked); } } }
+                    SettingsOption { unit: root.unit; label: @tr("Enable peer exchange"); ToggleSwitch {
+                            accessible-name: @tr("Enable peer exchange"); unit: root.unit; checked: root.streaming-pex; toggled => { root.change-pex-enabled(self.checked); } } }
+                    SettingsOption { unit: root.unit; label: @tr("Enable local peer discovery"); ToggleSwitch {
+                            accessible-name: @tr("Enable local peer discovery"); unit: root.unit; checked: root.streaming-lsd; toggled => { root.change-lsd-enabled(self.checked); } } }
                     SettingsOption {
                         unit: root.unit;
                         label: @tr("Enable torrent seeding");
                         description: @tr("Upload downloaded pieces while streaming.");
-                        ToggleSwitch { unit: root.unit; checked: root.streaming-seeding; toggled => { root.change-seeding-enabled(self.checked); } }
+                        ToggleSwitch {
+                            accessible-name: @tr("Enable torrent seeding"); unit: root.unit; checked: root.streaming-seeding; toggled => { root.change-seeding-enabled(self.checked); } }
                     }
                 }
 

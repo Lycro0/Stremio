@@ -33,12 +33,14 @@ export component MediaCatalogRow inherits MetaRow {
     callback menu-clicked(string);
     callback context-requested(string, length, length);
     callback dismiss-clicked(string);
+    callback watched-change-requested(string, bool);
     callback poster-requested(string);
     callback hover-preview-requested(string, string, length, length, length, length);
     callback hover-preview-dismissed();
 
     content-width: max(root.width, (root.loading ? 8 : root.items.length) * root.card-width);
     content-height: root.card-height;
+    page-step: max(1, floor(root.width / max(1px, root.card-width))) * root.card-width;
 
     if (root.loading) : HorizontalLayout {
         x: 0px;
@@ -103,6 +105,14 @@ export component MediaCatalogRow inherits MetaRow {
         menu-clicked => { root.menu-clicked(card-item.id); }
         context-requested(x, y) => { root.context-requested(card-item.id, x, y); }
         dismiss-requested => { root.dismiss-clicked(card-item.id); }
+        watched-change-requested(watched) => { root.watched-change-requested(card-item.id, watched); }
+        changed keyboard-focused => {
+            if (self.keyboard-focused && self.x + root.content-scroll-offset < 0px) {
+                root.content-scroll-offset = -self.x;
+            } else if (self.keyboard-focused && self.x + root.content-scroll-offset + self.width > root.width) {
+                root.content-scroll-offset = root.width - self.width - self.x;
+            }
+        }
         poster-requested(url) => { root.poster-requested(url); }
         hover-preview-requested(id, media-type, x, y, width, height) => {
             root.hover-preview-requested(id, media-type, x, y, width, height);

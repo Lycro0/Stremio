@@ -26,6 +26,7 @@ export struct StreamLink {
 }
 
 export struct EpisodeItem {
+    source-index: int,
     id: string,
     title: string,
     released: string,
@@ -77,6 +78,8 @@ export component DetailsPage inherits Rectangle {
     callback toggle-watched;
     callback play-trailer(string);
     in property <bool> is-series: false;
+    in property <bool> hide-spoilers: false;
+    callback poster-requested(string);
     in property <[int]> available-seasons: [];
     in-out property <int> active-season: 1;
     in-out property <bool> season-menu-open: false;
@@ -127,7 +130,7 @@ export component DetailsPage inherits Rectangle {
     callback close;
 
     in property <length> unit: Theme.root-font-size;
-    property <length> drawer-width: 30 * root.unit;
+    property <length> drawer-width: min(42 * root.unit, max(30 * root.unit, root.width * 0.36));
     in-out property <bool> stream-filter-open: false;
     in-out property <bool> ranking-filter-open: false;
     private property <int> first-season: root.available-seasons.length > 0
@@ -189,7 +192,7 @@ export component DetailsPage inherits Rectangle {
             width: root.drawer-width;
             height: parent.height - 6 * root.unit;
             border-radius: Theme.border-radius;
-            background: Theme.drawer-background;
+            background: #101010eb;
 
             VerticalLayout {
                 padding-top: 1.5 * root.unit;
@@ -277,18 +280,14 @@ export component DetailsPage inherits Rectangle {
         }
     }
 
-    // `.videos-list, .streams-list { flex: 0 0 30rem; align-self: stretch }` —
-    // the web panel is a fixed-width column pinned to the full height of the
-    // content row, never sized to its own content. It sits flush against the
-    // right edge, so only the left corners are rounded.
     if (!root.loading) : Rectangle {
         x: parent.width - root.drawer-width;
-        y: 6 * root.unit;
+        y: 1.5 * root.unit;
         width: root.drawer-width;
-        height: parent.height - 6 * root.unit;
+        height: parent.height - 3 * root.unit;
         border-top-left-radius: Theme.border-radius;
         border-bottom-left-radius: Theme.border-radius;
-        background: Theme.drawer-background;
+        background: #101010eb;
         clip: true;
 
         // Base inset is the web's 1rem, shared by `.videos-container`,
@@ -301,6 +300,15 @@ export component DetailsPage inherits Rectangle {
             padding-right: root.unit;
             padding-bottom: 0.75 * root.unit;
             spacing: 0.75 * root.unit;
+
+            Text {
+                height: 2 * root.unit;
+                color: Theme.text-primary;
+                font-weight: 700;
+                font-size: 1.5 * root.unit;
+                text: root.is-series && !root.in-stream-view ? @tr("Episodes") : @tr("Sources");
+                overflow: elide;
+            }
 
             if (!root.is-series || root.in-stream-view) : HorizontalLayout {
                 height: 2.75 * root.unit;
@@ -495,9 +503,43 @@ export component DetailsPage inherits Rectangle {
                 }
             }
 
-            if (root.is-series && !root.in-stream-view) : ListView {
+            if (root.is-series && !root.in-stream-view && root.episodes.length == 0) : VerticalLayout {
                 vertical-stretch: 1;
-                for episode[index] in root.episodes : Video {
+                alignment: center;
+                spacing: root.unit;
+                Text {
+                    text: root.episode-search-query != "" ? @tr("No matching episodes") : @tr("No episodes available");
+                    color: Theme.text-secondary;
+                    horizontal-alignment: center;
+                    font-size: root.unit;
+                }
+                if (root.episode-search-query != "") : PillButton {
+                    unit: root.unit;
+                    label: @tr("Clear search");
+                    clicked => {
+                        root.episode-search-query = "";
+                        root.episode-search-changed("");
+                    }
+                }
+            }
+            if (root.is-series && !root.in-stream-view && root.episodes.length > 0) : ListView {
+                vertical-stretch: 1;
+                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                for episode in root.episodes : Video {
+                    private property <string> image-key: self.blur-spoiler ? "" : episode.thumbnail-url;
+                    init => {
+                        if self.image-key != "" && episode.thumbnail.width == 0 {
+                            root.poster-requested(self.image-key);
+                        }
+                    }
+                    changed image-key => {
+                        if self.image-key != "" && episode.thumbnail.width == 0 {
+                            root.poster-requested(self.image-key);
+                        }
+                    }
+                    selected-row: root.active-episode-idx == episode.source-index;
+                    has-thumbnail: episode.thumbnail-url != "" || episode.thumbnail.width > 0;
+                    blur-spoiler: root.hide-spoilers && !episode.is-watched;
                     width: parent.width;
                     unit: root.unit;
                     title: episode.title;
@@ -509,15 +551,23 @@ export component DetailsPage inherits Rectangle {
                     scheduled: episode.is-scheduled;
                     progress: episode.progress;
                     selected => {
-                        root.active-episode-idx = index;
-                        root.episode-changed(index, episode.id);
+                        root.active-episode-idx = episode.source-index;
+                        root.episode-changed(episode.source-index, episode.id);
                         root.in-stream-view = true;
                     }
                     toggle-watched => { root.toggle-episode-watched(episode.id); }
                 }
             }
 
-            if ((!root.is-series || root.in-stream-view) && root.streams.length == 0) : VerticalLayout {
+            if ((!root.is-series || root.in-stream-view) && root.streams.length == 0 && root.stream-loading-count > 0) : VerticalLayout {
+                vertical-stretch: 1;
+                spacing: root.unit;
+                alignment: start;
+                for row in 3 : SkeletonBlock {
+                    height: 5 * root.unit;
+                }
+            }
+            if ((!root.is-series || root.in-stream-view) && root.streams.length == 0 && root.stream-loading-count == 0) : VerticalLayout {
                 vertical-stretch: 1;
                 padding-top: root.unit;
                 padding-bottom: root.unit;
