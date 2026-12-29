@@ -5,7 +5,7 @@ on:
   push:
     branches: [main]
     paths: [".github/windows-version"]
-    tags: ["v*"]
+    tags: ["v*", "!v3.0.0"]
 
 env:
   CARGO_TERM_COLOR: always
