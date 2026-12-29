@@ -191,7 +191,11 @@ private struct ClipArtwork: View {
     @State private var loading = true
     @State private var attempt = 0
     @State private var index = 0
-    @State private var muted = true
+    @AppStorage("clips.muted") private var muted = true
+    @AppStorage("clips.autoplay") private var autoplay = true
+    @AppStorage("clips.preload") private var preload = true
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var started: String?
     @State private var paused = false
     @State private var visible = false
     @State private var presentingDetail = false
@@ -199,10 +203,14 @@ private struct ClipArtwork: View {
     @State private var finished = false
 
     private var active: Bool { visible && !presentingDetail && shell.tab == 1 && phase == .active }
+    private var canPreload: Bool {
+        let info = ProcessInfo.processInfo
+        return preload && !info.isLowPowerModeEnabled && info.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+    }
     private var current: Title? { titles.indices.contains(index) ? titles[index] : nil }
-    private var preview: ClipPreview? { current.flatMap { previews[$0.id] } }
+    private var preview: ClipPreview? { current.flatMap { previews[$0.catalogIdentity] } }
     private func direct(_ offset: Int) -> URL? {
-        guard titles.indices.contains(offset), let url = previews[titles[offset].id]?.direct,
+        guard titles.indices.contains(offset), let url = previews[titles[offset].catalogIdentity]?.direct,
               !playback.failed.contains(url) else { return nil }
         return url
     }
@@ -243,12 +251,13 @@ private struct ClipArtwork: View {
             .onAppear { visible = true }
             .onDisappear { visible = false; stop() }
             .task(id: attempt) { if titles.isEmpty { await load() } }
-            .task(id: active ? current?.id : nil) {
+            .task(id: active ? current?.catalogIdentity : nil) {
                 guard active, let current else { stop(); return }
-                paused = reduceMotion
+                paused = reduceMotion || !autoplay
+                started = paused ? nil : current.catalogIdentity
                 finished = false
                 sync()
-                let upcoming = Array(titles.dropFirst(index).prefix(2))
+                let upcoming = Array(titles.dropFirst(index).prefix(canPreload ? 2 : 1))
                 await withTaskGroup(of: Void.self) { group in
                     for title in upcoming {
                         group.addTask { await loadPreview(title) }
@@ -258,8 +267,8 @@ private struct ClipArtwork: View {
                 sync()
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
-                playback.configure(current: active ? direct(index) : nil, next: nil, playing: active && !paused, muted: muted)
-                previews = previews.filter { $0.key == current?.id }
+                sync(allowPreload: false)
+                previews = previews.filter { $0.key == current?.catalogIdentity }
             }
             .onChange(of: playback.failed) { _ in sync() }
             .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { event in
@@ -272,7 +281,7 @@ private struct ClipArtwork: View {
     }
 
     @ViewBuilder private var ambient: some View {
-        if let source = preview?.background ?? preview?.poster ?? current?.poster, preview?.restricted == false {
+        if !reduceTransparency, let source = preview?.background ?? preview?.poster ?? current?.poster, preview?.restricted == false {
             CachedArtwork(url: source, name: "", slot: .ambient).blur(radius: 36).opacity(0.42)
                 .overlay(LinearGradient(colors: [.clear, .black.opacity(0.88)], startPoint: .top, endPoint: .bottom))
                 .ignoresSafeArea().accessibilityHidden(true).allowsHitTesting(false)
@@ -284,6 +293,7 @@ private struct ClipArtwork: View {
             if hasTrailer {
                 Button {
                     if finished, let url = direct(index) { playback.players[url]?.seek(to: .zero); finished = false }
+                    started = current?.catalogIdentity
                     paused.toggle()
                     sync()
                 } label: {
@@ -312,7 +322,7 @@ private struct ClipArtwork: View {
     @ViewBuilder private func pager(_ size: CGSize) -> some View {
         let feed = ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(spacing: 0) {
-                ForEach(Array(titles.enumerated()), id: \.element.id) { offset, title in
+                ForEach(Array(titles.enumerated()), id: \.element.catalogIdentity) { offset, title in
                     page(title, offset: offset, compact: size.height < 330)
                         .frame(width: size.width, height: size.height)
                         .clipped()
@@ -330,7 +340,7 @@ private struct ClipArtwork: View {
     }
 
     @ViewBuilder private func page(_ title: Title, offset: Int, compact: Bool) -> some View {
-        if let info = previews[title.id] {
+        if let info = previews[title.catalogIdentity] {
             if info.restricted {
                 Label("Preview restricted", systemImage: "lock.fill")
             } else {
@@ -353,6 +363,7 @@ private struct ClipArtwork: View {
                                     .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44)
                                     .background(.white, in: Capsule()).foregroundColor(.black)
                             }.accessibilityHint("Choose a stream for " + title.name)
+                            if profile.viewerLibrary != nil { ClipLibraryButton(title: title) }
                             if let url = URL(string: "https://web.stremio.com/#/detail/" + title.type + "/" + title.id) {
                                 ShareLink(item: url) {
                                     Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44)
@@ -371,9 +382,9 @@ private struct ClipArtwork: View {
     private func media(_ title: Title, info: ClipPreview, selected: Bool) -> some View {
         GeometryReader { bounds in
             ZStack {
-                if selected && active, let url = direct(index), let player = playback.players[url] {
+                if selected && active && started == title.catalogIdentity, let url = direct(index), let player = playback.players[url] {
                     ClipLayer(player: player)
-                } else if selected && active, let id = youtube {
+                } else if selected && active && started == title.catalogIdentity, let id = youtube {
                     ClipEmbed(id: id, muted: muted, playing: !paused) { failedEmbeds.insert(id) }
                         .id(id).aspectRatio(16.0 / 9, contentMode: .fit)
                 } else {
@@ -390,9 +401,10 @@ private struct ClipArtwork: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func sync() {
-        guard active else { stop(); return }
-        playback.configure(current: direct(index), next: direct(index + 1), playing: !paused, muted: muted)
+    private func sync(allowPreload: Bool = true) {
+        guard active, let started, started == current?.catalogIdentity else { stop(); return }
+        let next = allowPreload && canPreload && !paused ? direct(index + 1) : nil
+        playback.configure(current: direct(index), next: next, playing: !paused, muted: muted)
     }
 
     private func stop() {
@@ -400,7 +412,7 @@ private struct ClipArtwork: View {
     }
 
     @MainActor private func loadPreview(_ title: Title) async {
-        guard previews[title.id] == nil else { return }
+        guard previews[title.catalogIdentity] == nil else { return }
         let fallback = API.cinema.appendingPathComponent("manifest.json")
         var providers = profile.installed.filter { $0.supports("meta", title.type, title.id) }.compactMap(\.manifest)
         if title.id.hasPrefix("tt") && !providers.contains(fallback) { providers.append(fallback) }
@@ -418,7 +430,7 @@ private struct ClipArtwork: View {
         }
         guard !Task.isCancelled else { return }
         if !found { result.restricted = !Parental.allows(certification: nil, genres: []) }
-        previews[title.id] = result
+        previews[title.catalogIdentity] = result
         sync()
     }
 
@@ -444,6 +456,38 @@ private struct ClipArtwork: View {
             candidates.append(contentsOf: (items ?? []).prefix(10))
         }
         var seen = Set<String>()
-        titles = candidates.filter { seen.insert($0.id).inserted }
+        titles = candidates.filter { seen.insert($0.catalogIdentity).inserted }
+    }
+}
+
+private struct ClipLibraryButton: View {
+    @EnvironmentObject private var profile: Profile
+    @State private var saving = false
+    @State private var failed = false
+    let title: Title
+
+    var body: some View {
+        let saved = profile.library.contains { $0.catalogIdentity == title.catalogIdentity }
+        Button {
+            guard let key = profile.viewerLibrary, !saving else { return }
+            saving = true
+            Task { @MainActor in
+                defer { saving = false }
+                do {
+                    try await DiscoverLibrary.add(title, key: key, removing: saved)
+                    await profile.refresh()
+                } catch { failed = true }
+            }
+        } label: {
+            ZStack {
+                if saving { ProgressView() }
+                else { Image(systemName: saved ? "checkmark" : "plus") }
+            }.frame(width: 44, height: 44).background(.ultraThinMaterial, in: Circle())
+        }
+        .disabled(saving)
+        .accessibilityLabel(saved ? "Remove from library" : "Add to library")
+        .alert("Couldn’t update your library. Try again.", isPresented: $failed) {
+            Button("OK", role: .cancel) {}
+        }
     }
 }

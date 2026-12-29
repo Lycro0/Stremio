@@ -17,7 +17,7 @@ fileprivate struct SearchRowResult: Identifiable {
     var failed: Bool
 }
 
-fileprivate enum SearchRecents {
+enum SearchRecents {
     static let storageKey = "search.recent"
     static func load() -> [String] { ViewerPrefs.current.stringArray(forKey: storageKey) ?? [] }
     static func save(_ list: [String]) { ViewerPrefs.current.set(list, forKey: storageKey) }
@@ -59,7 +59,7 @@ struct SearchView: View {
             .sheet(isPresented: $discover) { DiscoverView().presentationDragIndicator(.visible) }
             .onChange(of: shell.focusSearch) { _ in fieldFocused = true }
             .onChange(of: keepHistory) { enabled in
-                if !enabled { recents = []; SearchRecents.save([]) }
+                recents = enabled ? SearchRecents.load() : []
             }
             .toolbarBackground(Color.black, for: .navigationBar)
             .toolbarColorScheme(.dark, for: .navigationBar)

@@ -1,7 +1,12 @@
 import SwiftUI
 
-/// Settings tab modelled on the official Stremio iOS layout: account first, then
-/// integrations, add-ons and about. Only options that change behaviour are shown.
+private struct DownloadUsage: View {
+    @ObservedObject private var manager = DownloadManager.shared
+    var body: some View {
+        Text(ByteCountFormatter.string(fromByteCount: manager.storageUsed, countStyle: .file))
+    }
+}
+
 struct SettingsView: View {
     @EnvironmentObject private var viewers: ViewerDirectory
     @AppStorage("home.hideServerIcons") private var hideServers = false
@@ -14,7 +19,19 @@ struct SettingsView: View {
     @State private var password = ""
     @State private var direct = ""
     @State private var source: Source?
-    private let accent = Color(red: 207.0/255, green: 16.0/255, blue: 43.0/255)
+    @State private var query = ""
+    @State private var resetBrowsing = false
+    @AppStorage("browse.hideSpoilers") private var hideSpoilers = false
+    @AppStorage("clips.muted") private var muteClips = true
+    @AppStorage("clips.autoplay") private var autoplay = true
+    @AppStorage("clips.preload") private var preload = true
+    @AppStorage("search.remember") private var rememberSearch = true
+
+    private func matches(_ terms: String) -> Bool {
+        query.split(whereSeparator: { $0.isWhitespace }).allSatisfy {
+            terms.localizedStandardContains(String($0))
+        }
+    }
 
     @State private var unlocked = false
 
@@ -33,68 +50,17 @@ struct SettingsView: View {
     private var settingsContent: some View {
         NavigationStack {
             Form {
-                Section {
-                    Button { choosingViewer = true } label: {
-                        HStack(spacing: 14) {
-                            ViewerAvatar(viewer: viewers.active, size: 58)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(viewers.active.name).font(.title3.bold()).lineLimit(1)
-                                Text("Switch or edit profiles").font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.up.chevron.down").foregroundStyle(.secondary)
-                        }.padding(.vertical, 6)
-                    }.buttonStyle(.plain)
-                }
-                account
-                Section("General") {
-                    NavigationLink { Addons() } label: {
-                        LabeledContent("Add-ons", value: String(profile.installed.count))
-                    }
-                    NavigationLink { PlayerSettingsView() } label: {
-                        Label("Player", systemImage: "play.rectangle")
-                    }
-                    NavigationLink { DownloadsView() } label: {
-                        LabeledContent {
-                            Text(storageUsed)
-                        } label: {
-                            Label("Downloads", systemImage: "arrow.down.circle")
-                        }
-                    }
-                }
-                Section("Sources") {
-                    Toggle("Hide media server icons on Home",isOn:$hideServers).tint(NetflixTheme.accent)
-                    NavigationLink { MediaServersView() } label: {
-                        Label("Media servers (Jellyfin/Emby)", systemImage: "server.rack")
-                    }
-                    NavigationLink { FileSourcesView() } label: {
-                        Label("Files & network shares", systemImage: "folder")
-                    }
-                }
-                Section("Library") {
-                    NavigationLink { CollectionsView() } label: {
-                        Label("Collections & playlists", systemImage: "square.stack")
-                    }
-                    NavigationLink { ParentalSettingsView() } label: {
-                        Label("Parental controls", systemImage: "lock.shield")
-                    }
-                }
-                integrations
-                Section("Open a video") {
-                    TextField("HTTPS video or HLS link", text: $direct)
-                        .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
-                    if let url = URL(string: direct), url.scheme == "https", url.host != nil {
-                        Button("Play video") { source = Source(name: "Video", url: url); direct = "" }
-                    }
-                }
-                Section("About stremio") {
-                    LabeledContent("Version", value: version)
-                    Link("Source code (GPL-3.0)", destination: URL(string: "https://github.com/Lycro0/Stremio")!)
-                    Link("Terms of Service", destination: URL(string: "https://www.stremio.com/tos")!)
-                    Link("Privacy Policy", destination: URL(string: "https://www.stremio.com/privacy")!)
+                identitySections
+                mediaSections
+                browsingSections
+                if matches(GroupName.integrations.rawValue) { integrations }
+                advancedSections
+                if !query.isEmpty && !hasResults {
+                    Label("No matching settings", systemImage: "magnifyingglass").foregroundStyle(.secondary)
                 }
             }
-            .tint(accent)
+            .searchable(text: $query, prompt: "Find a setting")
+            .tint(NetflixTheme.accent)
             .scrollContentBackground(.hidden)
             .background(Color.black.ignoresSafeArea())
             .navigationTitle("Settings")
@@ -103,23 +69,138 @@ struct SettingsView: View {
                 Button("Log out", role: .destructive) { profile.logout() }
             }
             .fullScreenCover(item: $source) { item in Cinema(source: item, videoID: nil) {} }
-            .onAppear { storageUsed = Self.downloadsSize() }
+            .confirmationDialog("Reset browsing for this profile?", isPresented: $resetBrowsing, titleVisibility: .visible) {
+                Button("Reset browsing", role: .destructive) {
+                    hideServers = false
+                    hideSpoilers = false
+                    muteClips = true
+                    autoplay = true
+                    preload = true
+                }
+            } message: {
+                Text("Restores Home, episode previews and Clips. Search history and privacy settings stay unchanged.")
+            }
         }
     }
 
-    @State private var storageUsed = ""
+    private enum GroupName: String, CaseIterable {
+        case profiles = "profiles switch edit avatar pin"
+        case account = "account email password sign in login out"
+        case playback = "playback player audio video subtitles captions language speed gestures streaming buffer hdr remux skip intro"
+        case downloads = "downloads offline storage files"
+        case sources = "sources add-ons addons media servers jellyfin emby files network shares"
+        case library = "library collections playlists parental controls family pin"
+        case browsing = "browsing appearance home hide media server icons episode spoilers clips mute sound autoplay preload accessibility reset"
+        case privacy = "privacy remember search history recent"
+        case integrations = "integrations discord rich presence sharing"
+        case direct = "advanced open a video https hls link"
+        case about = "about stremio version build updates source code terms of service privacy policy"
+    }
 
-    /// Bytes used by downloaded files in Documents (where DownloadManager stores them).
-    static func downloadsSize() -> String {
-        let fm = FileManager.default
-        guard let root = fm.urls(for: .documentDirectory, in: .userDomainMask).first,
-              let walker = fm.enumerator(at: root, includingPropertiesForKeys: [.totalFileAllocatedSizeKey])
-        else { return "" }
-        var total: Int64 = 0
-        for case let url as URL in walker {
-            total += Int64((try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0)
+    private var hasResults: Bool { GroupName.allCases.contains { matches($0.rawValue) } }
+
+    @ViewBuilder private var identitySections: some View {
+        if matches(GroupName.profiles.rawValue) {
+            Section {
+                Button { choosingViewer = true } label: {
+                    HStack(spacing: 14) {
+                        ViewerAvatar(viewer: viewers.active, size: 58)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(viewers.active.name).font(.title3.bold()).lineLimit(1)
+                            Text("Switch or edit profiles").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.up.chevron.down").foregroundStyle(.secondary)
+                    }.padding(.vertical, 6)
+                }.buttonStyle(.plain)
+            }
         }
-        return ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+        if matches(GroupName.account.rawValue) { account }
+    }
+
+    @ViewBuilder private var mediaSections: some View {
+        if matches(GroupName.playback.rawValue) || matches(GroupName.downloads.rawValue) {
+            Section("Playback & downloads") {
+                NavigationLink { PlayerSettingsView() } label: {
+                    Label("Player, audio & subtitles", systemImage: "play.rectangle")
+                }
+                NavigationLink { DownloadsView() } label: {
+                    LabeledContent { DownloadUsage() } label: {
+                        Label("Downloads", systemImage: "arrow.down.circle")
+                    }
+                }
+            }
+        }
+        if matches(GroupName.sources.rawValue) {
+            Section("Sources") {
+                NavigationLink { Addons() } label: {
+                    LabeledContent { Text(String(profile.installed.count)) } label: {
+                        Label("Add-ons", systemImage: "puzzlepiece.extension")
+                    }
+                }
+                NavigationLink { MediaServersView() } label: {
+                    Label("Media servers", systemImage: "server.rack")
+                }
+                NavigationLink { FileSourcesView() } label: {
+                    Label("Files & network shares", systemImage: "folder")
+                }
+            }
+        }
+        if matches(GroupName.library.rawValue) {
+            Section("Library") {
+                NavigationLink { CollectionsView() } label: {
+                    Label("Collections & playlists", systemImage: "square.stack")
+                }
+                NavigationLink { ParentalSettingsView() } label: {
+                    Label("Parental controls", systemImage: "lock.shield")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var browsingSections: some View {
+        if matches(GroupName.browsing.rawValue) {
+            Section {
+                Toggle("Hide media server icons on Home", isOn: $hideServers)
+                Toggle("Hide unwatched episode previews", isOn: $hideSpoilers)
+                Toggle("Autoplay trailers in Clips", isOn: $autoplay)
+                Toggle("Mute trailers in Clips", isOn: $muteClips)
+                Toggle("Preload the next clip", isOn: $preload)
+                Button("Reset browsing settings") { resetBrowsing = true }
+            } header: { Text("Browsing") } footer: {
+                Text("Reduce Motion pauses autoplay. Turn off preloading to use less data.")
+            }
+        }
+        if matches(GroupName.privacy.rawValue) {
+            Section {
+                Toggle("Remember recent searches", isOn: $rememberSearch)
+                    .onChange(of: rememberSearch) { enabled in
+                        if !enabled { SearchRecents.save([]) }
+                    }
+            } header: { Text("Privacy") } footer: {
+                Text("Turning this off clears recent searches for this profile on this iPhone.")
+            }
+        }
+    }
+
+    @ViewBuilder private var advancedSections: some View {
+        if matches(GroupName.direct.rawValue) {
+            Section("Open a video") {
+                TextField("HTTPS video or HLS link", text: $direct)
+                    .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
+                if let url = URL(string: direct), url.scheme == "https", url.host != nil {
+                    Button("Play video") { source = Source(name: "Video", url: url); direct = "" }
+                }
+            }
+        }
+        if matches(GroupName.about.rawValue) {
+            Section("About stremio") {
+                LabeledContent("Version", value: version)
+                Link("Source code (GPL-3.0)", destination: URL(string: "https://github.com/Lycro0/Stremio")!)
+                Link("Terms of Service", destination: URL(string: "https://www.stremio.com/tos")!)
+                Link("Privacy Policy", destination: URL(string: "https://www.stremio.com/privacy")!)
+            }
+        }
     }
 
     @ViewBuilder private var account: some View {
@@ -294,7 +375,7 @@ struct PlayerSettingsView: View {
             }
             Section {
                 NavigationLink { DownloadsView() } label: {
-                    LabeledContent("Downloads", value: SettingsView.downloadsSize())
+                    LabeledContent { DownloadUsage() } label: { Text("Downloads") }
                 }
             } footer: {
                 Text("Accounts stay signed in across updates.")
