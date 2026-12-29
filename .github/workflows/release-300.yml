@@ -61,6 +61,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
+      - name: Check release inputs
+        run: python scripts/verify_versions.py
       - name: Configure windowless Windows media probes
         run: |
           python scripts/windows_media_helpers.py
@@ -89,7 +91,7 @@ jobs:
           @("stremio-native.exe", "libmpv-2.dll", "licenses/mpv/LICENSE.GPL", "licenses/mpv/LICENSE.LGPL") | ForEach-Object {
             if (-not (Test-Path (Join-Path $root $_))) { throw "Missing release artifact: $_" }
           }
-      - name: Run desktop regression tests
+      - name: Run all desktop regression tests including the 2.0.3 selection
         shell: pwsh
         env:
           VCPKG_INSTALLED_DIR: ${{ github.workspace }}/vcpkg_installed
@@ -104,7 +106,7 @@ jobs:
           Copy-Item "$PWD/target/release/msvc-runtime/*.dll" -Destination "$PWD/target/release"
           foreach ($test in $tests) {
             Copy-Item $test.executable target/release/validation.exe -Force
-            $run = Start-Process -FilePath "$PWD/target/release/validation.exe" -ArgumentList @('models::library::tests','models::board::tests','models::search::tests','models::pagination::tests','shortcuts::tests','updater::tests','navigation::tests','models::tests','customization::tests','profiles::tests','image_cache','preview_player::tests','config::tests','downloads::tests','player_features::tests','models::discover::tests','models::details::tests') -PassThru -NoNewWindow -Wait
+            $run = Start-Process -FilePath "$PWD/target/release/validation.exe" -ArgumentList @('--test-threads=1') -PassThru -NoNewWindow -Wait
             if ($run.ExitCode -ne 0) { throw "Desktop tests returned $($run.ExitCode)" }
           }
       - name: Observe desktop launch on hosted Windows (requires OpenGL)

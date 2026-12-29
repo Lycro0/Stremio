@@ -8,6 +8,7 @@ public class DesktopCheck {
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr key, IntPtr flags);
     public struct Rect { public int left, top, right, bottom; }
 }
 '@
@@ -25,9 +26,30 @@ if ("sha256:$((Get-FileHash $archive).Hash)" -ne $asset.digest) { throw "Mesa ch
 if (!(Test-Path "$stage/opengl32.dll")) { throw 'OpenGL library unavailable' }
 $env:GALLIUM_DRIVER = 'llvmpipe'
 $env:LIBGL_ALWAYS_SOFTWARE = '1'
+function Save-WindowFrame($handle, $name) {
+    if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { return }
+    $bounds = New-Object DesktopCheck+Rect
+    if (![DesktopCheck]::GetWindowRect($handle, [ref]$bounds)) { return }
+    # Capture only the staged process window on a disposable runner.
+    try {
+        Add-Type -AssemblyName System.Drawing
+        $frame = [Drawing.Bitmap]::new(($bounds.right-$bounds.left), ($bounds.bottom-$bounds.top))
+        try {
+            $graphics = [Drawing.Graphics]::FromImage($frame)
+            try { $graphics.CopyFromScreen($bounds.left, $bounds.top, 0, 0, $frame.Size) }
+            finally { $graphics.Dispose() }
+            $frame.Save("$PWD/smoke/$name.png", [Drawing.Imaging.ImageFormat]::Png)
+        } finally { $frame.Dispose() }
+    } catch {
+        # Some hosted desktops have a window station but no readable framebuffer.
+        Write-Warning "Framebuffer capture unavailable: $_"
+    }
+}
+New-Item -ItemType Directory -Path smoke -Force | Out-Null
+$timer = [Diagnostics.Stopwatch]::StartNew()
 $app = Start-Process -FilePath "$stage/stremio-native.exe" -WorkingDirectory $stage -PassThru
 try {
-    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $firstWindow = $null
     $observed = $false
     $fullscreen = $false
     $visible = @{}
@@ -35,6 +57,7 @@ try {
         $app.Refresh()
         if ($app.HasExited) { throw "App exited with $($app.ExitCode) before smoke test completed" }
         if ($app.MainWindowHandle -ne 0) {
+            if (!$observed) { $firstWindow = $timer.ElapsedMilliseconds }
             $observed = $true
             $rect = New-Object DesktopCheck+Rect
             if ([DesktopCheck]::GetWindowRect($app.MainWindowHandle, [ref]$rect)) {
@@ -48,6 +71,25 @@ try {
     }
     Write-Host "Desktop check window=$observed fullscreen=$fullscreen visible console candidates=$($visible.Count)"
     if (!$fullscreen -or !$observed) { throw 'No fullscreen window detected on hosted desktop' }
+    if ($visible.Count) { throw "A helper console became visible: $($visible.Values)" }
+    [ordered]@{
+        firstWindowMs = $firstWindow
+        workingSetBytes = $app.WorkingSet64
+        peakWorkingSetBytes = $app.PeakWorkingSet64
+        cpuMs = $app.TotalProcessorTime.TotalMilliseconds
+        fullscreen = $fullscreen
+        observedMs = $timer.ElapsedMilliseconds
+    } | ConvertTo-Json | Tee-Object -FilePath smoke/launch.json
+    Save-WindowFrame $app.MainWindowHandle 'startup'
+    # Exercise fullscreen transitions without sending global keys to the runner.
+    foreach ($name in 'windowed', 'restored') {
+        $null = [DesktopCheck]::PostMessage($app.MainWindowHandle, 0x100, [IntPtr]0x7A, [IntPtr]1)
+        $null = [DesktopCheck]::PostMessage($app.MainWindowHandle, 0x101, [IntPtr]0x7A, [IntPtr](-1073741823))
+        Start-Sleep -Seconds 2
+        $app.Refresh()
+        if ($app.HasExited -or !$app.MainWindowHandle) { throw 'Window lost during fullscreen transitions' }
+        Save-WindowFrame $app.MainWindowHandle $name
+    }
 } finally {
     $log = "$env:LOCALAPPDATA/stremio-native/logs/stremio.log"
     if (Test-Path $log) { Get-Content $log -Tail 18 }
