@@ -6,7 +6,21 @@ final class DownloadManager: ObservableObject {
     static let shared = DownloadManager()
     static let sessionID = "net.lycro.stremiooled.downloads"
 
-    @Published private(set) var items: [DownloadItem] = []
+    @Published private var records: [DownloadItem] = []
+
+    var items: [DownloadItem] {
+        let viewer = ViewerPrefs.selectedID
+        return records.filter { $0.visible(to: viewer) }
+    }
+
+    func hasPersonalDownloads(_ viewer: String) -> Bool {
+        records.contains { $0.viewerID == viewer }
+    }
+
+    private func index(for id: String) -> Int? {
+        let viewer = ViewerPrefs.selectedID
+        return records.firstIndex { $0.id == id && $0.visible(to: viewer) }
+    }
 
     /// Set by the app shell from application(_:handleEventsForBackgroundURLSession:completionHandler:).
     var backgroundCompletion: (() -> Void)?
@@ -19,7 +33,7 @@ final class DownloadManager: ObservableObject {
         config.allowsCellularAccess = true
         return URLSession(configuration: config, delegate: relay, delegateQueue: nil)
     }()
-    private var resumeData: [String: Data] = [:]
+    private var resumeData: [UUID: Data] = [:]
 
     nonisolated static let folder: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -36,13 +50,12 @@ final class DownloadManager: ObservableObject {
 
     private init() {
         do {
-            items = try Self.storage.restore()
+            records = try Self.storage.restore()
             ready = true
         } catch {
             storageError = "Cannot read the download index. Files have been preserved."
             return
         }
-        relay.owner = self
         reattach()
     }
 
@@ -51,35 +64,39 @@ final class DownloadManager: ObservableObject {
     func download(url: URL, id: String, title: String, poster: URL?, parentID: String? = nil,
                   mediaType: String? = nil, showName: String? = nil) {
         guard ready else { return }
-        if let i = items.firstIndex(where: { $0.id == id }) {
-            if items[i].finished { return }
-            if case .downloading = items[i].state, items[i].taskID != nil { return }
-            if items[i].remote != url { resumeData[id] = nil }
-            items[i].remote = url
-            items[i].parentID = parentID ?? items[i].parentID
-            items[i].mediaType = mediaType ?? items[i].mediaType
-            items[i].showName = showName ?? items[i].showName
-            items[i].failed = false
+        if let i = index(for: id) {
+            if records[i].finished && Self.storage.local(records[i]) != nil { return }
+            records[i].finished = false
+            if case .downloading = records[i].state, records[i].taskID != nil { return }
+            if records[i].remote != url, let previous = records[i].downloadID {
+                resumeData[previous] = nil
+            }
+            records[i].remote = url
+            records[i].parentID = parentID ?? records[i].parentID
+            records[i].mediaType = mediaType ?? records[i].mediaType
+            records[i].showName = showName ?? records[i].showName
+            records[i].failed = false
             start(index: i)
             return
         }
-        items.append(DownloadItem(id: id, title: title, poster: poster, remote: url, parentID: parentID, mediaType: mediaType, showName: showName))
-        start(index: items.count - 1)
+        records.append(DownloadItem(id: id, title: title, poster: poster, remote: url, parentID: parentID, mediaType: mediaType, showName: showName, viewerID: ViewerPrefs.selectedID))
+        start(index: records.count - 1)
     }
 
     func cancel(id: String) {
-        guard let i = items.firstIndex(where: { $0.id == id }), let tid = items[i].taskID else { return }
-        let uuid = items[i].downloadID
-        items[i].taskID = nil
-        items[i].failed = true // shows as paused/failed; download() again resumes from resumeData
+        guard let i = index(for: id), let tid = records[i].taskID else { return }
+        let uuid = records[i].downloadID
+        records[i].taskID = nil
+        records[i].failed = true
+        records[i].paused = true
         save()
         session.getAllTasks { tasks in
             guard let task = tasks.first(where: { $0.taskIdentifier == tid }) as? URLSessionDownloadTask else { return }
             task.cancel { data in
                 Task { @MainActor in
                     let manager = DownloadManager.shared
-                    if manager.items.contains(where: { $0.downloadID == uuid && $0.failed }) {
-                        manager.resumeData[id] = data
+                    if let uuid, manager.records.contains(where: { $0.downloadID == uuid && $0.failed }) {
+                        manager.resumeData[uuid] = data
                     }
                 }
             }
@@ -87,37 +104,33 @@ final class DownloadManager: ObservableObject {
     }
 
     func delete(id: String) {
-        guard let i = items.firstIndex(where: { $0.id == id }) else { return }
-        let old = items[i]
-        var next = items
+        guard let i = index(for: id) else { return }
+        let old = records[i]
+        var next = records
         next.remove(at: i)
         guard persist(next) else { return }
-        items = next
+        records = next
         // A failed metadata write must not cancel an otherwise live download.
         if let tid = old.taskID {
             session.getAllTasks { tasks in tasks.first { $0.taskIdentifier == tid }?.cancel() }
         }
-        resumeData[id] = nil
+        if let uuid = old.downloadID { resumeData[uuid] = nil }
         if let url = Self.storage.local(old), old.fileName?.hasPrefix("Media/") == true {
             try? FileManager.default.removeItem(at: url)
         }
     }
 
     func localURL(for id: String) -> URL? {
-        items.first(where: { $0.id == id }).flatMap { Self.storage.local($0) }
+        index(for: id).flatMap { Self.storage.local(records[$0]) }
     }
 
-    func state(for id: String) -> DownloadState { items.first { $0.id == id }?.state ?? .none }
+    func state(for id: String) -> DownloadState {
+        guard let i = index(for: id) else { return .none }
+        return records[i].state
+    }
 
     /// Bytes on disk used by finished downloads.
-    var storageUsed: Int64 {
-        items.reduce(0) { sum, item in
-            guard let url = Self.storage.local(item),
-                  let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
-            else { return sum }
-            return sum + Int64(size)
-        }
-    }
+    var storageUsed: Int64 { DownloadStorage.completedBytes(items) }
 
     var freeSpace: Int64? {
         (try? Self.folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
@@ -127,21 +140,23 @@ final class DownloadManager: ObservableObject {
     // MARK: Internals
 
     private func start(index i: Int) {
-        let id = items[i].id
+        records[i].paused = nil
         let task: URLSessionDownloadTask
-        if let data = resumeData.removeValue(forKey: id) {
+        if let previous = records[i].downloadID, let data = resumeData.removeValue(forKey: previous) {
             task = session.downloadTask(withResumeData: data)
         } else {
-            task = session.downloadTask(with: items[i].remote)
+            records[i].bytesWritten = 0
+            records[i].bytesExpected = 0
+            task = session.downloadTask(with: records[i].remote)
         }
         let uuid = UUID()
         task.taskDescription = uuid.uuidString
-        items[i].downloadID = uuid
-        items[i].taskID = task.taskIdentifier
-        guard persist(items) else {
+        records[i].downloadID = uuid
+        records[i].taskID = task.taskIdentifier
+        guard persist(records) else {
             task.cancel()
-            items[i].taskID = nil
-            items[i].failed = true
+            records[i].taskID = nil
+            records[i].failed = true
             return
         }
         task.resume()
@@ -149,17 +164,17 @@ final class DownloadManager: ObservableObject {
 
     /// Relink tasks still running in the background session after a relaunch.
     private func reattach() {
-        let initial = items
+        let initial = records
         session.getAllTasks { tasks in
             let live = Set(tasks.map { $0.taskIdentifier })
             DispatchQueue.main.async {
                 let mgr = DownloadManager.shared
                 for row in initial where !row.finished {
-                    guard let tid = row.taskID, !live.contains(tid), let i = mgr.items.firstIndex(where: {
+                    guard let tid = row.taskID, !live.contains(tid), let i = mgr.records.firstIndex(where: {
                         $0.downloadID == row.downloadID && $0.taskID == tid
                     }) else { continue }
-                    mgr.items[i].taskID = nil
-                    mgr.items[i].failed = true
+                    mgr.records[i].taskID = nil
+                    mgr.records[i].failed = true
                 }
                 mgr.save()
             }
@@ -178,36 +193,38 @@ final class DownloadManager: ObservableObject {
         }
     }
 
-    private func save() { _ = persist(items) }
+    private func save() { _ = persist(records) }
 
     fileprivate func progress(task: Int, written: Int64, expected: Int64) {
-        guard let i = items.firstIndex(where: { $0.taskID == task }) else { return }
-        items[i].bytesWritten = written
-        items[i].bytesExpected = expected
+        guard let i = records.firstIndex(where: { $0.taskID == task }) else { return }
+        records[i].bytesWritten = max(0, written)
+        records[i].bytesExpected = expected
     }
 
     fileprivate func finished(task: Int, token: String?, staged: DownloadStorage.Staged?) {
         guard let staged else { failed(task: task, resume: nil); return }
-        guard let i = items.firstIndex(where: { $0.taskID == task && ($0.downloadID?.uuidString == token || $0.id == token) }) else {
+        guard let i = records.firstIndex(where: { $0.taskID == task && ($0.downloadID?.uuidString == token || $0.id == token) }) else {
             try? FileManager.default.removeItem(at: staged.url)
             return
         }
         // A background task created by an older build has the item ID as its task description.
         // Its unique incoming UUID wins only for the original task identifier.
-        var next = items
+        var next = records
         next[i].downloadID = staged.uuid
         do {
-            items = try Self.storage.commit(staged, taskID: task, rows: next)
+            records = try Self.storage.commit(staged, taskID: task, rows: next)
+            storageError = nil
         } catch {
             failed(task: task, resume: nil)
+            storageError = "Couldn’t finish saving this download. Check available storage and retry."
         }
     }
 
     fileprivate func failed(task: Int, resume: Data?) {
-        guard let i = items.firstIndex(where: { $0.taskID == task && !$0.finished }) else { return }
-        if let resume { resumeData[items[i].id] = resume }
-        items[i].taskID = nil
-        items[i].failed = true
+        guard let i = records.firstIndex(where: { $0.taskID == task && !$0.finished }) else { return }
+        if let resume, let uuid = records[i].downloadID { resumeData[uuid] = resume }
+        records[i].taskID = nil
+        records[i].failed = true
         save()
     }
 
@@ -219,7 +236,6 @@ final class DownloadManager: ObservableObject {
 
 // URLSession delegate runs off the main actor; the downloaded temp file must be moved synchronously.
 private final class Relay: NSObject, URLSessionDownloadDelegate {
-    weak var owner: DownloadManager?
     private var lastTick: [Int: Date] = [:]
     private let lock = NSLock()
 
@@ -265,7 +281,7 @@ private final class Relay: NSObject, URLSessionDownloadDelegate {
 
 // MARK: - UI
 
-private let accent = Color(red: 0.98, green: 0.16, blue: 0.24)
+private let accent = NetflixTheme.accent
 
 private struct Playing: Identifiable {
     let id: String
@@ -279,6 +295,19 @@ private struct Playing: Identifiable {
 struct DownloadsView: View {
     @ObservedObject private var manager = DownloadManager.shared
     @State private var playing: Playing?
+    @State private var query = ""
+    @State private var offlineOnly = false
+    @State private var deleting: DownloadItem?
+    @State private var missing: DownloadItem?
+    @State private var availableSpace: Int64?
+
+    private var visible: [DownloadItem] {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return manager.items.filter {
+            (!offlineOnly || $0.finished) && (text.isEmpty || $0.title.localizedCaseInsensitiveContains(text)
+                || $0.showName?.localizedCaseInsensitiveContains(text) == true)
+        }.sorted { $0.added > $1.added }
+    }
 
     private static let bytes: ByteCountFormatter = {
         let f = ByteCountFormatter()
@@ -287,36 +316,63 @@ struct DownloadsView: View {
     }()
 
     var body: some View {
-        List {
-            Section {
-                ForEach(manager.items.sorted { $0.added > $1.added }) { item in
-                    row(item)
-                        .listRowBackground(Color.black)
-                        .contentShape(Rectangle())
-                        .onTapGesture { tap(item) }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) { manager.delete(id: item.id) } label: {
+        let shown = visible
+        return List {
+            if let error = manager.storageError {
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.primary)
+            }
+            if !manager.items.isEmpty {
+                Section {
+                    Toggle("Ready to play only", isOn: $offlineOnly).tint(accent)
+                } footer: {
+                    Text(footer).font(.footnote).foregroundColor(NetflixTheme.secondary)
+                }
+            }
+            if shown.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "arrow.down.circle").font(.system(size: 44)).foregroundColor(accent)
+                    Text(manager.items.isEmpty ? "No downloads" : "No matching downloads").font(.headline)
+                    if manager.items.isEmpty {
+                        Text("Choose a stream to download it for offline playback.")
+                            .font(.subheadline).foregroundColor(NetflixTheme.secondary)
+                    } else {
+                        Button("Clear filters") { query = ""; offlineOnly = false }
+                    }
+                }.multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 24)
+                    .listRowBackground(Color.black)
+            } else {
+                ForEach(shown) { item in
+                    Button { tap(item) } label: { row(item) }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(item.finished ? "Play offline" : (item.failed ? "Retry download" : "Pause download"))
+                        .listRowBackground(NetflixTheme.surface)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) { deleting = item } label: {
                                 Label("Delete", systemImage: "trash")
                             }
                         }
                 }
-            } footer: {
-                Text(footer).font(.footnote).foregroundColor(.gray)
             }
         }
-        .listStyle(.plain)
+        .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Color.black.ignoresSafeArea())
-        .overlay {
-            if manager.items.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "arrow.down.circle").font(.system(size: 44)).foregroundColor(accent)
-                    Text(manager.storageError ?? "No downloads").foregroundColor(.white)
-                    Text("Downloaded streams play offline.").font(.footnote).foregroundColor(.gray)
-                }
-            }
-        }
         .navigationTitle("Downloads")
+        .searchable(text: $query, prompt: "Title or series")
+        .task(id: manager.storageUsed) { availableSpace = manager.freeSpace }
+        .confirmationDialog("Delete this download?", isPresented: Binding(
+            get: { deleting != nil }, set: { if !$0 { deleting = nil } }
+        ), titleVisibility: .visible, presenting: deleting) { item in
+            Button("Delete", role: .destructive) { manager.delete(id: item.id) }
+        } message: { item in
+            Text(item.viewerID == nil ? "This download is shared across profiles." : item.title)
+        }
+        .alert("Downloaded file missing", isPresented: Binding(
+            get: { missing != nil }, set: { if !$0 { missing = nil } }
+        ), presenting: missing) { item in
+            Button("Download again") { retry(item) }
+            Button("Cancel", role: .cancel) {}
+        }
         .preferredColorScheme(.dark)
         .fullScreenCover(item: $playing) { p in
             Cinema(source: p.source, videoID: p.id, parentID: p.parentID, mediaTitle: p.title, mediaType: p.mediaType ?? "movie", showName: p.showName) {}
@@ -325,7 +381,7 @@ struct DownloadsView: View {
 
     private var footer: String {
         var text = "Using \(Self.bytes.string(fromByteCount: manager.storageUsed))"
-        if let free = manager.freeSpace { text += " · \(Self.bytes.string(fromByteCount: free)) free" }
+        if let free = availableSpace { text += " · \(Self.bytes.string(fromByteCount: free)) free" }
         return text
     }
 
@@ -334,14 +390,20 @@ struct DownloadsView: View {
         case .done:
             if let url = manager.localURL(for: item.id) {
                 playing = Playing(id: item.id, source: Source(name: item.title, url: url), title: item.title, parentID: item.parentID, mediaType: item.mediaType, showName: item.showName)
+            } else {
+                missing = item
             }
         case .failed:
-            manager.download(url: item.remote, id: item.id, title: item.title, poster: item.poster)
+            retry(item)
         case .downloading:
             manager.cancel(id: item.id)
         case .none:
             break
         }
+    }
+
+    private func retry(_ item: DownloadItem) {
+        manager.download(url: item.remote, id: item.id, title: item.title, poster: item.poster)
     }
 
     @ViewBuilder private func row(_ item: DownloadItem) -> some View {
@@ -351,32 +413,37 @@ struct DownloadsView: View {
             .clipShape(RoundedRectangle(cornerRadius: 6))
 
             VStack(alignment: .leading, spacing: 6) {
-                Text(item.title).foregroundColor(.white).lineLimit(2)
+                if let series = item.showName, !series.isEmpty, !item.title.hasPrefix(series) {
+                    Text(series).font(.caption).foregroundColor(NetflixTheme.secondary).lineLimit(1)
+                }
+                Text(item.title).font(.headline).foregroundColor(.white).lineLimit(2)
                 switch item.state {
                 case .done:
-                    Text(Self.bytes.string(fromByteCount: item.bytesWritten)).font(.caption).foregroundColor(.gray)
+                    Text(Self.bytes.string(fromByteCount: item.bytesWritten)).font(.caption).foregroundColor(NetflixTheme.secondary)
                 case .downloading(let p):
                     if item.bytesExpected > 0 {
                         ProgressView(value: p).tint(accent)
                         Text("\(Int(p * 100))% · \(Self.bytes.string(fromByteCount: item.bytesWritten)) of \(Self.bytes.string(fromByteCount: item.bytesExpected))")
-                            .font(.caption).foregroundColor(.gray)
+                            .font(.caption).foregroundColor(NetflixTheme.secondary)
                     } else {
                         HStack {
                             ProgressView().tint(accent).controlSize(.small)
                             Text("\(Self.bytes.string(fromByteCount: item.bytesWritten)) downloaded")
-                                .font(.caption).foregroundColor(.gray)
+                                .font(.caption).foregroundColor(NetflixTheme.secondary)
                         }
                     }
                 case .failed:
-                    Text(item.needsRepair == true ? "Check file ownership · tap to download again" : "Paused or failed · tap to resume").font(.caption).foregroundColor(accent)
+                    Text(item.needsRepair == true ? "File unavailable · tap to download again" :
+                         (item.paused == true ? "Paused · tap to resume" : "Failed · tap to retry"))
+                        .font(.caption.weight(.semibold)).foregroundColor(NetflixTheme.synopsis)
                 case .none:
                     EmptyView()
                 }
             }
             Spacer()
-            Image(systemName: icon(item.state)).foregroundColor(accent)
+            Image(systemName: icon(item.state)).foregroundColor(.white).frame(width: 44, height: 44).accessibilityHidden(true)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 4).contentShape(Rectangle())
     }
 
     private func icon(_ s: DownloadState) -> String {

@@ -22,8 +22,14 @@ struct DownloadRecord: Identifiable, Codable, Equatable {
     var failed = false
     var taskID: Int?
     var added = Date()
+    // Pre-3.0 records were intentionally device-wide. Preserve their original
+    // visibility without assigning somebody else's media to the active viewer.
+    var viewerID: String?
+    var paused: Bool?
 
-    var progress: Double { bytesExpected > 0 ? min(Double(bytesWritten) / Double(bytesExpected), 1) : 0 }
+    func visible(to viewer: String) -> Bool { viewerID == nil || viewerID == viewer }
+
+    var progress: Double { bytesExpected > 0 ? min(Double(max(0, bytesWritten)) / Double(bytesExpected), 1) : 0 }
     var state: DownloadState {
         if finished { return .done }
         if failed { return .failed }
@@ -57,7 +63,16 @@ struct DownloadStorage {
         let input = migrate ? legacy : manifest
         guard fm.fileExists(atPath: input.path) else { return [] }
         var rows = try JSONDecoder().decode([DownloadRecord].self, from: Data(contentsOf: input))
-        guard Set(rows.map(\.id)).count == rows.count else { throw Failure.invalidManifest }
+        // Multiple profiles may independently download the same episode.
+        // A legacy shared record cannot coexist with another copy in one list.
+        var owners = [String: Set<String>]()
+        for row in rows {
+            let viewer = row.viewerID ?? ""
+            guard owners[row.id, default: []].insert(viewer).inserted,
+                  let group = owners[row.id], group.count == 1 || !group.contains("") else {
+                throw Failure.invalidManifest
+            }
+        }
         let counts = Dictionary(grouping: rows.compactMap { $0.fileName?.lowercased() }, by: { $0 })
         for i in rows.indices {
             if migrate {
@@ -91,15 +106,32 @@ struct DownloadStorage {
                 }
             }
             guard rows[i].downloadID != nil else { throw Failure.invalidManifest }
-            if rows[i].finished && local(rows[i]) == nil {
-                rows[i].finished = false
-                rows[i].failed = true
-                rows[i].needsRepair = true
+            if rows[i].finished {
+                if let file = local(rows[i]) {
+                    if rows[i].bytesWritten <= 0,
+                       let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                        rows[i].bytesWritten = Int64(size)
+                    }
+                } else {
+                    rows[i].finished = false
+                    rows[i].failed = true
+                    rows[i].needsRepair = true
+                }
             }
         }
         guard Set(rows.compactMap(\.downloadID)).count == rows.count else { throw Failure.invalidManifest }
         if migrate { try save(rows) }
         return rows
+    }
+
+    // A completed transfer records its size at commit. Progress renders never
+    // need to walk the filesystem, even with hundreds of offline episodes.
+    static func completedBytes(_ rows: [DownloadRecord]) -> Int64 {
+        rows.reduce(0) { count, row in
+            guard row.finished, row.bytesWritten > 0 else { return count }
+            let result = count.addingReportingOverflow(row.bytesWritten)
+            return result.overflow ? Int64.max : result.partialValue
+        }
     }
 
     func save(_ rows: [DownloadRecord]) throws {
@@ -178,6 +210,7 @@ struct DownloadStorage {
             next[i].fileName = relative + "/" + file.lastPathComponent
             next[i].finished = true
             next[i].failed = false
+            next[i].paused = nil
             next[i].needsRepair = nil
             next[i].taskID = nil
             next[i].bytesWritten = staged.size

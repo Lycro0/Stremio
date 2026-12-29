@@ -77,7 +77,8 @@ extension ViewerPrefs {
 
     func remove(_ viewer: Viewer) {
         guard viewer.id != active.id, viewer.id != Viewer.primary,
-              UUID(uuidString: viewer.id) != nil else { return }
+              UUID(uuidString: viewer.id) != nil,
+              !DownloadManager.shared.hasPersonalDownloads(viewer.id) else { return }
         if let key = viewer.pinReference { Self.pins.set(nil, key.uuidString) }
         ViewerPrefs.session(viewer.id).clear()
         UserDefaults.standard.removePersistentDomain(forName: ViewerPrefs.suite(viewer.id))
@@ -213,7 +214,7 @@ struct ViewerPicker: View {
                             .multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
                         grid
                         if edit {
-                            Text("Each profile has separate settings, favourites and sign-in. Device-only libraries keep My List and progress on this phone. Cloud profiles on the same account share history and add-ons. Downloads, servers and parental controls are shared on this device.")
+                            Text("Each profile has separate settings, favourites and sign-in. Device-only libraries keep My List and progress on this phone. Cloud profiles on the same account share history and add-ons. New downloads belong to this profile. Older downloads, servers and parental controls are shared on this device.")
                                 .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                                 .frame(maxWidth: 440)
                         }
@@ -308,7 +309,7 @@ private struct ViewerEditor: View {
                 }
             }
         } footer: {
-            Text("An optional PIN protects opening and editing this profile on this iPhone. Save to apply changes. Shared downloads and servers remain accessible to other profiles.")
+            Text("An optional PIN protects opening and editing this profile on this iPhone. Save to apply changes. Downloads saved before version 3 and media servers remain shared.")
         }
     }
 
@@ -361,7 +362,12 @@ private struct ViewerEditor: View {
                     }.padding(.vertical, 8)
                 }
                 if !isNew && draft.id != Viewer.primary && draft.id != viewers.active.id {
-                    Button("Delete profile", role: .destructive) { removing = true }
+                    if DownloadManager.shared.hasPersonalDownloads(draft.id) {
+                        Text("Open this profile and remove its downloads before deleting the profile.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        Button("Delete profile", role: .destructive) { removing = true }
+                    }
                 }
             }
             .scrollContentBackground(.hidden).background(Color.black.ignoresSafeArea())

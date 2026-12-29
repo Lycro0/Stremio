@@ -80,5 +80,45 @@ struct DownloadSafetyTests {
         let legacyData = try Data(contentsOf: source)
         precondition(legacyData == original && legacy.local(migrated[0]) != nil)
         print("DL-05 PASS")
+
+        let migratedAgain = try legacy.restore()
+        precondition(migratedAgain == migrated && migrated[0].visible(to: "viewer2"))
+        precondition(DownloadStorage.completedBytes(migrated) == 512)
+        print("DL-06 PASS")
+
+        var owners = ["viewer1", "viewer2"].map { viewer in
+            DownloadRecord(id: "same-id", downloadID: UUID(), title: "Same movie",
+                           poster: nil, remote: url, viewerID: viewer)
+        }
+        for i in owners.indices {
+            owners[i].taskID = i + 1
+            let transfer = try store.stage(file(UInt8(i)), uuid: owners[i].downloadID!,
+                                           status: 200, mime: "video/x-matroska", expected: -1)
+            owners = try store.commit(transfer, taskID: i + 1, rows: owners)
+        }
+        let personal = try store.restore()
+        precondition(personal.count == 2)
+        precondition(personal.filter { $0.visible(to: "viewer1") } == [personal[0]])
+        precondition(personal.filter { $0.visible(to: "viewer2") } == [personal[1]])
+        precondition(personal.allSatisfy { !$0.visible(to: "viewer3") })
+        precondition(DownloadStorage.completedBytes(personal) == 1024)
+        precondition(store.local(personal[0]) != store.local(personal[1]))
+        try FileManager.default.removeItem(at: store.local(personal[0])!)
+        let recovered = try store.restore()
+        precondition(recovered[0].needsRepair == true && recovered[1].finished)
+        precondition(DownloadStorage.completedBytes(recovered) == 512)
+        print("DL-07 PASS")
+
+        owners[0].viewerID = "viewer2"
+        try store.save(owners)
+        precondition((try? store.restore()) == nil)
+        owners[0].viewerID = nil
+        try store.save(owners)
+        precondition((try? store.restore()) == nil)
+        owners[0].bytesWritten = .max
+        precondition(DownloadStorage.completedBytes(owners) == Int64.max)
+        owners[0].bytesWritten = -10
+        precondition(owners[0].progress == 0)
+        print("DL-08 PASS")
     }
 }
