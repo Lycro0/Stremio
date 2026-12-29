@@ -9,7 +9,7 @@ swiftc -swift-version 5 -parse-as-library ios/API.swift ios/LibrarySync.swift io
 ./sync-tests
 swiftc -swift-version 5 -parse-as-library ios/API.swift ios/LibrarySync.swift ios/Addon.swift ios/tests/AccountTests.swift -o account-tests
 ./account-tests
-swiftc -swift-version 5 -parse-as-library ios/CaptionText.swift ios/tests/CaptionTests.swift -o caption-tests
+swiftc -swift-version 5 -parse-as-library ios/CaptionText.swift ios/CaptionTimeline.swift ios/tests/CaptionTests.swift -o caption-tests
 ./caption-tests
 swiftc -swift-version 5 -parse-as-library ios/API.swift ios/LibrarySync.swift ios/Addon.swift ios/tests/CatalogTests.swift -o catalog-tests
 ./catalog-tests
@@ -21,7 +21,7 @@ swiftc -swift-version 5 -parse-as-library ios/API.swift ios/LibrarySync.swift io
 ./release-tests
 swiftc -swift-version 5 -parse-as-library ios/API.swift ios/LibrarySync.swift ios/Addon.swift ios/StremioCore/*.swift ios/tests/EpisodeIdentityTests.swift -o episode-tests
 ./episode-tests
-swiftc -swift-version 5 -parse-as-library ios/API.swift ios/LibrarySync.swift ios/Addon.swift ios/tests/SourceTests.swift -o source-tests
+swiftc -swift-version 5 -parse-as-library ios/API.swift ios/LibrarySync.swift ios/Addon.swift ios/StreamRanking.swift ios/ViewerIdentity.swift ios/tests/SourceTests.swift -o source-tests
 ./source-tests
 swiftc -swift-version 5 -parse-as-library ios/PlayerLayoutCoordinator.swift ios/tests/PlayerLayoutTests.swift -o layout-tests
 ./layout-tests
