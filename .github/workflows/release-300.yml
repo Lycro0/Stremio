@@ -20,7 +20,7 @@ jobs:
       CARGO_PROFILE_RELEASE_LTO: "off"
       CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           submodules: true
           persist-credentials: false
@@ -110,7 +110,7 @@ jobs:
       - name: Observe desktop launch on hosted Windows (requires OpenGL)
         shell: pwsh
         run: ./scripts/windows_desktop_smoke.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: desktop-smoke
@@ -134,7 +134,7 @@ jobs:
       - name: Validate installer and upgrade over the previous stable version
         shell: pwsh
         run: ./scripts/windows_upgrade.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-installer
           if-no-files-found: error
@@ -149,7 +149,7 @@ jobs:
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - run: xcodebuild -version
@@ -176,7 +176,7 @@ jobs:
           test "$(plutil -extract CFBundleIdentifier raw "$plist")" = "net.lycro.stremiooled"
           test "$(plutil -extract CFBundleVersion raw "$plist")" = "40"
           mv stremio.ipa Stremio-3.0.0.ipa
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: iphone
           path: Stremio-3.0.0.ipa
@@ -184,16 +184,16 @@ jobs:
 
   simulator:
     name: iPhone Simulator
-    runs-on: macos-26-intel
+    runs-on: macos-26
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Build and launch on iOS Simulator
         run: bash scripts/ios_simulator.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: simulator-smoke
@@ -204,10 +204,10 @@ jobs:
     needs: [windows, iphone]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: windows-installer
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: iphone
       - name: Validate both unsigned builds without publishing
@@ -223,7 +223,7 @@ jobs:
           unzip -p "$zip" stremio-installer.exe | cmp - "$exe"
           sha256sum "$exe" "$zip" "$ipa" | tee SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: checksums
           path: SHA256SUMS.txt

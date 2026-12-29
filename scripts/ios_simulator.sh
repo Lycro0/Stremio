@@ -4,11 +4,18 @@
 set -euo pipefail
 mkdir -p smoke
 xcodebuild -version
-command -v xcodegen >/dev/null || brew install xcodegen
 if ! xcrun -sdk iphonesimulator metal --version >/dev/null 2>&1; then
   xcodebuild -downloadComponent MetalToolchain
 fi
-xcodegen generate --spec ios/project.yml
+# Destination matching happens before command-line overrides are applied.
+# Build a clean copy so a Simulator request can never alter the IPA target.
+work="$RUNNER_TEMP/simulator"
+mkdir -p "$work"
+cp -R ios "$work/"
+sed -e 's/SUPPORTED_PLATFORMS: iphoneos/SUPPORTED_PLATFORMS: iphonesimulator/' \
+    -e 's/SDKROOT: iphoneos/SDKROOT: iphonesimulator/' \
+    -e "s/ARCHS: arm64/ARCHS: $(uname -m)/" ios/project.yml > "$work/ios/project.yml"
+bash scripts/xcodegen.sh generate --spec "$work/ios/project.yml"
 device=$(xcrun simctl list devices available -j | python3 -c '
 import json, sys
 devices = json.load(sys.stdin)["devices"]
@@ -17,10 +24,10 @@ phones = [p for runtime, entries in devices.items() if "iOS" in runtime
 print(next((p for p in phones if p["name"] == "iPhone 16"), phones[0])["udid"])')
 xcrun simctl boot "$device"
 trap 'xcrun simctl shutdown "$device" || true' EXIT
-xcodebuild -quiet -project ios/StremioOLED.xcodeproj -scheme StremioOLED -configuration Debug \
-  -sdk iphonesimulator -destination "generic/platform=iOS Simulator" \
+xcodebuild -quiet -project "$work/ios/StremioOLED.xcodeproj" -scheme StremioOLED -configuration Debug \
+  -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device" \
   -derivedDataPath build-sim -skipPackagePluginValidation -skipMacroValidation \
-  SUPPORTED_PLATFORMS=iphonesimulator ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=NO \
+  ONLY_ACTIVE_ARCH=YES \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" build-sim/Build/Products/Debug-iphonesimulator/StremioOLED.app
@@ -37,6 +44,7 @@ capture profiles
 capture home -StremioHome
 capture offline -StremioHome -StremioFixtures
 capture search -StremioSearch
+capture clips -StremioClips -StremioFixtures
 capture library -StremioLibrary
 xcrun simctl ui "$device" content_size accessibility-large
 capture accessible -StremioHome -StremioFixtures
