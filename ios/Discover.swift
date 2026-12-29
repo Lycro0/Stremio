@@ -2,7 +2,7 @@ import SwiftUI
 
 // Discover: browse add-on catalogs by type, catalog and genre, like the official app.
 
-fileprivate let discoverAccent = Color(red:207.0/255, green:16.0/255, blue:43.0/255)
+fileprivate let discoverAccent = NetflixTheme.accent
 
 fileprivate struct DiscoverCatalog: Identifiable, Hashable {
     let addonName: String
@@ -45,9 +45,7 @@ fileprivate func discoverTypeName(_ type: String) -> String {
 }
 
 fileprivate func discoverNumber(_ value: Any?) -> Double {
-    if let n = value as? NSNumber { return n.doubleValue }
-    if let s = value as? String { return Double(s.trimmingCharacters(in:.whitespaces)) ?? 0 }
-    return 0
+    WatchValues.number(value)
 }
 
 /// A catalog meta plus the fields Discover filters and sorts on.
@@ -63,7 +61,7 @@ fileprivate struct DiscoverMeta: Identifiable {
         self.title = title
         self.order = order
         let rating = discoverNumber(obj["imdbRating"])
-        self.rating = rating > 0 ? rating : nil
+        self.rating = rating > 0 && rating <= 10 ? rating : nil
         var found: Int?
         for key in ["year", "releaseInfo", "released"] {
             if let n = obj[key] as? NSNumber, n.intValue > 1800 { found = n.intValue; break }
@@ -155,9 +153,7 @@ struct DiscoverView: View {
         }
         return Addon.Catalog.interleave(lanes)
     }
-    private var manifestKey: String {
-        profile.installed.map { $0.id.uuidString }.joined()
-    }
+    private var manifestKey: [[String]] { profile.installed.map(\.catalogRevision) }
     private var columns: [GridItem] {
         Array(repeating:GridItem(.flexible(), spacing:8), count:min(max(columnCount, 3), 5))
     }
@@ -218,6 +214,9 @@ struct DiscoverView: View {
                     }
                     if loading || loadingCatalogs {
                         ProgressView().tint(discoverAccent).frame(maxWidth:.infinity).padding()
+                    } else if visible.isEmpty && !titles.isEmpty && message.isEmpty {
+                        Text("No matches. Clear filters or try another collection.").foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity).padding()
                     } else if !message.isEmpty {
                         Text(message).foregroundStyle(.secondary).frame(maxWidth:.infinity).padding()
                     }
@@ -259,9 +258,7 @@ struct DiscoverView: View {
                 }
                 .padding(.horizontal)
             }
-            if showFilters || type == "mixed" || current != nil {
-                collectionMenus
-            }
+            collectionMenus
             if showFilters {
                 filterChips
             }
@@ -320,6 +317,7 @@ struct DiscoverView: View {
                     }
                 } label: {
                     Image(systemName:"arrow.up.arrow.down.circle").font(.title3).foregroundStyle(.white)
+                        .frame(width: 44, height: 44).accessibilityLabel("Sort and grid size")
                 }
             }
             .padding(.horizontal)
@@ -375,7 +373,7 @@ struct DiscoverView: View {
 
     /// Filters can hide a whole page; keep fetching (bounded) so the grid isn't empty.
     private func fillIfNeeded() async {
-        guard visible.count < 3 * columnCount, hasMore, !loading, !loadingCatalogs, autoFill < 6 else { return }
+        guard visible.count < 3 * min(5, max(3, columnCount)), hasMore, !loading, !loadingCatalogs, autoFill < 6 else { return }
         autoFill += 1
         await loadPage()
     }
@@ -395,7 +393,9 @@ struct DiscoverView: View {
         }
         // The account provides an instant snapshot. Refresh the configurable
         // Trakt manifests in parallel without waiting on subtitle/stream hosts.
+        var seenSnapshot = Set<String>()
         let snapshot = installed.flatMap { DiscoverCatalog.feeds(for:$0, catalogs:$0.catalogs) }
+            .filter { seenSnapshot.insert($0.id).inserted }
         if catalogs.isEmpty { catalogs = snapshot }
         let found = await withTaskGroup(of:(Int,[DiscoverCatalog]).self) { group -> [DiscoverCatalog] in
             for (index, addon) in installed.enumerated() {
@@ -477,7 +477,9 @@ struct DiscoverView: View {
             }
         }
         hasMore = selectedFeeds.contains { !ended.contains($0.id) } && titles.count > base
-        message = titles.isEmpty ? (failed > 0 ? "Some collections couldn’t load. Pull down to retry." : "Nothing here yet.") : ""
+        if failed > 0 { message = "Some collections couldn’t load. Pull down to retry." }
+        else if titles.isEmpty { message = "Nothing here yet." }
+        else { message = "" }
         if hasMore { await fillIfNeeded() }
     }
 }
@@ -512,7 +514,9 @@ fileprivate struct DiscoverChip: View {
             Text(text).font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 16).padding(.vertical, 8)
                 .foregroundStyle(selected ? Color.white : Color.white.opacity(0.7))
-                .background(Capsule().fill(selected ? discoverAccent : Color(white:0.12)))
+                .background(Capsule().fill(selected ? discoverAccent : NetflixTheme.card))
+                .frame(minHeight: 44).contentShape(Rectangle())
+                .accessibilityAddTraits(selected ? .isSelected : [])
         }
         .buttonStyle(.plain)
     }

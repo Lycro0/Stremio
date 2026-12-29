@@ -10,6 +10,9 @@ fileprivate struct HomeResume: Identifiable {
     var label: String
     var targetID: String?
     var checked = false
+    var thumbnail: URL?
+    var episodeName = ""
+    var remaining = ""
     var canOpen: Bool { title.type != "series" || targetID != nil }
     let raw: API.Object
     let upNext: Bool          // finished the last episode of a series: next one is up
@@ -27,6 +30,7 @@ fileprivate struct HomeResume: Identifiable {
             flagged: HomeResume.number(state["flaggedWatched"]) > 0,
             local: ViewerPrefs.current.object(forKey: "watched." + video) as? Bool)
         guard offset > 0 || (completed && title.type == "series" && !video.isEmpty && video != title.id) else { return nil }
+        if duration > offset && offset > 0 { remaining = WatchValues.remaining(milliseconds: duration - offset) }
         self.title = title
         raw = obj
         upNext = title.type == "series" && offset <= 0 && !video.isEmpty && video != title.id
@@ -78,21 +82,34 @@ fileprivate struct HomeAdded: Identifiable {
 fileprivate enum HomeLoader {
     @MainActor static func destination(_ profile: Profile) -> ViewerLibrary? { profile.viewerLibrary }
 
-    static func library(_ token: ViewerLibrary) async -> [API.Object] {
-        return (try? await token.items()) ?? []
+    struct LibrarySnapshot {
+        let resume: [HomeResume]
+        let added: [HomeAdded]
+        let saved: Set<String>
+    }
+
+    static func library(_ token: ViewerLibrary) async -> LibrarySnapshot? {
+        guard let items = try? await token.items(), !Task.isCancelled else { return nil }
+        let saved = Set(items.filter { $0["temp"] as? Bool != true && $0["removed"] as? Bool != true }
+            .compactMap { ($0["_id"] ?? $0["id"]) as? String })
+        return LibrarySnapshot(resume: resume(items), added: recentlyAdded(items), saved: saved)
     }
 
     static func resume(_ items: [API.Object]) -> [HomeResume] {
-        items.compactMap(HomeResume.init).sorted { $0.watched > $1.watched }
+        var seen = Set<String>()
+        return items.compactMap(HomeResume.init).sorted { $0.watched > $1.watched }
+            .filter { seen.insert($0.id).inserted }
     }
 
     static func recentlyAdded(_ items: [API.Object]) -> [HomeAdded] {
-        items.compactMap { obj -> HomeAdded? in
+        var seen = Set<String>()
+        return items.compactMap { obj -> HomeAdded? in
             guard obj["temp"] as? Bool != true, obj["removed"] as? Bool != true, let title = Title(obj) else { return nil }
             let stamp = obj["_ctime"] as? String ?? obj["_mtime"] as? String ?? ""
             return HomeAdded(title: title, added: HomeResume.date(stamp) ?? .distantPast)
         }
         .sorted { $0.added > $1.added }
+        .filter { seen.insert($0.id).inserted }
         .prefix(20).map { $0 }
     }
 
@@ -100,16 +117,6 @@ fileprivate enum HomeLoader {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return f.string(from: Date())
-    }
-
-    /// Mark the item's current video watched (same fields Player uses when flagging).
-    static func markWatched(_ item: HomeResume, token: ViewerLibrary) async {
-        try? await token.mutate(LibraryMutation(id:item.id,name:item.title.name,type:item.title.type,action:.watched(true)))
-    }
-
-    /// Drop from Continue Watching: reset the resume point (and the series cursor).
-    static func dismiss(_ item: HomeResume, token: ViewerLibrary) async {
-        try? await token.mutate(LibraryMutation(id:item.id,name:item.title.name,type:item.title.type,action:.dismissResume))
     }
 
     static func rowID(_ key: String) -> String {
@@ -161,12 +168,22 @@ fileprivate struct HomeMeta {
     var background: URL?
     var logo: URL?
     var year = ""
+    var synopsis = ""
+    var runtime = ""
+    var certification = ""
+    var seasonCount = 0
     var genres = [String]()
 
     init(_ meta: API.Object) {
         func url(_ key: String) -> URL? {
             guard let raw = meta[key] as? String, let value = URL(string: raw), value.scheme == "https" else { return nil }
             return value
+        }
+        synopsis = (meta["description"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        runtime = meta["runtime"] as? String ?? ""
+        certification = (meta["certification"] ?? meta["ageRating"]) as? String ?? ""
+        if let videos = meta["videos"] as? [API.Object] {
+            seasonCount = Set(videos.compactMap { $0["season"] as? Int }.filter { $0 > 0 }).count
         }
         poster = url("poster")
         background = url("background")
@@ -207,7 +224,7 @@ extension HomeLoader {
             if Task.isCancelled { return nil }
             guard let item = try? await StremioServices.client.metadata(title, manifest: manifest) else { continue }
             let parsed = HomeMeta(item.raw)
-            if parsed.background == nil && parsed.genres.isEmpty && parsed.logo == nil { continue }
+            if parsed.background == nil && parsed.poster == nil && parsed.genres.isEmpty && parsed.logo == nil && parsed.synopsis.isEmpty { continue }
             return parsed
         }
         return nil
@@ -262,17 +279,16 @@ struct HomeView: View {
     @State private var added = [HomeAdded]()
     @ObservedObject private var downloads = DownloadManager.shared
     @State private var rows = [HomeRow]()
-    @State private var loading = false
+    @State private var loading = true
     @State private var heroMeta = [String: HomeMeta]()
     @State private var heroIndex = 0
-    @State private var heroTouched = Date()
+    @State private var mutationFailed = false
+    @State private var savingResume = Set<String>()
+    @Environment(\.accessibilityReduceTransparency) private var opaque
     @State private var because: (source: Title, titles: [Title])?
     @State private var editing = false
     @AppStorage("home.rows") private var layoutJSON = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    private let heroTimer = Timer.publish(every: 9, on: .main, in: .common).autoconnect()
-
     @EnvironmentObject private var shell: AppShellState
     @Environment(\.displayScale) private var scale
     @State private var path = NavigationPath()
@@ -297,9 +313,8 @@ struct HomeView: View {
             .sheet(isPresented: $editing, onDismiss: { Task { await reload() } }) {
                 HomeEditSheet(entries: allSections.map { ($0, label($0)) }, layoutJSON: $layoutJSON)
             }
-            .onReceive(heroTimer) { _ in
-                guard shell.tab == 0, shell.detailDepth == 0, path.isEmpty, !activity, !pickingGenre, !reduceMotion, !voiceOver, !editing, !choosingProfile, heroItems.count > 1, Date().timeIntervalSince(heroTouched) >= 5 else { return }
-                withAnimation(.easeInOut(duration: 0.5)) { heroIndex = (heroIndex + 1) % heroItems.count }
+            .alert("Couldn’t confirm this change. Pull down to refresh.", isPresented: $mutationFailed) {
+                Button("OK") {}
             }
             .navigationDestination(for: HomePlay.self) { Detail(title: $0.title, openSources: $0.open, episodeID: $0.targetID) }
             .navigationDestination(for: Title.self) { Detail(title: $0) }
@@ -309,15 +324,13 @@ struct HomeView: View {
                 await reload()
                 refreshGenre += 1
             }
-            .task(id: heroItems.map(\.id)) { await loadHeroMeta() }
+            .task(id: heroItems.map(\.catalogIdentity)) { await loadHeroMeta() }
             .onChange(of: profile.library) { titles in
                 if !DemoCatalog.enabled { saved = Set(titles.map(\.id)) }
             }
             .task(id: installationKey) { await reload() }
             .onChange(of: selection) { _ in
                 heroIndex = 0
-                heroTouched = Date()
-
             }
             .onAppear {
                 if layoutJSON.contains("https:") {
@@ -331,14 +344,14 @@ struct HomeView: View {
         let items = heroItems
         guard items.indices.contains(heroIndex), visibleSections.contains(HomeSection.hero) else { return nil }
         let title = items[heroIndex]
-        return heroMeta[title.id]?.poster ?? title.poster ?? heroMeta[title.id]?.background
+        return heroMeta[title.catalogIdentity]?.poster ?? title.poster ?? heroMeta[title.catalogIdentity]?.background
     }
 
     private var feed: some View {
         ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 0) {
-                    Color.clear.frame(height: 102).id("top")
+                    Color.clear.frame(height: 104).id("top")
                         .onGeometryChange(for: Int.self) { geo in
                             Int(-geo.frame(in: .named("feed")).minY / 16)
                         } action: { step in
@@ -348,9 +361,9 @@ struct HomeView: View {
                         }
                     LazyVStack(alignment: .leading, spacing: CinemaLayout.shelfGap) {
                         ForEach(visibleSections, id: \.self) { id in section(id) }
-                        if filtering || (loading && rows.isEmpty) {
+                        if (filtering && filtered.isEmpty) || (loading && rows.isEmpty) {
                             PosterSkeleton().aspectRatio(0.8, contentMode: .fit).padding(.horizontal, gutter)
-                        } else if !loading && currentRows.allSatisfy({ $0.titles.filter(matches).isEmpty }) {
+                        } else if !loading && !filtering && currentRows.allSatisfy({ $0.titles.filter(matches).isEmpty }) {
                             Text("No titles here. Try another category or pull down to retry.")
                                 .foregroundColor(NetflixTheme.secondary).padding()
                         }
@@ -382,8 +395,12 @@ struct HomeView: View {
                 if !collapsed { categories.transition(.move(edge: .top).combined(with: .opacity)) }
             }
             .background {
-                NetflixTheme.canvas.opacity(0.8).background(.ultraThinMaterial)
-                    .opacity(min(1, Double(max(0, scrollStep)) / 5)).ignoresSafeArea(edges: .top)
+                if opaque {
+                    NetflixTheme.canvas.ignoresSafeArea(edges: .top)
+                } else {
+                    NetflixTheme.canvas.opacity(0.8).background(.ultraThinMaterial)
+                        .opacity(min(1, Double(max(0, scrollStep)) / 5)).ignoresSafeArea(edges: .top)
+                }
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: collapsed)
         }
@@ -407,26 +424,23 @@ struct HomeView: View {
         guard let genre else { return }
         filtering = true
         let jobs = rows.filter { $0.catalog.genres.contains(genre) && !layout.hidden.contains($0.id) }
-        await withTaskGroup(of: (Int, HomeRow).self) { group in
-            for (index, row) in jobs.enumerated() {
-                group.addTask {
-                    var result = row
-                    let request = CatalogRequest(manifest: row.manifest, catalog: row.catalog, genre: genre)
-                    let titles = try? await StremioServices.client.titles(request)
-                    result.titles = Array((titles ?? []).prefix(20))
-                    result.loaded = true
-                    result.failed = titles == nil
-                    return (index, result)
-                }
-            }
-            var result = [Int: HomeRow]()
-            for await (i, row) in group {
-                guard !Task.isCancelled else { return }
-                result[i] = row
-                filtered = result.keys.sorted().compactMap { result[$0] }
-                filtering = filtered.isEmpty
-            }
+        filtered = jobs.map { row in
+            var slot = row
+            slot.loaded = false
+            slot.failed = false
+            slot.titles = []
+            return slot
         }
+        await Browse.load(jobs, fetch: { row -> [Title]? in
+            let request = CatalogRequest(manifest: row.manifest, catalog: row.catalog, genre: genre)
+            guard let titles = try? await StremioServices.client.titles(request) else { return nil }
+            return Array(titles.prefix(20))
+        }, receive: { row, titles in
+            guard self.genre == genre, let index = filtered.firstIndex(where: { $0.id == row.id }) else { return }
+            filtered[index].titles = titles ?? []
+            filtered[index].loaded = true
+            filtered[index].failed = titles == nil
+        })
         if !Task.isCancelled { filtering = false }
     }
 
@@ -447,11 +461,10 @@ struct HomeView: View {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             action()
         } label: {
-            Text(label).font(CinemaType.chip).foregroundColor(.white)
+            Text(label).font(CinemaType.chip).foregroundColor(active ? .black : .white)
                 .padding(.horizontal, 14).frame(height: CinemaLayout.chipHeight)
-                .background(NetflixTheme.input.opacity(0.94), in: Capsule())
-                .overlay(Capsule().strokeBorder(active ? homeAccent : NetflixTheme.hairline, lineWidth: 1))
-                .frame(height: 44)
+                .background(active ? Color.white : NetflixTheme.card, in: Capsule())
+                .frame(height: 44).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
     }
 
@@ -460,6 +473,10 @@ struct HomeView: View {
     private var categories: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                chip("All", active: selection == "All" && genre == nil) {
+                    genre = nil
+                    selection = "All"
+                }
                 ForEach(["Series", "Movies"], id: \.self) { name in
                     chip(name == "Series" ? "Shows" : name, active: selection == name) {
                         selection = selection == name ? "All" : name
@@ -510,18 +527,17 @@ struct HomeView: View {
 
     private var allSections: [String] {
         let known = (genre == nil ? HomeSection.fixed : [HomeSection.hero]) + currentRows.map(\.id)
-        let set = Set(known)
-        var result = [String]()
-        for id in layout.order where set.contains(id) && !result.contains(id) { result.append(id) }
-        for id in known where !result.contains(id) { result.append(id) }
-        return result
+        var remaining = Set(known)
+        let ordered = layout.order.filter { remaining.remove($0) != nil }
+        return ordered + known.filter { remaining.remove($0) != nil }
     }
 
     private var visibleSections: [String] {
         let hidden = Set(layout.hidden)
+        let indexed = Dictionary(currentRows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         return allSections.filter { id in
             if hidden.contains(id) { return false }
-            if let row = currentRows.first(where: { $0.id == id }) {
+            if let row = indexed[id] {
                 return matchesRow(row) && (!row.loaded || !row.titles.isEmpty || row.failed || row.trakt)
             }
             if selection == "Trakt" { return false }
@@ -548,7 +564,7 @@ struct HomeView: View {
         switch id {
         case HomeSection.hero:
             if !heroItems.isEmpty { heroCarousel.transition(.opacity) }
-            else if currentRows.contains(where: { !$0.loaded && matchesRow($0) }) {
+            else if currentRows.contains(where: { !$0.loaded && !layout.hidden.contains($0.id) && matchesRow($0) }) {
                 PosterSkeleton().aspectRatio(0.8, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: CinemaLayout.hero))
                     .frame(maxWidth: 430).frame(maxWidth: .infinity).padding(.horizontal, gutter)
@@ -569,7 +585,7 @@ struct HomeView: View {
         for row in currentRows where !hidden.contains(row.id) && matchesRow(row) {
             guard row.loaded else { return [] }
             var seen = Set<String>()
-            let titles = row.titles.filter { matches($0) && seen.insert($0.id).inserted }
+            let titles = row.titles.filter { matches($0) && seen.insert($0.catalogIdentity).inserted }
             if !titles.isEmpty { return Array(titles.prefix(5)) }
         }
         return []
@@ -577,23 +593,43 @@ struct HomeView: View {
 
     private var heroCarousel: some View {
         let items = heroItems
-        return Color.clear.aspectRatio(0.8, contentMode: .fit)
-            .overlay {
-                TabView(selection: $heroIndex) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { index, title in
-                        HomeHeroCard(title: title, meta: heroMeta[title.id], saved: $saved).tag(index)
+        return VStack(spacing: 12) {
+            Color.clear.aspectRatio(0.8, contentMode: .fit)
+                .overlay {
+                    TabView(selection: $heroIndex) {
+                        ForEach(Array(items.enumerated()), id: \.element.catalogIdentity) { index, title in
+                            HomeHeroCard(title: title, meta: heroMeta[title.catalogIdentity],
+                                         resume: resume.first { $0.title.catalogIdentity == title.catalogIdentity && !$0.upNext },
+                                         saved: $saved)
+                                .tag(index)
+                        }
+                    }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
+                }
+                .clipShape(RoundedRectangle(cornerRadius: CinemaLayout.hero, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: CinemaLayout.hero, style: .continuous)
+                    .strokeBorder(NetflixTheme.hairline, lineWidth: 1))
+                .frame(maxWidth: 430).frame(maxWidth: .infinity)
+            if items.count > 1 {
+                HStack(spacing: 6) {
+                    ForEach(items.indices, id: \.self) { position in
+                        Capsule().fill(position == heroIndex ? homeAccent : NetflixTheme.track)
+                            .frame(width: position == heroIndex ? 24 : 6, height: 6)
                     }
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: heroIndex)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Featured title")
+                .accessibilityValue("\(heroIndex + 1) of \(items.count)")
+                .accessibilityAdjustableAction { direction in
+                    if direction == .increment { heroIndex = min(items.count - 1, heroIndex + 1) }
+                    if direction == .decrement { heroIndex = max(0, heroIndex - 1) }
+                }
             }
-            .clipShape(RoundedRectangle(cornerRadius: CinemaLayout.hero, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: CinemaLayout.hero, style: .continuous).strokeBorder(NetflixTheme.hairline, lineWidth: 1))
-            .frame(maxWidth: 430).frame(maxWidth: .infinity)
-            .billboardStretch(reduceMotion: reduceMotion)
-            .padding(.horizontal, gutter)
-            .onChange(of: items.map(\.id)) { _ in heroIndex = 0 }
-            .onAppear { if !items.indices.contains(heroIndex) { heroIndex = 0 } }
-            .onChange(of: heroIndex) { _ in heroTouched = Date() }
+        }
+        .padding(.horizontal, gutter)
+        .onChange(of: items.map(\.catalogIdentity)) { _ in heroIndex = 0 }
+        .onAppear { if !items.indices.contains(heroIndex) { heroIndex = 0 } }
     }
 
     private func becauseRow(_ source: Title, _ titles: [Title]) -> some View {
@@ -601,7 +637,7 @@ struct HomeView: View {
             Text("Because You Watched \(source.name)").font(CinemaType.shelf).tracking(-0.3).lineLimit(1).padding(.horizontal, gutter)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 8) {
-                    ForEach(titles) { title in
+                    ForEach(titles, id: \.catalogIdentity) { title in
                         TitleLink(title: title) { HomePosterCard(title: title) }.buttonStyle(.plain)
                     }
                 }.padding(.horizontal, gutter)
@@ -639,6 +675,8 @@ struct HomeView: View {
         }
         var result = item
         result.checked = true
+        result.thumbnail = candidate.thumbnail
+        result.episodeName = candidate.name
         result.targetID = candidate.isAvailable ? candidate.id : nil
         if let air = candidate.releaseDate, !candidate.isAvailable {
             result.label = air.formatted(date: .abbreviated, time: .omitted)
@@ -660,7 +698,8 @@ struct HomeView: View {
                             }.buttonStyle(.plain)
                             HStack(spacing: 0) {
                                 TitleLink(title: item.title) {
-                                    Image(systemName: "info.circle").frame(width: 52, height: 44)
+                                    Label("Details", systemImage: "info.circle").font(.footnote)
+                                        .frame(maxWidth: .infinity, minHeight: 44)
                                 }.accessibilityLabel("Details for " + item.title.name)
                                 Menu {
                                     Button(item.canOpen ? "View Sources" : "Choose episode") {
@@ -672,7 +711,10 @@ struct HomeView: View {
                                     Image(systemName: "ellipsis").frame(width: 58, height: 44)
                                 }.accessibilityLabel("More options for " + item.title.name)
                             }.foregroundColor(.white).background(NetflixTheme.sheet)
-                        }.clipShape(RoundedRectangle(cornerRadius: CinemaLayout.poster))
+                        }.frame(width: 224)
+                        .background(NetflixTheme.sheet)
+                        .disabled(savingResume.contains(item.id))
+                        .clipShape(RoundedRectangle(cornerRadius: CinemaLayout.poster))
                         .task(id: generation) { await resolveResume(item, token: generation) }
                     }
                 }.padding(.horizontal, gutter)
@@ -724,19 +766,32 @@ struct HomeView: View {
     private func act(_ item: HomeResume, watched: Bool) {
         if DemoCatalog.enabled { resume.removeAll { $0.id == item.id }; return }
         guard let token = HomeLoader.destination(profile) else { return }
-        withAnimation { resume.removeAll { $0.id == item.id } }
-        Task {
-            if watched { await HomeLoader.markWatched(item, token: token) }
-            else { await HomeLoader.dismiss(item, token: token) }
-            await profile.refresh()
+        guard savingResume.insert(item.id).inserted else { return }
+        let viewer = viewers.active.id
+        Task { @MainActor in
+            defer { savingResume.remove(item.id) }
+            let action: LibraryMutation.Action = watched ? .watched(true) : .dismissResume
+            do {
+                try await token.mutate(LibraryMutation(id: item.id, name: item.title.name,
+                                                       type: item.title.type, action: action))
+                guard viewer == viewers.active.id else { return }
+                if watched, let id = item.targetID ?? (item.title.type == "movie" ? item.title.id : nil) {
+                    ViewerPrefs.current.set(true, forKey: "watched." + id)
+                    ViewerPrefs.current.removeObject(forKey: "resume." + id)
+                }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                    resume.removeAll { $0.id == item.id && $0.watched == item.watched }
+                }
+                await profile.refresh()
+            } catch { mutationFailed = true }
         }
     }
 
     private func catalogRow(_ row: HomeRow) -> some View {
         let titles = row.titles.filter(matches)
-        let ranked = titles.count >= 10 && (DemoCatalog.enabled || row.catalog.key == "top" ||
-            ["popular", "trending", "top 10"].contains(where: { row.catalog.name.lowercased().contains($0) }))
-        let heading = ranked ? "Top 10 · " + row.heading + " · " + row.addon : row.heading
+        let ranked = titles.count >= 10 && genre == nil && selection == "All"
+            && Browse.isChart(name: row.catalog.name, key: row.catalog.key)
+        let heading = row.heading
         let position = currentRows.firstIndex(where: { $0.id == row.id }) ?? 0
         let nextPosters: [URL] = currentRows.dropFirst(position + 1).prefix(2).flatMap { $0.titles.prefix(4).compactMap(\.poster) }
         let cards = Array(titles.prefix(ranked ? 10 : titles.count).enumerated())
@@ -760,7 +815,7 @@ struct HomeView: View {
                     } else if row.titles.isEmpty {
                         Text(row.failed ? "Couldn’t load this collection. Pull down to retry." : "This collection is empty.").font(.subheadline).foregroundStyle(.secondary).frame(height: 40)
                     }
-                    ForEach(cards, id: \.offset) { index, title in
+                    ForEach(cards, id: \.element.catalogIdentity) { index, title in
                         TitleLink(title: title) {
                             HStack(alignment: .bottom, spacing: -9) {
                                 if ranked {
@@ -790,6 +845,7 @@ struct HomeView: View {
     @MainActor private func reload() async {
         #if targetEnvironment(simulator)
         if DemoCatalog.enabled {
+            loading = false
             rows = [HomeRow(id: "demo", addon: "Offline", catalog: DemoCatalog.catalog,
                             manifest: DemoCatalog.manifest, titles: DemoCatalog.titles, loaded: true)]
             resume = HomeLoader.resume(DemoCatalog.library)
@@ -803,19 +859,21 @@ struct HomeView: View {
         defer { if token == generation { loading = false } }
         let installed = profile.installed
         async let updates = HomeLoader.updates(installed)
-        var recent: Title?
-        if let auth = HomeLoader.destination(profile) {
-            let items = await HomeLoader.library(auth)
-            guard token == generation, !Task.isCancelled else { return }
-            resume = HomeLoader.resume(items)
-            added = HomeLoader.recentlyAdded(items)
-            saved = Set(items.filter { $0["temp"] as? Bool != true && $0["removed"] as? Bool != true }
-                .compactMap { ($0["_id"] ?? $0["id"]) as? String })
-            recent = resume.first?.title ?? added.first?.title
-        } else { resume = []; added = []; because = nil; saved = [] }
-        // Display the cached manifests first and only request newly discovered rows again.
+        // A slow library provider must never block first artwork.
         let initial = HomeLoader.rows(profile)
-        await display(initial, token: token, newOnly: false)
+        async let browse: Void = display(initial, token: token, newOnly: false)
+        if let auth = HomeLoader.destination(profile) {
+            let snapshot = await HomeLoader.library(auth)
+            guard token == generation, !Task.isCancelled else { return }
+            if let snapshot {
+                resume = snapshot.resume
+                added = snapshot.added
+                saved = snapshot.saved
+            } else {
+                saved = Set(profile.library.map(\.id))
+            }
+        } else { resume = []; added = []; because = nil; saved = [] }
+        await browse
         let latest = await updates
         guard token == generation, !Task.isCancelled else { return }
         if !latest.isEmpty {
@@ -824,14 +882,15 @@ struct HomeView: View {
         }
         guard token == generation, !Task.isCancelled else { return }
         if selection == "Trakt" && !rows.contains(where: \.trakt) { selection = "All" }
-        await loadBecause(recent, token: token)
+        await loadBecause(resume.first?.title, token: token)
     }
 
     @MainActor private func display(_ fresh: [HomeRow], token: Int, newOnly: Bool) async {
         guard token == generation, !Task.isCancelled else { return }
         var next = fresh
+        let oldRows = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for i in next.indices {
-            if let old = rows.first(where: { $0.id == next[i].id }), old.loaded {
+            if let old = oldRows[next[i].id], old.loaded {
                 next[i].titles = old.titles
                 next[i].loaded = true
                 next[i].failed = old.failed
@@ -840,32 +899,30 @@ struct HomeView: View {
         rows = next
         let hidden = Set(layout.hidden)
         let jobs = next.filter { !hidden.contains($0.id) && (!newOnly || !$0.loaded) }
-        await withTaskGroup(of: (String, [Title]?).self) { group in
-            for row in jobs {
-                group.addTask {
-                    let titles = try? await StremioServices.client.titles(CatalogRequest(manifest: row.manifest, catalog: row.catalog))
-                    return (row.id, titles.map { Array($0.prefix(20)) })
-                }
-            }
-            for await (id, titles) in group {
-                guard token == generation, !Task.isCancelled else { group.cancelAll(); return }
-                if let index = rows.firstIndex(where: { $0.id == id }) {
-                    if let titles { rows[index].titles = titles }
-                    rows[index].failed = titles == nil
-                    rows[index].loaded = true
-                }
-            }
-        }
+        let positions = Dictionary(next.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+        await Browse.load(jobs, fetch: { row -> [Title]? in
+            let request = CatalogRequest(manifest: row.manifest, catalog: row.catalog)
+            guard let titles = try? await StremioServices.client.titles(request) else { return nil }
+            return Array(titles.prefix(20))
+        }, receive: { row, titles in
+            guard token == generation, let index = positions[row.id],
+                  rows.indices.contains(index), rows[index].id == row.id else { return }
+            if let titles { rows[index].titles = titles }
+            rows[index].failed = titles == nil
+            rows[index].loaded = true
+        })
     }
 
     /// Fetch meta (backdrop, logo, year, genres) for the hero items concurrently.
     @MainActor private func loadHeroMeta() async {
         let items = heroItems
         if heroIndex >= max(items.count, 1) { heroIndex = 0 }
-        let jobs = items.filter { heroMeta[$0.id] == nil }.map { ($0, HomeLoader.metaProviders(profile, $0)) }
+        let active = Set(items.map(\.catalogIdentity))
+        heroMeta = heroMeta.filter { active.contains($0.key) }
+        let jobs = items.filter { heroMeta[$0.catalogIdentity] == nil }.map { ($0, HomeLoader.metaProviders(profile, $0)) }
         await withTaskGroup(of: (String, HomeMeta?).self) { group in
             for (title, providers) in jobs {
-                group.addTask { (title.id, await HomeLoader.meta(title, providers: providers)) }
+                group.addTask { (title.catalogIdentity, await HomeLoader.meta(title, providers: providers)) }
             }
             for await (id, meta) in group {
                 guard !Task.isCancelled else { group.cancelAll(); return }
@@ -889,8 +946,8 @@ struct HomeView: View {
         guard let url = await HomeLoader.genreCatalog(manifests, type: source.type, genre: genre),
               token == generation, !Task.isCancelled,
               let json = try? await API.fetch(url), token == generation, !Task.isCancelled else { return }
-        let seen = Set(resume.map(\.id) + added.map(\.id) + [source.id])
-        let titles = (json["metas"] as? [API.Object] ?? []).compactMap(Title.init).filter { !seen.contains($0.id) }
+        var seen = Set(resume.map(\.id) + added.map(\.id) + [source.id])
+        let titles = (json["metas"] as? [API.Object] ?? []).compactMap(Title.init).filter { seen.insert($0.id).inserted }
         because = titles.isEmpty ? nil : (source, Array(titles.prefix(20)))
     }
 }
@@ -916,7 +973,7 @@ fileprivate struct HomeCatalogGrid: View {
         ScrollView {
             if !loading && !failed && titles.isEmpty && !hasMore { Text("This collection is empty.").foregroundStyle(.secondary).padding() }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], spacing: 8) {
-                ForEach(titles) { title in
+                ForEach(titles, id: \.catalogIdentity) { title in
                     TitleLink(title: title) { HomePosterCard(title: title, width: nil) }.buttonStyle(.plain)
                 }
             }.padding()
@@ -981,41 +1038,47 @@ fileprivate struct HomePosterCard: View {
 fileprivate struct HomeResumeCard: View {
     let item: HomeResume
 
+    @AppStorage("browse.hideSpoilers") private var hideSpoilers = false
+
     var body: some View {
-        PosterTile(url: item.title.poster, name: item.title.name)
-            .frame(width: 110)
-            .overlay {
-                Image(systemName: "play.fill").foregroundColor(.white).frame(width: 42, height: 42)
-                    .background(.black.opacity(0.48), in: Circle()).overlay(Circle().stroke(.white, lineWidth: 1.5))
-            }
-            .overlay(alignment: .bottom) {
-                VStack(spacing: 6) {
-                    HStack(spacing: 4) {
-                        Text(item.label.replacingOccurrences(of: "Next: ", with: ""))
-                            .font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
-                    }.foregroundColor(.white).shadow(radius: 2)
+        let hide = hideSpoilers && item.upNext
+        let art = hide ? nil : item.thumbnail
+        let detail = hide ? "" : item.episodeName
+        let context = [item.label, item.title.type == "series" ? item.remaining : ""]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 0) {
+            NetflixTheme.surface.frame(height: 126)
+                .overlay {
+                    CachedArtwork(url: art ?? item.title.poster, name: "", slot: .episode,
+                                  mediaID: item.targetID ?? item.id)
+                }
+                .overlay {
+                    Image(systemName: item.canOpen ? "play.fill" : "info.circle")
+                        .foregroundColor(.white).frame(width: 44, height: 44)
+                        .background(.black.opacity(0.6), in: Circle())
+                        .overlay(Circle().stroke(.white, lineWidth: 1.5))
+                }
+                .overlay(alignment: .bottom) {
                     if item.progress > 0 {
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                NetflixTheme.track
-                                homeAccent.frame(width: geo.size.width * item.progress)
-                            }
-                        }.frame(height: 3)
+                        ProgressView(value: item.progress).tint(homeAccent).background(NetflixTheme.track)
                     }
                 }
-                .padding(.bottom, item.progress > 0 ? 0 : 7)
-                .frame(maxWidth: .infinity).padding(.top, 22)
-                .background(LinearGradient(colors: [.clear, .black.opacity(0.94)], startPoint: .top, endPoint: .bottom))
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(item.title.name + ", " + item.label))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.title.name).font(.headline)
+                if !detail.isEmpty { Text(detail).font(.subheadline).foregroundColor(NetflixTheme.synopsis) }
+                Text(context).font(.caption.monospacedDigit()).foregroundColor(NetflixTheme.secondary)
+            }.lineLimit(1).padding(.horizontal, 12).padding(.top, 12)
+        }
+        .frame(width: 224).contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([item.title.name, detail, context].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 }
 
 fileprivate struct HomeHeroCard: View {
     let title: Title
     let meta: HomeMeta?
+    let resume: HomeResume?
     @Binding var saved: Set<String>
     @EnvironmentObject private var profile: Profile
     @State private var saving = false
@@ -1046,67 +1109,90 @@ fileprivate struct HomeHeroCard: View {
                 CachedArtwork(url: background, name: "", slot: .backdrop, mediaID: title.id, fit: true).padding(.bottom, 100)
             }
         } else {
-            LinearGradient(colors: [Color(hue: Double(title.name.utf8.count % 10) / 10,
-                                           saturation: 0.65, brightness: 0.52), .black],
+            LinearGradient(colors: [NetflixTheme.deepRed.opacity(0.65), NetflixTheme.surface],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
         }
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        ZStack(alignment: .bottomLeading) {
             TitleLink(title: title) {
                 NetflixTheme.surface.overlay { artwork }
-                    .onChange(of: posters) { _ in attempt = 0 }
-                    .onChange(of: meta?.logo) { _ in logoFailed = false }
                     .animation(reduced ? nil : .easeOut(duration: 0.22), value: attempt)
                     .clipped().contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel(Text(title.name))
-            CinemaGradient.scrim.allowsHitTesting(false)
-            VStack(spacing: 11) {
+            }.buttonStyle(.plain).accessibilityLabel("Details for " + title.name)
+            LinearGradient(stops: [.init(color: .clear, location: 0.2),
+                                   .init(color: .black.opacity(0.63), location: 0.58),
+                                   .init(color: .black.opacity(0.97), location: 1)],
+                           startPoint: .top, endPoint: .bottom).allowsHitTesting(false)
+            VStack(alignment: .leading, spacing: 8) {
                 Group {
                     if let logo = meta?.logo, !logoFailed {
-                        CachedArtwork(url: logo, name: "", slot: .logo, mediaID: title.id, fit: true, onFailure: { logoFailed = true })
-                            .frame(height: 92)
+                        CachedArtwork(url: logo, name: "", slot: .logo, mediaID: title.id,
+                                      fit: true, onFailure: { logoFailed = true })
+                            .frame(maxWidth: 212).frame(height: 72)
                     } else {
-                        Text(title.name.uppercased()).font(CinemaType.wordmark).tracking(-0.5)
-                            .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.54)
-                            .foregroundColor(.white)
+                        Text(title.name).font(CinemaType.wordmark).tracking(-0.5)
+                            .lineLimit(2).minimumScaleFactor(0.6)
                     }
-                }.frame(maxWidth: 265).shadow(radius: 4).allowsHitTesting(false)
+                }.foregroundColor(.white).shadow(radius: 4).allowsHitTesting(false)
                 Text(info).font(CinemaType.metadata).foregroundColor(.white)
                     .lineLimit(1).minimumScaleFactor(0.76).allowsHitTesting(false)
-                HStack(spacing: 9) {
-                    TitleLink(title: title, openSources: true) {
-                        Label("Play", systemImage: "play.fill")
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(.white, in: RoundedRectangle(cornerRadius: CinemaLayout.action))
-                            .foregroundColor(.black)
-                    }.accessibilityHint("Choose a stream")
-                    if profile.viewerLibrary != nil || DemoCatalog.enabled {
-                        Button { Task { await toggleList() } } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: saved.contains(title.id) ? "checkmark" : "plus")
-                                    .scaleEffect(saving ? 0.65 : 1)
-                                    .animation(reduced ? nil : .spring(response: 0.3, dampingFraction: 0.62), value: saving)
-                                Text("My List")
-                            }.frame(maxWidth: .infinity, minHeight: 44)
-                                .background(NetflixTheme.secondaryAction, in: RoundedRectangle(cornerRadius: CinemaLayout.action))
-                                .foregroundColor(.white)
-                        }.disabled(saving)
-                        .accessibilityLabel(saved.contains(title.id) ? "Remove from My List" : "Add to My List")
-                        .alert("Couldn’t update My List", isPresented: $failed) { Button("OK") {} }
-                    } else {
-                        TitleLink(title: title) {
-                            Label("Details", systemImage: "info.circle").frame(maxWidth: .infinity, minHeight: 44)
-                                .background(NetflixTheme.secondaryAction, in: RoundedRectangle(cornerRadius: 6))
-                                .foregroundColor(.white)
-                        }
-                    }
-                }.buttonStyle(.plain).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.7)
-            }.padding(14)
-        }.clipped()
+                if let synopsis = meta?.synopsis, !synopsis.isEmpty {
+                    Text(synopsis).font(.subheadline).foregroundColor(NetflixTheme.synopsis)
+                        .lineLimit(2).allowsHitTesting(false)
+                }
+                if let resume, resume.progress > 0 {
+                    ProgressView(value: resume.progress).tint(homeAccent)
+                }
+                heroActions.padding(.top, 4)
+            }
+            .padding(16).dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        }
+        .overlay(alignment: .topLeading) {
+            HStack(spacing: 6) {
+                Capsule().fill(homeAccent).frame(width: 3, height: 12)
+                Text("FEATURED").tracking(1.4).font(.caption2.bold())
+            }.padding(.horizontal, 10).padding(.vertical, 6)
+                .background(NetflixTheme.glass, in: RoundedRectangle(cornerRadius: 4))
+                .padding(12).allowsHitTesting(false)
+        }
+        .clipped()
         .onChange(of: posters) { _ in attempt = 0 }
         .onChange(of: meta?.logo) { _ in logoFailed = false }
+    }
+
+    private var heroActions: some View {
+        let available = profile.viewerLibrary != nil || DemoCatalog.enabled
+        let canPlay = resume?.canOpen ?? true
+        return HStack(spacing: 8) {
+            TitleLink(title: title, openSources: canPlay, episodeID: resume?.targetID) {
+                Label(resume == nil ? "Play" : (canPlay ? "Resume" : "Episodes"), systemImage: "play.fill")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(.white, in: RoundedRectangle(cornerRadius: CinemaLayout.action))
+                    .foregroundColor(.black)
+            }.accessibilityHint(canPlay ? "Choose a stream" : "Choose an episode")
+            if available {
+                Button { Task { await toggleList() } } label: {
+                    HStack(spacing: 6) {
+                        if saving { ProgressView().controlSize(.small).tint(.white) }
+                        else { Image(systemName: saved.contains(title.id) ? "checkmark" : "plus") }
+                        Text("My List")
+                    }.frame(maxWidth: .infinity, minHeight: 44)
+                        .background(NetflixTheme.card, in: RoundedRectangle(cornerRadius: CinemaLayout.action))
+                        .foregroundColor(.white)
+                }.disabled(saving)
+                .accessibilityLabel(saved.contains(title.id) ? "Remove from My List" : "Add to My List")
+                .alert("Couldn’t update My List", isPresented: $failed) { Button("OK") {} }
+            }
+            TitleLink(title: title) {
+                Label("Details", systemImage: "info.circle")
+                    .labelStyle(.iconOnly).font(.title3)
+                    .frame(width: 44, height: 44)
+                    .background(NetflixTheme.card, in: RoundedRectangle(cornerRadius: CinemaLayout.action))
+                    .foregroundColor(.white)
+            }
+        }.buttonStyle(.plain).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.7)
     }
 
     @MainActor private func toggleList() async {
@@ -1128,7 +1214,13 @@ fileprivate struct HomeHeroCard: View {
     private var info: String {
         var parts = [String]()
         parts.append(title.type == "series" ? "Series" : "Movie")
-        if let genres = meta?.genres, !genres.isEmpty { parts.append(contentsOf: genres.prefix(3)) }
+        if let meta {
+            if !meta.year.isEmpty { parts.append(meta.year) }
+            if !meta.certification.isEmpty { parts.append(meta.certification) }
+            if meta.seasonCount > 0 { parts.append(meta.seasonCount == 1 ? "1 season" : "\(meta.seasonCount) seasons") }
+            else if !meta.runtime.isEmpty { parts.append(meta.runtime) }
+            parts.append(contentsOf: meta.genres.prefix(2))
+        }
         return parts.joined(separator: "  \u{00B7}  ")
     }
 }

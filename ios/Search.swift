@@ -23,10 +23,13 @@ fileprivate enum SearchRecents {
     static func save(_ list: [String]) { ViewerPrefs.current.set(list, forKey: storageKey) }
 }
 
-fileprivate let searchAccent = Color(red: 207.0/255, green: 16.0/255, blue: 43.0/255)
+fileprivate let searchAccent = NetflixTheme.accent
 
 struct SearchView: View {
     @EnvironmentObject private var profile: Profile
+    @EnvironmentObject private var shell: AppShellState
+    @AppStorage("search.remember") private var keepHistory = true
+    @State private var discover = false
     @State private var query = ""
     @State private var submitted = ""
     @State private var resultsFor = ""
@@ -47,14 +50,24 @@ struct SearchView: View {
             }
             .background(Color.black.ignoresSafeArea())
             .navigationTitle("Search")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button { discover = true } label: { Label("Discover", systemImage: "safari") }
+                }
+            }
+            .sheet(isPresented: $discover) { DiscoverView().presentationDragIndicator(.visible) }
+            .onChange(of: shell.focusSearch) { _ in fieldFocused = true }
+            .onChange(of: keepHistory) { enabled in
+                if !enabled { recents = []; SearchRecents.save([]) }
+            }
             .toolbarBackground(Color.black, for: .navigationBar)
             .toolbarColorScheme(.dark, for: .navigationBar)
             .navigationDestination(for: Title.self) { Detail(title: $0) }
         }
         .preferredColorScheme(.dark)
         .tint(searchAccent)
-        .task(id: profile.installed.map { $0.id.uuidString }.joined()) {
+        .task(id: profile.installed.map(\.catalogRevision)) {
             feeds = Self.discoverFeeds(profile.installed)
             await loadSuggestions()
         }
@@ -62,8 +75,11 @@ struct SearchView: View {
             // Debounce typing.
             let text = searchText
             if text.isEmpty { submitted = ""; resultsFor = ""; rows = []; return }
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            if Task.isCancelled { return }
+            guard text != submitted else { return }
+            // Cancel immediately, even during the debounce interval.
+            submitted = ""
+            do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+            guard !Task.isCancelled, text == searchText else { return }
             submitted = text
         }
         .task(id: String(retryRevision) + "|" + submitted + "|" + feeds.map(\.id).joined(separator: ",")) {
@@ -75,7 +91,7 @@ struct SearchView: View {
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundColor(.gray)
-            TextField("Search movies & series", text: $query)
+            TextField("Title, IMDb ID or link", text: $query)
                 .focused($fieldFocused)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -95,8 +111,9 @@ struct SearchView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.leading, 12).frame(minHeight: 44)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.1)))
+        .padding(.leading, 16).frame(minHeight: 48)
+        .background(NetflixTheme.card, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(fieldFocused ? .white : NetflixTheme.hairline))
         .padding(.horizontal, 16).padding(.vertical, 8)
     }
 
@@ -146,12 +163,12 @@ struct SearchView: View {
     }
 
     @ViewBuilder private var recentList: some View {
-        if recents.isEmpty && suggestions.isEmpty {
+        if (!keepHistory || recents.isEmpty) && suggestions.isEmpty {
             emptyState(icon: "magnifyingglass", title: "Search Stremio",
                        message: "Find movies and series from all your installed add-ons.")
         } else {
             List {
-                if !recents.isEmpty {
+                if keepHistory && !recents.isEmpty {
                     Section {
                         ForEach(recents, id: \.self) { item in
                             Button { query = item; submitted = item; remember(item) } label: {
@@ -205,18 +222,22 @@ struct SearchView: View {
 
     private func resultRow(_ row: SearchRowResult) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(row.label)
-                .font(.headline).foregroundColor(.white)
-                .padding(.horizontal, 16)
+            HStack(spacing: 8) {
+                Text(row.label).font(CinemaType.shelf).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if !row.loading {
+                    Text(String(row.titles.count)).font(CinemaType.metadata)
+                        .foregroundStyle(NetflixTheme.secondary).accessibilityLabel("\(row.titles.count) titles")
+                }
+            }.padding(.horizontal, 16)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 8) {
                     if row.loading && row.titles.isEmpty {
                         ForEach(0..<5, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08))
-                                .frame(width: 110, height: 155)
+                            PosterSkeleton().frame(width: 110, height: 165)
                         }
                     } else {
-                        ForEach(row.titles) { title in
+                        ForEach(row.titles, id: \.catalogIdentity) { title in
                             TitleLink(title: title) { posterCell(title) }
                                 .buttonStyle(.plain)
                                 .simultaneousGesture(TapGesture().onEnded { remember(submitted); fieldFocused = false })
@@ -248,8 +269,8 @@ struct SearchView: View {
 
     // MARK: Logic
     private func remember(_ raw: String) {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        let text = Browse.imdbID(raw) ?? raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard keepHistory, !text.isEmpty, text.count <= 200, !text.contains("://") else { return }
         var list = recents.filter { $0.caseInsensitiveCompare(text) != .orderedSame }
         list.insert(text, at: 0)
         recents = Array(list.prefix(12))
@@ -259,7 +280,8 @@ struct SearchView: View {
     private func runSearch(_ text: String) async {
         guard !Task.isCancelled, text == submitted else { return }
         guard !text.isEmpty else { rows = []; resultsFor = ""; return }
-        let active = feeds.isEmpty ? Self.fallbackFeeds : feeds
+        let identifier = Browse.imdbID(text)
+        let active = identifier != nil || feeds.isEmpty ? Self.fallbackFeeds : feeds
         let retrying = resultsFor == text && !retryIDs.isEmpty && rows.map(\.id) == active.map(\.id)
         let requests = retrying ? active.filter { retryIDs.contains($0.id) } : active
         if retrying {
@@ -272,28 +294,35 @@ struct SearchView: View {
         }
         retryIDs.removeAll()
         resultsFor = text
-        await withTaskGroup(of: (String, [Title]?).self) { group in
-            for feed in requests {
-                group.addTask {
-                    do {
-                        if let manifest = feed.manifest {
-                            guard let catalog = feed.catalog else { return (feed.id, nil) }
-                            return (feed.id, try await catalog.load(manifest, search: text))
-                        }
-                        return (feed.id, try await API.catalog(feed.type, text))
-                    } catch { return (feed.id, nil) }
+        await Browse.load(requests, fetch: { feed -> [Title]? in
+            do {
+                #if targetEnvironment(simulator)
+                if DemoCatalog.enabled {
+                    return DemoCatalog.titles.filter { $0.type == feed.type && $0.name.localizedCaseInsensitiveContains(text) }
                 }
-            }
-            for await (id, titles) in group {
-                guard !Task.isCancelled, submitted == text else { return }
-                if let index = rows.firstIndex(where: { $0.id == id }) {
-                    var seen = Set<String>()
-                    rows[index].titles = (titles ?? []).filter { seen.insert($0.id).inserted }
-                    rows[index].failed = titles == nil
-                    rows[index].loading = false
+                #endif
+                if let identifier {
+                    let manifest = API.cinema.appendingPathComponent("manifest.json")
+                    let url = try Addon.endpoint(manifest, "meta", feed.type, identifier)
+                    let payload = try await API.fetch(url)
+                    guard let raw = payload["meta"] as? API.Object, let title = Title(raw),
+                          title.id == identifier, title.type == feed.type else { return [] }
+                    return [title]
                 }
-            }
-        }
+                if let manifest = feed.manifest, let catalog = feed.catalog {
+                    return try await catalog.load(manifest, search: text)
+                }
+                guard let fallback = Addon.Catalog(["type": feed.type, "id": "top"]) else { return nil }
+                return try await fallback.load(API.cinema.appendingPathComponent("manifest.json"), search: text)
+            } catch AccountFailure.http(404) where identifier != nil { return [] }
+            catch { return nil }
+        }, receive: { feed, titles in
+            guard submitted == text, text == searchText,
+                  let index = rows.firstIndex(where: { $0.id == feed.id }) else { return }
+            rows[index].titles = titles ?? []
+            rows[index].failed = titles == nil
+            rows[index].loading = false
+        })
     }
 
     private static let fallbackFeeds: [SearchFeed] = [
@@ -302,6 +331,9 @@ struct SearchView: View {
     ]
 
     private func loadSuggestions() async {
+        #if targetEnvironment(simulator)
+        if DemoCatalog.enabled { suggestions = DemoCatalog.titles; return }
+        #endif
         async let movies = try? API.catalog("movie", "")
         async let series = try? API.catalog("series", "")
         let (films, shows) = await (movies, series)

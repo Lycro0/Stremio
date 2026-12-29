@@ -10,14 +10,10 @@ struct HomeHeaderView: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            Button { choosingProfile = true } label: {
-                ViewerAvatar(viewer: viewers.active, size: 34)
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(.white.opacity(0.22), lineWidth: 0.75))
-                    .frame(width: 44, height: 44)
-            }.accessibilityLabel("Switch profile, " + viewers.active.name)
-            Text("Home").font(.title2.bold()).tracking(-0.5)
+            Text("STREMIO").font(.system(.title2, weight: .black).width(.condensed))
+                .tracking(1).foregroundColor(NetflixTheme.accent)
                 .lineLimit(1).minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
+                .accessibilityLabel("Stremio Home")
             Spacer(minLength: 2)
             RouteButton().frame(width: 44, height: 44).accessibilityLabel("AirPlay")
             Button {
@@ -41,6 +37,12 @@ struct HomeHeaderView: View {
                     }
             }.accessibilityLabel("Notifications and calendar")
                 .accessibilityValue("\(tracker.unreadCount) unread episodes")
+            Button { choosingProfile = true } label: {
+                ViewerAvatar(viewer: viewers.active, size: 34)
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(.white.opacity(0.22), lineWidth: 0.75))
+                    .frame(width: 44, height: 44)
+            }.accessibilityLabel("Switch profile, " + viewers.active.name)
         }
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .font(.title3.weight(.medium)).foregroundColor(.white).buttonStyle(.plain)

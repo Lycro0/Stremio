@@ -18,6 +18,13 @@ import Foundation
         let provider = Addon(["transportUrl":url.absoluteString, "manifest":["id":"community.trakt-tv"]])
         precondition(provider.isTrakt && provider.catalogs.isEmpty)
         precondition(Addon.Catalog.interleave([[1,4,6], [2], [], [3,5]]) == [1,2,3,4,5,6])
+        let custom = Addon.Catalog(["type": "series", "id": "anime", "extraRequired": ["search","genre"],
+                                    "genres": ["", "アニメ", "アニメ", "드라마"]])!
+        precondition(custom.canSearch && !custom.canBrowse && custom.genres == ["アニメ", "드라마"])
+        let searchURL = try custom.url(url, search: "A/B & C")
+        precondition(searchURL.absoluteString.contains("search=A%2FB%20%26%20C&genre="))
+        let repeated = Addon(["transportUrl": url.absoluteString, "manifest": ["id": "community.trakt-tv"]])
+        precondition(provider.catalogRevision == repeated.catalogRevision)
         print("Catalog tests passed")
     }
 }

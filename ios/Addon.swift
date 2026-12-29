@@ -158,6 +158,15 @@ struct Addon: Identifiable {
         return manifest
     }
 
+    /// Account refreshes rebuild Addon instances. Use catalog content, not
+    /// the per-instance UUID, to decide whether to restart active searches.
+    var catalogRevision: [String] {
+        [transportUrl, name] + catalogs.flatMap { entry in
+            [entry.type, entry.key, entry.name, entry.required.joined(separator: ","),
+             entry.supported.sorted().joined(separator: ","), entry.genres.joined(separator: ",")]
+        }
+    }
+
     // Trakt lists can change without reinstalling the add-on. Its account
     // snapshot may even predate the lists or have an empty catalogs array.
     var isTrakt: Bool {
@@ -196,7 +205,9 @@ struct Addon: Identifiable {
             isVideo && required.allSatisfy { $0 == "skip" || ($0 == "genre" && !genres.isEmpty) }
         }
         var canSearch: Bool {
-            isVideo && supported.contains("search") && required.allSatisfy { $0 == "search" || $0 == "skip" }
+            isVideo && supported.contains("search") && required.allSatisfy {
+                $0 == "search" || $0 == "skip" || ($0 == "genre" && defaultGenre != nil)
+            }
         }
         var defaultGenre: String? { required.contains("genre") ? genres.first : nil }
 
@@ -211,7 +222,9 @@ struct Addon: Identifiable {
             let names = extra.compactMap { $0["name"] as? String }
             supported = Set(names + (data["extraSupported"] as? [String] ?? []) + required)
             let genre = extra.first { $0["name"] as? String == "genre" }
-            genres = genre?["options"] as? [String] ?? data["genres"] as? [String] ?? []
+            let choices = genre?["options"] as? [String] ?? data["genres"] as? [String] ?? []
+            var seen = Set<String>()
+            genres = choices.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && seen.insert($0).inserted }
         }
 
         func url(_ manifest: URL, search: String = "", genre: String? = nil, skip: Int = 0) throws -> URL {
@@ -233,7 +246,8 @@ struct Addon: Identifiable {
             let target = try url(manifest, search: search, skip: skip)
             let data = try await API.fetch(target)
             var seen = Set<String>()
-            return (data["metas"] as? [API.Object] ?? []).compactMap(Title.init)
+            guard let metas = data["metas"] as? [API.Object] else { throw URLError(.cannotParseResponse) }
+            return metas.compactMap(Title.init)
                 .filter { seen.insert($0.type + "|" + $0.id).inserted }
         }
 
