@@ -311,12 +311,25 @@ impl ArtworkSlot {
 }
 
 pub fn slot_image(url: Option<&Url>, slot: ArtworkSlot) -> (slint::SharedString, slint::Image) {
+    lookup_slot(url, slot, true)
+}
+
+/// Build virtual rows without starting requests for offscreen artwork.
+pub fn cached_slot_image(url: Option<&Url>, slot: ArtworkSlot) -> (slint::SharedString, slint::Image) {
+    lookup_slot(url, slot, false)
+}
+
+fn lookup_slot(
+    url: Option<&Url>,
+    slot: ArtworkSlot,
+    request_on_miss: bool,
+) -> (slint::SharedString, slint::Image) {
     let Some(url) = url else { return Default::default() };
     let key = match slot {
         ArtworkSlot::Poster => url.to_string(),
         _ => format!("{}|{url}", slot.spec()),
     };
-    let image = get_image(&key, true);
+    let image = get_image(&key, request_on_miss);
     (key.into(), image)
 }
 
