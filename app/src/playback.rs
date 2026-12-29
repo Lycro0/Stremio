@@ -96,6 +96,7 @@ impl PlaybackSelections {
         &self,
         details: &MetaDetails,
         addons: &[Descriptor],
+        preferred_audio: Option<&str>,
     ) -> Vec<StreamSelectionView> {
         let meta_request = details
             .selected
@@ -265,10 +266,11 @@ impl PlaybackSelections {
             }
         }
 
-        let ranked = stream_ranking::rank_streams(
+        let ranked = stream_ranking::rank_for_viewer(
             rank_inputs,
             self.ranking_mode(),
             self.show_filtered.load(Ordering::Acquire),
+            preferred_audio,
         );
         let ranking = ranked
             .into_iter()

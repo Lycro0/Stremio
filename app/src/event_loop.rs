@@ -143,7 +143,11 @@ fn schedule_debrid_annotations(
         }
         let views = {
             let model = runtime.model().expect("model read failed");
-            playback_selections.rebuild(&model.meta_details, &model.ctx.profile.addons)
+            playback_selections.rebuild(
+                &model.meta_details,
+                &model.ctx.profile.addons,
+                model.ctx.profile.settings.audio_language.as_deref(),
+            )
         };
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = ui_weak.upgrade() {
@@ -607,8 +611,11 @@ pub fn start_event_loop(
 
                     let stream_selection_views = if details_stream_sync_needed {
                         {
-                            playback_selections
-                                .rebuild(&model.meta_details, &model.ctx.profile.addons)
+                            playback_selections.rebuild(
+                                &model.meta_details,
+                                &model.ctx.profile.addons,
+                                model.ctx.profile.settings.audio_language.as_deref(),
+                            )
                         }
                     } else {
                         Default::default()

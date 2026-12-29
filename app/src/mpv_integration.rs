@@ -104,6 +104,17 @@ mod tests {
     };
     use std::sync::Arc;
 
+    #[test]
+    fn explicit_off_is_distinct_from_default_and_source_scoped() {
+        let off = super::saved_subtitle_choice(None);
+        assert_eq!(off.id, "no");
+        assert!(!off.embedded && off.language.is_none());
+        let on = super::saved_subtitle_choice(Some(subtitle_track(None, Some("eng"))));
+        assert_eq!(on.language.as_deref(), Some("eng"));
+        assert_ne!(on.id, off.id);
+        assert_eq!(super::expand_language_code("한"), "한");
+    }
+
     fn state_at(time: f64) -> PlaybackEvent {
         PlaybackEvent::State(Arc::new(PlaybackState {
             time,
@@ -856,6 +867,7 @@ fn apply_player_episode_selector(
         .map(|episode| {
             let thumbnail_url = url::Url::parse(&episode.thumbnail_url).ok();
             EpisodeItem {
+                source_index: 0,
                 id: episode.id.into(),
                 title: episode.title.into(),
                 released: episode.released.into(),
@@ -1767,6 +1779,9 @@ impl NativePlaybackBridge {
                 let track = usize::try_from(index)
                     .ok()
                     .and_then(|index| read_state(&state).audio_tracks.get(index).cloned());
+                if index >= 0 && track.is_none() {
+                    return;
+                }
                 let track_id = track.as_ref().map(|track| track.id.clone());
                 log_command(controller.send(PlaybackCommand::SetAudioTrack(track_id)));
                 update_stream_state(&core, |stream_state| {
@@ -1786,14 +1801,14 @@ impl NativePlaybackBridge {
                 let track = usize::try_from(index)
                     .ok()
                     .and_then(|index| read_state(&state).subtitle_tracks.get(index).cloned());
+                // An invalidated row is not an explicit request to turn captions off.
+                if index >= 0 && track.is_none() {
+                    return;
+                }
                 let track_id = track.as_ref().map(|track| track.id.clone());
                 log_command(controller.send(PlaybackCommand::SetSubtitleTrack(track_id)));
                 update_stream_state(&core, |stream_state| {
-                    stream_state.subtitle_track = track.map(|track| SubtitleTrack {
-                        id: track.id,
-                        embedded: !track.external,
-                        language: track.language,
-                    });
+                    stream_state.subtitle_track = Some(saved_subtitle_choice(track));
                 });
             }
         });
@@ -1808,7 +1823,12 @@ impl NativePlaybackBridge {
                     .ok()
                     .and_then(|index| snapshot.subtitle_tracks.get(index))
                     .map(|track| track.id.clone());
-                if track_id.as_ref() == snapshot.active_subtitle_track.as_ref() {
+                if index >= 0 && track_id.is_none() {
+                    return;
+                }
+                if track_id.is_some()
+                    && track_id.as_ref() == snapshot.active_subtitle_track.as_ref()
+                {
                     queue_player_status(&weak, "Primary and secondary subtitles must be different");
                     return;
                 }
@@ -3855,6 +3875,24 @@ fn dispatch_state_to_core(
     }
 }
 
+// An absent stream setting means automatic selection. libmpv's documented
+// "no" track ID records an explicit Off without changing the storage schema.
+// Scope it to this source, so the core won't copy it to a different episode.
+fn saved_subtitle_choice(track: Option<playback_mpv::SubtitleTrack>) -> SubtitleTrack {
+    match track {
+        Some(track) => SubtitleTrack {
+            id: track.id,
+            embedded: !track.external,
+            language: track.language,
+        },
+        None => SubtitleTrack {
+            id: "no".to_owned(),
+            embedded: false,
+            language: None,
+        },
+    }
+}
+
 fn expand_language_code(code: &str) -> String {
     let code_lower = code.to_lowercase();
     match code_lower.as_str() {
@@ -3873,7 +3911,7 @@ fn expand_language_code(code: &str) -> String {
         "jpn" | "ja" | "japanese" => "jpn,ja,japanese".to_string(),
         "kor" | "ko" | "korean" => "kor,ko,korean".to_string(),
         other => {
-            if other.len() == 3 {
+            if other.len() == 3 && other.is_ascii() {
                 format!("{other},{}", &other[..2])
             } else {
                 other.to_string()
@@ -3908,6 +3946,18 @@ fn restore_stream_state(
         }
     }
 
+    // libmpv options outlive a file. Restore the zero baseline when the next
+    // source has no saved offsets, including after a binge-group transition.
+    let subtitle_ms = stream_state
+        .as_ref()
+        .and_then(|s| s.subtitle_delay)
+        .unwrap_or_default();
+    let audio_ms = stream_state
+        .as_ref()
+        .and_then(|s| s.audio_delay)
+        .unwrap_or_default();
+    log_command(controller.send(PlaybackCommand::SetSubtitleDelay(subtitle_ms)));
+    log_command(controller.send(PlaybackCommand::SetAudioDelay(audio_ms)));
     if let Some(ref stream_state) = stream_state {
         if let Some(speed) = stream_state.playback_speed {
             log_command(controller.send(PlaybackCommand::SetSpeed(f64::from(speed))));
@@ -3932,24 +3982,6 @@ fn restore_stream_state(
                 );
             }
         }
-        if let Some(delay) = stream_state.subtitle_delay {
-            log_command(controller.send(PlaybackCommand::SetSubtitleDelay(delay)));
-        }
-        if let Some(scale) = stream_state.subtitle_size {
-            log_command(
-                controller.send(PlaybackCommand::SetSubtitleScale(f64::from(scale) / 100.0)),
-            );
-        }
-        if let Some(offset) = stream_state.subtitle_offset {
-            log_command(
-                controller.send(PlaybackCommand::SetSubtitlePosition(f64::from(
-                    100.0 - offset.clamp(0.0, 100.0),
-                ))),
-            );
-        }
-        if let Some(delay) = stream_state.audio_delay {
-            log_command(controller.send(PlaybackCommand::SetAudioDelay(delay)));
-        }
     } else {
         // No previous stream state exists: apply core default language preferences directly
         log_command(controller.send(PlaybackCommand::SetAudioTrack(Some("auto".to_string()))));
@@ -3967,22 +3999,31 @@ fn restore_stream_state(
     }
 
     let weak = ui.clone();
-    let subtitle_delay = stream_state
-        .as_ref()
-        .and_then(|s| s.subtitle_delay)
-        .unwrap_or_default() as f32
-        / 1_000.0;
+    let subtitle_delay = subtitle_ms as f32 / 1_000.0;
+    let audio_delay = audio_ms as f32 / 1_000.0;
     let subtitle_size = stream_state
         .as_ref()
         .and_then(|s| s.subtitle_size)
+        .or_else(|| settings.as_ref().map(|s| f32::from(s.subtitles_size)))
         .unwrap_or(100.0);
     let subtitle_offset = stream_state
         .as_ref()
         .and_then(|s| s.subtitle_offset)
-        .unwrap_or(100.0);
+        .or_else(|| settings.as_ref().map(|s| f32::from(s.subtitles_offset)))
+        .unwrap_or_default()
+        .clamp(0.0, 100.0);
+    log_command(controller.send(PlaybackCommand::SetSubtitleScale(
+        f64::from(subtitle_size) / 100.0,
+    )));
+    log_command(
+        controller.send(PlaybackCommand::SetSubtitlePosition(f64::from(
+            100.0 - subtitle_offset,
+        ))),
+    );
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(ui) = weak.upgrade() {
             ui.set_player_subtitle_delay_seconds(subtitle_delay);
+            ui.set_player_audio_delay_seconds(audio_delay);
             ui.set_player_subtitle_size_percent(subtitle_size);
             ui.set_player_subtitle_offset_percent(subtitle_offset);
         }
@@ -5021,13 +5062,7 @@ fn reset_autohide_timer(
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak_ui.upgrade()
                     && !ui.get_player_paused()
-                    && !ui.get_player_show_subtitles_menu()
-                    && !ui.get_player_show_audio_menu()
-                    && !ui.get_player_show_speed_menu()
-                    && !ui.get_player_show_stats_menu()
-                    && !ui.get_player_show_options_menu()
-                    && !ui.get_player_show_playlist_drawer()
-                    && !ui.get_player_show_context_menu()
+                    && !ui.get_player_menu_open()
                 {
                     ui.set_player_controls_visible(false);
                     ui.invoke_player_seek_leave();

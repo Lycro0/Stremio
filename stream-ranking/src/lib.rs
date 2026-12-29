@@ -76,9 +76,21 @@ pub fn rank_streams(
     mode: RankingMode,
     show_filtered: bool,
 ) -> Vec<RankedStream> {
+    rank_for_viewer(inputs, mode, show_filtered, None)
+}
+
+/// Prefer explicit language evidence in Smart mode. Other sort modes still
+/// follow their selected key, including the provider's original ordering.
+pub fn rank_for_viewer(
+    inputs: impl IntoIterator<Item = RankInput>,
+    mode: RankingMode,
+    show_filtered: bool,
+    preferred_audio: Option<&str>,
+) -> Vec<RankedStream> {
+    let wanted = preferred_audio.and_then(language_name);
     let mut streams = inputs
         .into_iter()
-        .map(rank_one)
+        .map(|input| rank_one(input, wanted))
         .filter(|stream| show_filtered || !stream.filtered)
         .collect::<Vec<_>>();
 
@@ -138,7 +150,7 @@ fn compare_quality(left: &RankedStream, right: &RankedStream) -> Ordering {
     left.parsed.quality_height.cmp(&right.parsed.quality_height)
 }
 
-fn rank_one(input: RankInput) -> RankedStream {
+fn rank_one(input: RankInput, preferred_audio: Option<&str>) -> RankedStream {
     let parsed = parse_stream(&input);
     let mut score = 0;
     let mut reasons = Vec::new();
@@ -151,6 +163,15 @@ fn rank_one(input: RankInput) -> RankedStream {
         });
     };
 
+    if let Some(language) = preferred_audio
+        && parsed.languages.iter().any(|listed| listed == language)
+    {
+        reason(
+            ReasonKind::Positive,
+            format!("Preferred language listed ({language})"),
+            20,
+        );
+    }
     if let Some(height) = parsed.quality_height {
         let points = match height {
             2160.. => 50,
@@ -196,7 +217,7 @@ fn rank_one(input: RankInput) -> RankedStream {
         reason(ReasonKind::Positive, "HDR video".to_owned(), 6);
     }
     if let Some(audio) = parsed.audio.as_deref() {
-        let points = if audio.contains("Atmos") || audio.contains("TrueHD") {
+        let points = if audio.contains("ATMOS") || audio.contains("TRUEHD") {
             8
         } else if audio.contains("DTS") {
             6
@@ -289,15 +310,41 @@ fn rank_one(input: RankInput) -> RankedStream {
     }
 }
 
+const LANGUAGES: &[(&str, &[&str])] = &[
+    ("English", &["EN", "ENG", "ENGLISH"]),
+    ("Japanese", &["JA", "JPN", "JAPANESE"]),
+    ("Korean", &["KO", "KOR", "KOREAN"]),
+    ("Spanish", &["ES", "SPA", "SPANISH"]),
+    ("Hindi", &["HI", "HIN", "HINDI"]),
+    ("Chinese", &["ZH", "CHI", "ZHO", "CHINESE", "MANDARIN"]),
+    ("Portuguese", &["PT", "POR", "PORTUGUESE"]),
+    ("Arabic", &["AR", "ARA", "ARABIC"]),
+    ("French", &["FR", "FRA", "FRE", "FRENCH"]),
+    ("German", &["DE", "DEU", "GER", "GERMAN"]),
+    ("Italian", &["IT", "ITA", "ITALIAN"]),
+    ("Russian", &["RU", "RUS", "RUSSIAN"]),
+];
+
+fn language_name(code: &str) -> Option<&'static str> {
+    let base = code.trim().split(['-', '_']).next()?.to_ascii_uppercase();
+    LANGUAGES
+        .iter()
+        .find_map(|(name, codes)| codes.contains(&base.as_str()).then_some(*name))
+}
+
 pub fn parse_stream(input: &RankInput) -> ParsedStream {
     let combined = format!("{} {}", input.name, input.description);
     let upper = combined.to_ascii_uppercase();
+    let words = upper
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<std::collections::HashSet<_>>();
     let quality_height = [4320_u16, 2160, 1440, 1080, 720, 576, 540, 480, 360]
         .into_iter()
         .find(|height| {
-            upper.contains(&format!("{height}P"))
-                || (*height == 2160 && upper.contains("4K"))
-                || (*height == 4320 && upper.contains("8K"))
+            words.contains(format!("{height}P").as_str())
+                || (*height == 2160 && (words.contains("4K") || words.contains("UHD")))
+                || (*height == 4320 && words.contains("8K"))
         });
     let source = [
         ("REMUX", "REMUX"),
@@ -307,11 +354,13 @@ pub fn parse_stream(input: &RankInput) -> ParsedStream {
         ("WEBDL", "WEB-DL"),
         ("WEBRIP", "WEBRip"),
         ("HDTV", "HDTV"),
-        ("CAM", "CAM"),
+        ("HDCAM", "CAM"),
+        ("CAMRIP", "CAM"),
         ("TELESYNC", "TS"),
     ]
     .into_iter()
-    .find_map(|(marker, normalized)| upper.contains(marker).then(|| normalized.to_owned()));
+    .find_map(|(marker, normalized)| upper.contains(marker).then(|| normalized.to_owned()))
+    .or_else(|| words.contains("CAM").then(|| "CAM".to_owned()));
     let codec = [
         (&["AV1", "AV01"][..], "AV1"),
         (&["HEVC", "H265", "H.265", "X265"][..], "HEVC"),
@@ -324,10 +373,10 @@ pub fn parse_stream(input: &RankInput) -> ParsedStream {
             .any(|marker| upper.contains(marker))
             .then(|| normalized.to_owned())
     });
-    let dolby_vision = ["DOLBY VISION", "DOVI", " DV "]
-        .iter()
-        .any(|marker| upper.contains(marker));
+    let dolby_vision =
+        upper.contains("DOLBY VISION") || words.contains("DOVI") || words.contains("DV");
     let hdr = dolby_vision
+        || words.contains("HDR")
         || ["HDR10+", "HDR10", " HDR ", "HLG"]
             .iter()
             .any(|marker| upper.contains(marker));
@@ -344,20 +393,20 @@ pub fn parse_stream(input: &RankInput) -> ParsedStream {
     .into_iter()
     .find(|marker| upper.contains(marker))
     .map(ToOwned::to_owned);
-    let languages = [
-        ("ENGLISH", "English"),
-        ("HINDI", "Hindi"),
-        ("PORTUGUESE", "Portuguese"),
-        ("ARABIC", "Arabic"),
-        ("SPANISH", "Spanish"),
-        ("FRENCH", "French"),
-        ("JAPANESE", "Japanese"),
-        ("MULTI", "Multi"),
-    ]
-    .into_iter()
-    .filter(|(marker, _)| upper.contains(marker))
-    .map(|(_, language)| language.to_owned())
-    .collect();
+    // Two-letter tags are common words in titles (IT, DE, HI). Score
+    // three-letter codes and full names only, never infer from "multi".
+    let mut languages: Vec<_> = LANGUAGES
+        .iter()
+        .filter(|(_, codes)| {
+            codes
+                .iter()
+                .any(|code| code.len() > 2 && words.contains(code))
+        })
+        .map(|(name, _)| (*name).to_owned())
+        .collect();
+    if words.contains("MULTI") {
+        languages.push("Multi".to_owned());
+    }
     let release_group = combined
         .split_whitespace()
         .rev()
@@ -608,6 +657,31 @@ mod tests {
             seeders: Some(seeders),
             debrid: None,
         }
+    }
+
+    #[test]
+    fn smart_mode_prioritizes_a_viewers_explicit_language() {
+        let fixture = [
+            input(0, "1080p.WEB-DL.MULTI", 2_000_000_000, 15),
+            input(1, "1080p.WEB-DL.KOR", 2_000_000_000, 15),
+        ];
+        let smart = rank_for_viewer(fixture.clone(), RankingMode::Smart, false, Some("ko-KR"));
+        assert_eq!(smart[0].input.original_index, 1);
+        assert_eq!(smart[0].score - smart[1].score, 20);
+        let original = rank_for_viewer(fixture, RankingMode::Original, false, Some("kor"));
+        assert_eq!(original[0].input.original_index, 0);
+    }
+
+    #[test]
+    fn parse_does_not_mistake_words_for_tags() {
+        let plain = parse_stream(&input(0, "Campers.IT.Korra.24K", 1, 0));
+        assert!(plain.languages.is_empty());
+        assert_eq!(plain.quality_height, None);
+        assert_eq!(plain.source, None);
+        let tagged = parse_stream(&input(0, "UHD.DV.HDR.ENG.JPN", 1, 0));
+        assert!(tagged.dolby_vision && tagged.hdr);
+        assert_eq!(tagged.quality_height, Some(2160));
+        assert_eq!(tagged.languages, vec!["English", "Japanese"]);
     }
 
     #[test]

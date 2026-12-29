@@ -442,7 +442,11 @@ fn project_current_streams(
 ) {
     let views = {
         let model = runtime.model().expect("model read failed");
-        playback_selections.rebuild(&model.meta_details, &model.ctx.profile.addons)
+        playback_selections.rebuild(
+            &model.meta_details,
+            &model.ctx.profile.addons,
+            model.ctx.profile.settings.audio_language.as_deref(),
+        )
     };
     if let Some(ui) = ui_weak.upgrade() {
         crate::event_loop::project_stream_selection_views(&ui, ui_weak, views);
