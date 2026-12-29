@@ -617,10 +617,13 @@ struct HomeView: View {
         guard item.title.type == "series", !item.checked,
               let state = item.raw["state"] as? API.Object,
               let id = state["video_id"] as? String else { return }
-        let list: [Episode]
+        var list = [Episode]()
+        #if targetEnvironment(simulator)
         if DemoCatalog.enabled {
             list = (try? await DemoCatalog().metadata(item.title, manifest: DemoCatalog.manifest))?.episodes ?? []
-        } else {
+        }
+        #endif
+        if !DemoCatalog.enabled {
             list = (try? await API.episodes(item.title, addons: profile.installed)) ?? []
         }
         guard token == generation, !Task.isCancelled,
@@ -785,6 +788,7 @@ struct HomeView: View {
     }
 
     @MainActor private func reload() async {
+        #if targetEnvironment(simulator)
         if DemoCatalog.enabled {
             rows = [HomeRow(id: "demo", addon: "Offline", catalog: DemoCatalog.catalog,
                             manifest: DemoCatalog.manifest, titles: DemoCatalog.titles, loaded: true)]
@@ -792,6 +796,7 @@ struct HomeView: View {
             added = HomeLoader.recentlyAdded(DemoCatalog.library)
             return
         }
+        #endif
         generation += 1
         let token = generation
         loading = true

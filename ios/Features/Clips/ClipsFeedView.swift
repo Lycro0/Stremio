@@ -404,7 +404,9 @@ private struct ClipArtwork: View {
         let fallback = API.cinema.appendingPathComponent("manifest.json")
         var providers = profile.installed.filter { $0.supports("meta", title.type, title.id) }.compactMap(\.manifest)
         if title.id.hasPrefix("tt") && !providers.contains(fallback) { providers.append(fallback) }
+        #if targetEnvironment(simulator)
         if DemoCatalog.enabled { providers = [DemoCatalog.manifest] }
+        #endif
         var result = ClipPreview()
         var found = false
         for provider in providers {
@@ -423,7 +425,9 @@ private struct ClipArtwork: View {
     private func load() async {
         loading = true
         defer { loading = false }
+        #if targetEnvironment(simulator)
         if DemoCatalog.enabled { titles = DemoCatalog.titles; return }
+        #endif
         let fallback = API.cinema.appendingPathComponent("manifest.json")
         var candidates = [Title]()
         for kind in ["movie", "series"] {

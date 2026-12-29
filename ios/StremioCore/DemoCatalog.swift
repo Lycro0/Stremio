@@ -1,5 +1,6 @@
 import Foundation
 
+#if targetEnvironment(simulator) || !os(iOS)
 /// Opt in with the launch argument -StremioFixtures. The reserved .invalid
 /// transport is an identifier only. Fixture requests never touch URLSession.
 struct DemoCatalog: AddonClient {
@@ -90,3 +91,12 @@ struct DemoCatalog: AddonClient {
         return MetaItem(title: title, raw: raw)
     }
 }
+
+#else
+// Preserve shared branches without compiling fixture content into the IPA.
+enum DemoCatalog {
+    static let enabled = false
+    static let library: [API.Object] = []
+    static func meta(_ title: Title) -> API.Object { [:] }
+}
+#endif

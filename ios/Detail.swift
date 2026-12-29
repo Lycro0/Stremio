@@ -323,7 +323,7 @@ struct Detail: View {
         .fullScreenCover(item: $playing, onDismiss: advance) { source in
             Cinema(source: source, videoID: selected?.id, parentID: title.id, mediaTitle: presenceTitle, mediaType: title.type,
                    showName: title.name, episodeTitle: selectedEpisodeTitle, poster: meta.poster ?? title.poster,
-                   nextTitle: nextEpisodeTitle) {
+                   nextTitle: nextEpisodeTitle, nextThumbnail: nextEpisode?.thumbnail) {
                 if let id = selected?.id { DetailProgress.setWatched(id, true) }
                 finished = source
                 playing = nil
@@ -717,7 +717,7 @@ struct Detail: View {
 
     private func advance() {
         defer { finished = nil }
-        guard autoNext, let source = finished, let next = nextEpisode else { return }
+        guard let source = finished, let next = nextEpisode else { return }
         begin(next, play: true, matching: source)
     }
 
@@ -728,7 +728,9 @@ struct Detail: View {
         let fallback = API.cinema.appendingPathComponent("manifest.json")
         var providers = profile.installed.filter { $0.supports("meta", title.type, title.id) }.compactMap(\.manifest)
         if title.id.hasPrefix("tt") && !providers.contains(fallback) { providers.append(fallback) }
+        #if targetEnvironment(simulator)
         if DemoCatalog.enabled { providers = [DemoCatalog.manifest] }
+        #endif
         if !isSeries && !Parental.enabled {
             episodes = [Episode(id: title.id, name: title.name, season: 0, number: 0)]
             if openSources, let movie = episodes.first { begin(movie) }
@@ -779,9 +781,12 @@ struct Detail: View {
         defer { findingRelated = false }
         guard let genre = meta.genres.first else { return }
         var requests = [CatalogRequest]()
+        #if targetEnvironment(simulator)
         if DemoCatalog.enabled {
             requests.append(CatalogRequest(manifest: DemoCatalog.manifest, catalog: DemoCatalog.catalog, genre: genre))
-        } else {
+        }
+        #endif
+        if !DemoCatalog.enabled {
             for addon in profile.installed {
                 guard let manifest = addon.manifest, let catalog = addon.catalogs.first(where: {
                     $0.type == title.type && $0.canBrowse && $0.genres.contains(genre)

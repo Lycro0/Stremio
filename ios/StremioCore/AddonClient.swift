@@ -13,7 +13,9 @@ protocol AddonClient: ManifestFetching, CatalogServing {}
 
 enum StremioServices {
     static let client: any AddonClient = {
+        #if targetEnvironment(simulator) || !os(iOS)
         if DemoCatalog.enabled { return DemoCatalog() }
+        #endif
         return NetworkAddonClient()
     }()
 }
