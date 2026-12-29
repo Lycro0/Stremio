@@ -2,8 +2,8 @@ import SwiftUI
 
 enum CinemaType {
     static let wordmark = Font.system(size: 36, weight: .black).width(.condensed)
-    static let shelf = Font.system(size: 19, weight: .bold)
-    static let metadata = Font.system(size: 12, weight: .semibold).monospacedDigit()
+    static let shelf = Font.title3.bold()
+    static let metadata = Font.footnote.weight(.semibold).monospacedDigit()
     static let synopsis = Font.subheadline
     static let chip = Font.system(.subheadline, weight: .semibold)
 }

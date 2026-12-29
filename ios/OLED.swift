@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     @State private var launching = true
     @State private var pickViewer = true
     @State private var openedFile: Source?
+    @State private var pendingFile: Source?
 
     init() {
         let nav = UINavigationBarAppearance()
@@ -48,17 +49,23 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     private func finishOpening() {
         guard launching else { return }
+        #if targetEnvironment(simulator)
+        if AppShellState.previewTab != nil, viewers.active.pinReference == nil { pickViewer = false }
+        #endif
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) { launching = false }
-        if openedFile != nil { pickViewer = false }
     }
 
     var body: some Scene {
         WindowGroup {
             ZStack {
                 Color.black.ignoresSafeArea()
-                if !launching {
+                Group {
                     if pickViewer {
                         ViewerPicker(didSelect: {
+                            if let pendingFile {
+                                openedFile = pendingFile
+                                self.pendingFile = nil
+                            }
                             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) { pickViewer = false }
                         })
                         .transition(.opacity)
@@ -75,12 +82,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                 if launching {
                     OpeningCard()
                         .transition(.opacity)
-                        .onTapGesture { finishOpening() }
-                        .task {
-                            do { try await Task.sleep(nanoseconds: reduceMotion ? 450_000_000 : 1_450_000_000) }
-                            catch { return }
-                            finishOpening()
-                        }
+                        .allowsHitTesting(false)
+                        .onAppear(perform: finishOpening)
                 }
             }
             .onChange(of: viewers.active.id) { _ in discord.sharingChanged() }
@@ -94,7 +97,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                 if url.isFileURL {
                     // "Open in" / AirDrop / Files share: copy into Imported and play.
                     if let local = try? ImportedFiles.importFile(url) {
-                        openedFile = Source(name: local.lastPathComponent, url: local)
+                        let file = Source(name: local.lastPathComponent, url: local)
+                        if pickViewer { pendingFile = file } else { openedFile = file }
                     }
                 } else {
                     discord.handle(url: url)
@@ -122,7 +126,7 @@ private struct OpeningCard: View {
                 Text("STREMIO")
                     .font(.system(size: min(82, width * 0.129), weight: .black))
                     .tracking(revealed ? 3 : 0)
-                    .foregroundColor(NetflixTheme.accent)
+                    .foregroundColor(NetflixTheme.deepRed)
                     .scaleEffect(revealed ? 1 : 0.93)
                 VStack {
                     Spacer()
@@ -132,7 +136,7 @@ private struct OpeningCard: View {
             }
             .frame(width: width, height: bounds.size.height)
             .onAppear {
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 1.05)) { revealed = true }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { revealed = true }
             }
         }
         .ignoresSafeArea()

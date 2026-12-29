@@ -48,9 +48,37 @@ extension ViewerPrefs {
         persist()
     }
 
+    private static let pins = KeychainStorage(service: "net.lycro.stremiooled.viewer-lock")
+
+    func verify(_ viewer: Viewer, pin: String) -> Bool {
+        guard let key = viewer.pinReference?.uuidString else { return false }
+        return Self.pins.data(key) == Data(pin.utf8)
+    }
+
+    // A PIN is stored in Keychain only, never in the session's preferences mirror.
+    // Stage a new reference first so a failed write leaves the old lock intact.
+    func save(_ viewer: Viewer, newPIN: String?, removingPIN: Bool) -> Bool {
+        var updated = viewer
+        if let newPIN {
+            let reference = UUID()
+            let value = Data(newPIN.utf8)
+            Self.pins.set(value, reference.uuidString)
+            guard Self.pins.data(reference.uuidString) == value else { return false }
+            updated.pinReference = reference
+        } else if removingPIN {
+            updated.pinReference = nil
+        }
+        save(updated)
+        if let old = viewer.pinReference, updated.pinReference != old {
+            Self.pins.set(nil, old.uuidString)
+        }
+        return true
+    }
+
     func remove(_ viewer: Viewer) {
         guard viewer.id != active.id, viewer.id != Viewer.primary,
               UUID(uuidString: viewer.id) != nil else { return }
+        if let key = viewer.pinReference { Self.pins.set(nil, key.uuidString) }
         ViewerPrefs.session(viewer.id).clear()
         UserDefaults.standard.removePersistentDomain(forName: ViewerPrefs.suite(viewer.id))
         CollectionStore.removeViewerFile(viewer.id)
@@ -84,7 +112,7 @@ struct ViewerAvatar: View {
         }
         .foregroundStyle(.white)
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: min(8, size * 0.19), style: .continuous))
+        .clipShape(Circle())
         .accessibilityHidden(true)
     }
 }
@@ -101,6 +129,8 @@ struct ViewerPicker: View {
     @State private var unlocked = false
     @State private var needsPIN = false
     @State private var pendingNew = false
+    @State private var challenge: Viewer?
+    @State private var verified: Viewer?
 
     private func manage(new: Bool) {
         if Parental.settingsLocked && !unlocked {
@@ -114,6 +144,14 @@ struct ViewerPicker: View {
     }
 
     private func choose(_ viewer: Viewer) {
+        if viewer.pinReference != nil {
+            challenge = viewer
+        } else {
+            open(viewer)
+        }
+    }
+
+    private func open(_ viewer: Viewer) {
         guard selected == nil else { return }
         if edit { draft = viewer; return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -128,35 +166,41 @@ struct ViewerPicker: View {
     }
 
     private var grid: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(120)), count: 2), spacing: 26) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 124, maximum: 160), spacing: 16)], spacing: 28) {
             ForEach(viewers.people) { viewer in
                 Button { choose(viewer) } label: {
-                    VStack(spacing: 10) {
+                    VStack(spacing: 12) {
                         ViewerAvatar(viewer: viewer, size: 108)
-                            .overlay(RoundedRectangle(cornerRadius: 8)
+                            .padding(4)
+                            .overlay(Circle()
                                 .stroke(viewer.id == viewers.active.id ? profileRed : .clear, lineWidth: 2))
                             .overlay(alignment: .bottomTrailing) {
-                                if edit {
-                                    Image(systemName: "pencil").padding(8).background(.black, in: Circle())
+                                if edit || viewer.pinReference != nil {
+                                    Image(systemName: edit ? "pencil" : "lock.fill")
+                                        .frame(width: 32, height: 32).background(NetflixTheme.card, in: Circle())
+                                        .overlay(Circle().stroke(.black, lineWidth: 2))
                                 }
                             }
-                        Text(viewer.name).lineLimit(1).minimumScaleFactor(0.75)
+                        Text(viewer.name).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.75)
                     }
                 }
+                .accessibilityLabel(viewer.name + (viewer.pinReference == nil ? "" : ", PIN protected"))
+                .accessibilityHint(edit ? "Edit profile" : "Open profile")
                 .scaleEffect(selected == viewer.id && !reduceMotion ? 1.12 : 1)
                 .opacity(selected == nil || selected == viewer.id ? 1 : 0)
                 .accessibilityAddTraits(viewer.id == viewers.active.id ? .isSelected : [])
             }
             Button { manage(new: true) } label: {
-                VStack(spacing: 10) {
+                VStack(spacing: 12) {
                     Image(systemName: "plus").font(.largeTitle)
-                        .frame(width: 108, height: 108)
-                        .overlay(RoundedRectangle(cornerRadius: 8)
+                        .frame(width: 116, height: 116)
+                        .overlay(Circle()
                             .stroke(.white.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
                     Text("Add Profile")
                 }
             }.opacity(selected == nil ? 1 : 0)
-        }.buttonStyle(.plain).font(.system(size: 13, weight: .medium))
+        }.buttonStyle(.plain).font(.subheadline.weight(.semibold))
+            .frame(maxWidth: 440)
     }
 
     var body: some View {
@@ -165,7 +209,8 @@ struct ViewerPicker: View {
                 ScrollView {
                     VStack(spacing: 28) {
                         Text(edit ? "Edit profiles" : "Who’s watching?")
-                            .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                            .font(.largeTitle.bold()).tracking(-0.6)
+                            .multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
                         grid
                         if edit {
                             Text("Each profile has separate settings, favourites and sign-in. Device-only libraries keep My List and progress on this phone. Cloud profiles on the same account share history and add-ons. Downloads, servers and parental controls are shared on this device.")
@@ -191,6 +236,19 @@ struct ViewerPicker: View {
                 }
             }
             .disabled(selected != nil)
+            .sheet(item: $challenge, onDismiss: {
+                if let verified {
+                    self.verified = nil
+                    open(verified)
+                }
+            }) { viewer in
+                PINPad(title: "Unlock " + viewer.name) { pin in
+                    guard viewers.verify(viewer, pin: pin) else { return false }
+                    verified = viewer
+                    challenge = nil
+                    return true
+                }
+            }
             .sheet(item: $draft) { viewer in
                 ViewerEditor(draft: viewer).environmentObject(viewers)
             }
@@ -217,6 +275,11 @@ private struct ViewerEditor: View {
     @State private var failed = false
     @State private var loading = false
     @State private var removing = false
+    @State private var choosingPIN = false
+    @State private var newPIN: String?
+    @State private var removingPIN = false
+    @State private var pinError = false
+    @State private var crop: ProfileCrop?
 
     private var isNew: Bool { !viewers.people.contains { $0.id == draft.id } }
     private var clean: String { draft.name.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -225,21 +288,28 @@ private struct ViewerEditor: View {
     }
 
     // Only the cropped thumbnail is stored. The original and its metadata are discarded.
-    private func thumbnail(_ data: Data) -> Data? {
+    private nonisolated static func thumbnail(_ data: Data) -> CGImage? {
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                        kCGImageSourceCreateThumbnailWithTransform: true,
-                       kCGImageSourceThumbnailMaxPixelSize: 640]
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        let side = min(image.width, image.height)
-        let crop = CGRect(x: CGFloat((image.width - side)/2), y: CGFloat((image.height - side)/2),
-                          width: CGFloat(side), height: CGFloat(side))
-        guard let square = image.cropping(to: crop) else { return nil }
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 240), format: format)
-        return renderer.image { _ in UIImage(cgImage: square).draw(in: CGRect(x: 0, y: 0, width: 240, height: 240)) }
-            .jpegData(compressionQuality: 0.85)
+                       kCGImageSourceThumbnailMaxPixelSize: 1024]
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    private var hasPIN: Bool { newPIN != nil || (draft.pinReference != nil && !removingPIN) }
+
+    private var pinSection: some View {
+        Section {
+            Button(hasPIN ? "Change profile PIN" : "Set profile PIN") { choosingPIN = true }
+            if hasPIN {
+                Button("Remove profile PIN", role: .destructive) {
+                    removingPIN = true
+                    newPIN = nil
+                }
+            }
+        } footer: {
+            Text("An optional PIN protects opening and editing this profile on this iPhone. Save to apply changes. Shared downloads and servers remain accessible to other profiles.")
+        }
     }
 
     var body: some View {
@@ -273,6 +343,7 @@ private struct ViewerEditor: View {
                         ? "My List and progress stay separate on this iPhone. Account add-ons remain available after sign-in. Trakt playback events are off for this profile."
                         : "My List and progress sync with your Stremio account.")
                 }
+                pinSection
                 Section("Choose an avatar") {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 68))], spacing: 14) {
                         ForEach(Viewer.symbols.indices, id: \.self) { i in
@@ -283,7 +354,7 @@ private struct ViewerEditor: View {
                                 failed = false
                             } label: {
                                 ViewerAvatar(viewer: Viewer(name: clean.isEmpty ? "A" : clean, icon: i), size: 62)
-                                    .overlay(RoundedRectangle(cornerRadius: 12)
+                                    .overlay(Circle()
                                         .stroke(draft.picture == nil && draft.icon == i ? profileRed : .clear, lineWidth: 2))
                             }.buttonStyle(.plain).accessibilityLabel(Text(Viewer.iconLabels[i]))
                         }
@@ -301,11 +372,27 @@ private struct ViewerEditor: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         draft.name = clean
-                        viewers.save(draft)
+                        guard viewers.save(draft, newPIN: newPIN, removingPIN: removingPIN) else {
+                            pinError = true
+                            return
+                        }
                         UINotificationFeedbackGenerator().notificationOccurred(.success)
                         dismiss()
                     }.disabled(loading || clean.isEmpty || duplicate)
                 }
+            }
+            .sheet(isPresented: $choosingPIN) {
+                ProfilePINSetup { value in
+                    newPIN = value
+                    removingPIN = false
+                    choosingPIN = false
+                }
+            }
+            .sheet(item: $crop, onDismiss: { selection = nil }) { photo in
+                AvatarCropView(photo: photo) { draft.picture = $0 }
+            }
+            .alert("Couldn’t save PIN. Unlock this iPhone and try again.", isPresented: $pinError) {
+                Button("OK") {}
             }
             .confirmationDialog("Delete this profile and its local preferences, collections and sign-in? Your online account will remain.", isPresented: $removing, titleVisibility: .visible) {
                 Button("Delete profile", role: .destructive) { viewers.remove(draft); dismiss() }
@@ -316,10 +403,91 @@ private struct ViewerEditor: View {
                 failed = false
                 let data = try? await selected.loadTransferable(type: Data.self)
                 guard !Task.isCancelled, selection == selected else { return }
-                if let data, let image = thumbnail(data) { draft.picture = image }
-                else { failed = true }
+                if let data, let image = await Task.detached(priority: .userInitiated, operation: {
+                    Self.thumbnail(data)
+                }).value {
+                    guard !Task.isCancelled, selection == selected else { return }
+                    crop = ProfileCrop(image: image)
+                } else if !Task.isCancelled { failed = true; selection = nil }
                 loading = false
             }
         }.preferredColorScheme(.dark).tint(profileRed)
+    }
+}
+
+private struct ProfilePINSetup: View {
+    let done: (String) -> Void
+    @State private var first: String?
+
+    var body: some View {
+        if let first {
+            PINPad(title: "Confirm profile PIN") { value in
+                guard value == first else { return false }
+                done(value)
+                return true
+            }.id("confirm")
+        } else {
+            PINPad(title: "Choose a 4-digit PIN") { value in
+                first = value
+                return true
+            }.id("choose")
+        }
+    }
+}
+
+private struct ProfileCrop: Identifiable {
+    let id = UUID()
+    let image: CGImage
+}
+
+private struct AvatarCropView: View {
+    let photo: ProfileCrop
+    let done: (Data) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var zoom = 1.0
+    @State private var x = 0.5
+    @State private var y = 0.5
+
+    private var square: CGImage {
+        let image = photo.image
+        let side = Int(Double(min(image.width, image.height)) / zoom)
+        let area = CGRect(x: Int(Double(image.width - side) * x), y: Int(Double(image.height - side) * y),
+                          width: side, height: side)
+        return image.cropping(to: area) ?? image
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    Image(decorative: square, scale: 1).resizable().scaledToFit()
+                        .frame(maxWidth: 260).clipShape(Circle())
+                    Slider(value: $zoom, in: 1...3) { Text("Zoom") }
+                        minimumValueLabel: { Image(systemName: "minus.magnifyingglass") }
+                        maximumValueLabel: { Image(systemName: "plus.magnifyingglass") }
+                    Slider(value: $x) { Text("Horizontal position") }
+                        minimumValueLabel: { Image(systemName: "arrow.left") }
+                        maximumValueLabel: { Image(systemName: "arrow.right") }
+                    Slider(value: $y) { Text("Vertical position") }
+                        minimumValueLabel: { Image(systemName: "arrow.up") }
+                        maximumValueLabel: { Image(systemName: "arrow.down") }
+                }.padding(24)
+            }
+            .navigationTitle("Frame your photo").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Use Photo") {
+                        let format = UIGraphicsImageRendererFormat()
+                        format.scale = 1
+                        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 360, height: 360), format: format)
+                        let image = renderer.image { _ in
+                            UIImage(cgImage: square).draw(in: CGRect(x: 0, y: 0, width: 360, height: 360))
+                        }
+                        if let data = image.jpegData(compressionQuality: 0.9) { done(data); dismiss() }
+                    }
+                }
+            }
+        }
     }
 }

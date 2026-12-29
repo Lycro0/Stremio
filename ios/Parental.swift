@@ -75,7 +75,13 @@ enum Parental {
     @discardableResult
     static func setPIN(_ pin: String) -> Bool {
         guard pin.count == 4, pin.allSatisfy(\.isNumber), let data = pin.data(using: .utf8) else { return false }
-        deletePIN()
+        let identity: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount
+        ]
+        let result = SecItemUpdate(identity as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        guard result == errSecItemNotFound else { return result == errSecSuccess }
         let q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
@@ -115,7 +121,7 @@ enum Parental {
     }
 }
 
-private let parentalAccent = Color(red: 0.98, green: 0.16, blue: 0.24)
+private let parentalAccent = NetflixTheme.accent
 
 // MARK: - PIN pad
 
@@ -124,7 +130,7 @@ struct PINPad: View {
     let onSubmit: (String) -> Bool
     @State private var entry = ""
     @State private var failed = false
-    @State private var shake: CGFloat = 0
+    @Environment(\.dismiss) private var dismiss
 
     init(title: String, onSubmit: @escaping (String) -> Bool) {
         self.title = title
@@ -134,7 +140,8 @@ struct PINPad: View {
     private let rows: [[String]] = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"], ["", "0", "del"]]
 
     var body: some View {
-        VStack(spacing: 24) {
+        ScrollView {
+        VStack(spacing: 20) {
             Text(title).font(.title3.weight(.semibold)).foregroundColor(.white)
             HStack(spacing: 18) {
                 ForEach(0..<4, id: \.self) { i in
@@ -144,7 +151,9 @@ struct PINPad: View {
                         .frame(width: 14, height: 14)
                 }
             }
-            .offset(x: shake)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("PIN")
+            .accessibilityValue("\(entry.count) of 4 digits")
             Text(failed ? "Incorrect PIN" : " ").font(.footnote).foregroundColor(parentalAccent)
             VStack(spacing: 14) {
                 ForEach(rows, id: \.self) { row in
@@ -154,14 +163,18 @@ struct PINPad: View {
                 }
             }
         }
-        .padding(28)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.vertical, 16)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity)
+        }
         .background(Color.black.ignoresSafeArea())
     }
 
     @ViewBuilder private func keyView(_ key: String) -> some View {
         if key.isEmpty {
-            Color.clear.frame(width: 72, height: 72)
+            Button("Cancel") { dismiss() }
+                .foregroundColor(.white).frame(width: 72, height: 72)
+                .keyboardShortcut(.cancelAction)
         } else {
             Button { tap(key) } label: {
                 Group {
@@ -173,6 +186,7 @@ struct PINPad: View {
                 .background(Circle().fill(key == "del" ? Color.clear : Color.white.opacity(0.1)))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(key == "del" ? "Delete digit" : key)
         }
     }
 
@@ -183,16 +197,12 @@ struct PINPad: View {
         entry.append(key)
         if entry.count == 4 {
             let pin = entry
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                if onSubmit(pin) {
-                    entry = ""
-                } else {
-                    failed = true
-                    UINotificationFeedbackGenerator().notificationOccurred(.error)
-                    withAnimation(.default) { shake = 12 }
-                    withAnimation(.interpolatingSpring(stiffness: 600, damping: 8).delay(0.05)) { shake = 0 }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { entry = "" }
-                }
+            // Clear before the callback can swap sheets or reset the view.
+            entry = ""
+            if !onSubmit(pin) {
+                failed = true
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
+                UIAccessibility.post(notification: .announcement, argument: "Incorrect PIN")
             }
         }
     }
