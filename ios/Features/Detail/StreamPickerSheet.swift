@@ -4,7 +4,15 @@ struct DetailStreamGroup: Identifiable {
     let order: Int
     let addon: String
     let sources: [Source]
+    let cards: [SourceCard]
     var id: Int { order }
+
+    init(order: Int, addon: String, sources: [Source]) {
+        self.order = order
+        self.addon = addon
+        self.sources = sources
+        cards = sources.map(SourceCard.init)
+    }
 }
 
 /// Only the caller owns playback. Wait for this sheet to finish dismissing before presenting Cinema.
@@ -27,20 +35,24 @@ struct StreamPickerSheet: View {
     @ObservedObject private var downloads = DownloadManager.shared
     @Environment(\.dismiss) private var dismiss
     @State private var addonFilter: Int?
+    @State private var order = SourceCard.Order.recommended
+    @State private var quality = SourceCard.Quality.all
+    @State private var expanded: UUID?
     @AppStorage("player.autoBest") private var autoBest = false
 
     var body: some View {
         VStack(spacing: 8) {
             HStack {
-                Text("Sources").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Sources").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    Text(title).font(.subheadline).foregroundStyle(NetflixTheme.secondary).lineLimit(2)
+                }
                 Spacer()
                 Button { dismiss() } label: {
                     Image(systemName: "xmark").frame(width: 44, height: 44)
                         .background(NetflixTheme.input, in: Circle())
                 }.accessibilityLabel("Close sources")
             }
-            Text(title).font(.subheadline).foregroundStyle(NetflixTheme.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading).lineLimit(2)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if let url = downloads.localURL(for: videoID) {
@@ -56,11 +68,7 @@ struct StreamPickerSheet: View {
                         Toggle("Play the top result automatically", isOn: $autoBest)
                             .font(.subheadline).tint(NetflixTheme.accent).padding(.vertical, 6)
                         providerStatus
-                        if groups.count > 1 { addonChips }
-                        ForEach(groups.filter { addonFilter == nil || $0.order == addonFilter }) { group in
-                            Text(group.addon).font(.headline).padding(.top, 6).accessibilityAddTraits(.isHeader)
-                            ForEach(group.sources) { source in streamRow(source, addon: group.addon) }
-                        }
+                        if !groups.isEmpty { results }
                     }
                 }
                 .padding(.vertical)
@@ -85,6 +93,49 @@ struct StreamPickerSheet: View {
         }
         .presentationDragIndicator(.visible)
         .presentationDetents([.medium, .large])
+    }
+
+    @ViewBuilder private var results: some View {
+        let visible = groups.filter { addonFilter == nil || $0.order == addonFilter }
+        HStack {
+            Menu {
+                Picker("Resolution", selection: $quality) {
+                    ForEach(SourceCard.Quality.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+            } label: {
+                Label(quality.rawValue, systemImage: "line.3.horizontal.decrease")
+                    .frame(minHeight: 44)
+            }
+            Spacer()
+            Menu {
+                Picker("Sort within each provider", selection: $order) {
+                    ForEach(SourceCard.Order.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+            } label: {
+                Label(order.rawValue, systemImage: "arrow.up.arrow.down").frame(minHeight: 44)
+            }
+        }
+        .font(.subheadline.weight(.semibold))
+        if groups.count > 1 { addonChips }
+        if !resolving && !visible.contains(where: { group in
+            group.cards.contains { quality.accepts($0.resolution) }
+        }) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("No sources match this resolution.").foregroundStyle(NetflixTheme.secondary)
+                Button("Show all qualities") { quality = .all }.frame(minHeight: 44)
+            }
+        }
+        ForEach(visible) { group in
+            let cards = SourceCard.select(group.cards, order: order, quality: quality)
+            if !cards.isEmpty {
+                HStack {
+                    Text(group.addon).font(.headline).lineLimit(2)
+                    Text("\(cards.count)").font(.footnote.monospacedDigit()).foregroundStyle(NetflixTheme.secondary)
+                }
+                .padding(.top, 6).accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+                ForEach(cards) { card in streamRow(card, addon: group.addon) }
+            }
+        }
     }
 
     @ViewBuilder private var providerStatus: some View {
@@ -139,28 +190,41 @@ struct StreamPickerSheet: View {
         }.accessibilityAddTraits(active ? .isSelected : [])
     }
 
-    private func streamRow(_ source: Source, addon: String) -> some View {
-        let labels = Self.badges(source.name) + Self.stats(source.name)
-        return HStack(spacing: 8) {
-            Button { choose(source) } label: {
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(source.name).font(.footnote.weight(.semibold)).lineLimit(4)
-                        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                    if !labels.isEmpty {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 4)], alignment: .leading, spacing: 5) {
-                            ForEach(labels, id: \.self) { badge in
-                                Text(badge).font(.system(size: 11, weight: .bold, design: .monospaced))
-                                    .lineLimit(1).minimumScaleFactor(0.7)
-                                    .padding(.horizontal, 5).padding(.vertical, 4)
-                                    .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
-                            }
-                        }
+    private func streamRow(_ card: SourceCard, addon: String) -> some View {
+        let isOpen = expanded == card.id
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 2) {
+                Button { choose(card.source) } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "play.fill").font(.subheadline)
+                        Text(card.heading).font(.headline).multilineTextAlignment(.leading)
                     }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .padding(12).background(NetflixTheme.card, in: RoundedRectangle(cornerRadius: 10))
-            }.accessibilityLabel("Play \(source.name) from \(addon)")
-            if source.url.scheme == "https" { downloadButton(source) }
+                .accessibilityLabel("Play \(card.heading) from \(addon)")
+                .accessibilityValue(card.traits.joined(separator: ", "))
+                if card.source.url.scheme == "https" { downloadButton(card.source) }
+                Button { expanded = isOpen ? nil : card.id } label: {
+                    Image(systemName: isOpen ? "chevron.up" : "info.circle")
+                        .font(.title3).frame(width: 44, height: 44)
+                }
+                .accessibilityLabel(isOpen ? "Hide release information" : "Show release information")
+            }
+            if !card.traits.isEmpty {
+                Text(card.traits.joined(separator: "   ·   "))
+                    .font(.footnote.weight(.medium)).foregroundStyle(NetflixTheme.secondary)
+                    .fixedSize(horizontal: false, vertical: true).padding(.bottom, 4)
+            }
+            if isOpen {
+                Divider()
+                Text(verbatim: card.source.name).font(.footnote.monospaced())
+                    .foregroundStyle(NetflixTheme.secondary).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(NetflixTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func downloadButton(_ source: Source) -> some View {
@@ -183,35 +247,4 @@ struct StreamPickerSheet: View {
         .disabled(state != .none && state != .failed)
         .accessibilityLabel("Download " + source.name)
     }
-    /// Size ("1.4 GB") and seeders ("👤 120" / "Seeders: 120") parsed from the stream description.
-    private static func stats(_ text: String) -> [String] {
-        var result = [String]()
-        let ns = text as NSString
-        if let regex = try? NSRegularExpression(pattern: #"(\d+(?:[.,]\d+)?)\s?(GB|MB|GiB|MiB)\b"#, options: .caseInsensitive),
-           let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) {
-            result.append(ns.substring(with: match.range).uppercased())
-        }
-        if let regex = try? NSRegularExpression(pattern: #"(?:👤|seeders?:?|seeds?:?)\s?(\d+)"#, options: .caseInsensitive),
-           let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) {
-            result.append("👤 " + ns.substring(with: match.range(at: 1)))
-        }
-        return result
-    }
-
-    private static func badges(_ text: String) -> [String] {
-        let upper = text.uppercased()
-        var result = [String]()
-        if upper.contains("2160") || upper.contains("4K") || upper.contains("UHD") { result.append("4K") }
-        else if upper.contains("1080") { result.append("1080p") }
-        else if upper.contains("720") { result.append("720p") }
-        else if upper.contains("480") { result.append("480p") }
-        if upper.contains("DOLBY VISION") || upper.contains(" DV ") || upper.contains("DOVI") { result.append("DV") }
-        if upper.contains("HDR10+") { result.append("HDR10+") }
-        else if upper.contains("HDR") { result.append("HDR") }
-        if (upper.contains("CACHED") && !upper.contains("UNCACHED") && !upper.contains("NOT CACHED")) || upper.contains("[RD+]") { result.append("Cached") }
-        if upper.contains("HEVC") || upper.contains("X265") || upper.contains("H265") { result.append("HEVC") }
-        if upper.contains("ATMOS") { result.append("ATMOS") }
-        return result
-    }
-
 }

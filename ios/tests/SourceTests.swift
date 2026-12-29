@@ -45,5 +45,29 @@ private actor RequestCounter {
               case .malformed = parse("{}"),
               case .malformed = parse(#"{"streams":[{}]}"#) else { fatalError("SRC-05") }
         print("SRC-05 PASS")
+        ranking()
+    }
+
+    private static func ranking() {
+        func card(_ name: String) -> SourceCard {
+            SourceCard(Source(name: name, url: URL(string: "https://fixtures.invalid/stream")!))
+        }
+        let small = card("Episode 720p WEB-DL 1 GB English")
+        let uhd = card("Episode 2160p.HEVC.DV.KOR ATMOS 5.1 GB")
+        let unknown = card("24K Uncached Multi")
+        let cards = [unknown, uhd, small]
+        precondition(unknown.resolution == nil && !unknown.traits.contains("Cached"))
+        precondition(uhd.resolution == 2160 && uhd.traits.contains("Dolby Vision"))
+        precondition(!uhd.traits.contains("5.1") && uhd.traits.contains("KO"))
+        precondition(SourceCard.select(cards, order: .size, quality: .all).map(\.id) == [small.id, uhd.id, unknown.id])
+        precondition(SourceCard.select(cards, order: .quality, quality: .all).first?.id == uhd.id)
+        precondition(SourceCard.select(cards, order: .recommended, quality: .compact).map(\.id) == [small.id])
+        precondition(SourceCard.select(cards, order: .recommended, quality: .hd).isEmpty)
+        let korean = StreamRank.parse("1080p JPN KOR")
+        let multi = StreamRank.parse("1080p MULTI DUAL AUDIO")
+        precondition(StreamRank.score(korean, lang: "ko-KR") == StreamRank.score(multi, lang: "ko-KR") + 20)
+        precondition(StreamRank.score(multi, lang: "eng") == StreamRank.score(multi, lang: ""))
+        precondition(StreamRank.score(korean, lang: "jpn") == StreamRank.score(korean, lang: "ja"))
+        print("SRC-06 PASS")
     }
 }

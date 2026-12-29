@@ -1287,7 +1287,7 @@ struct Cinema: View {
                 controls = true
                 return
             }
-            if mediaType != "series" || (autoNext && !upNextDismissed) {
+            if mediaType != "series" || nextTitle == nil || (autoNext && !upNextDismissed) {
                 finish()
             } else {
                 // Auto-next off: save as finished but stay on screen; the Next button still advances.

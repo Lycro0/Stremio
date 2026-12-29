@@ -16,6 +16,7 @@ enum StreamRank {
         var sizeBytes: Double?
         var suspicious = false
         var upper = ""
+        var languages = [String]()
     }
 
     static func sorted(_ s: [Source]) -> [Source] {
@@ -38,7 +39,7 @@ enum StreamRank {
     static func badges(_ s: Source) -> [String] {
         let p = parse(s.name)
         var out: [String] = []
-        if let h = p.height { out.append(h >= 2160 ? "4K" : "\(h)p") }
+        if let h = p.height { out.append(h >= 4320 ? "8K" : h >= 2160 ? "4K" : "\(h)p") }
         if p.dolbyVision { out.append("DV") } else if p.hdr { out.append("HDR") }
         if let c = p.codec { out.append(c) }
         if let a = p.audio, a.contains("Atmos") { out.append("Atmos") }
@@ -82,7 +83,7 @@ enum StreamRank {
         }
         if p.dolbyVision { s += 8 } else if p.hdr { s += 6 }
         if let a = p.audio {
-            s += (a.contains("Atmos") || a.contains("TrueHD")) ? 8 : a.contains("DTS") ? 6 : 2
+            s += (a.contains("Atmos") || a.contains("TRUEHD")) ? 8 : a.contains("DTS") ? 6 : 2
         }
         if let n = p.seeders {
             s += n >= 500 ? 18 : n >= 100 ? 14 : n >= 25 ? 9 : n >= 5 ? 4 : n >= 1 ? 0 : -18
@@ -92,32 +93,39 @@ enum StreamRank {
             s += gib <= 0.15 ? -10 : gib <= 8 ? 6 : gib >= 80 ? -12 : 0
         }
         if p.cached { s += 32 }
-        if !lang.isEmpty, matchesLang(p.upper, lang) { s += 20 }
+        let base = String(lang.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first ?? "")
+        if !base.isEmpty, p.languages.contains(base) || (langMarkers[base] == nil && matchesLang(p.upper, lang)) {
+            s += 20
+        }
         return s
     }
 
     static let langMarkers: [String: [String]] = [
-        "ja": ["JAPANESE", "JPN", "JAP", "DUAL AUDIO", "DUAL-AUDIO", "🇯🇵"],
-        "en": ["ENGLISH", "ENG", "DUAL AUDIO", "DUAL-AUDIO", "🇬🇧", "🇺🇸"],
+        "ja": ["JAPANESE", "JPN", "JAP", "🇯🇵"],
+        "en": ["ENGLISH", "ENG", "🇬🇧", "🇺🇸"],
         "es": ["SPANISH", "ESPAÑOL", "SPA", "LATINO", "🇪🇸", "🇲🇽"],
-        "fr": ["FRENCH", "FRANÇAIS", "FRE", "VFF", "TRUEFRENCH", "🇫🇷"],
-        "de": ["GERMAN", "DEUTSCH", "GER", "🇩🇪"],
+        "fr": ["FRENCH", "FRANÇAIS", "FRE", "FRA", "VFF", "TRUEFRENCH", "🇫🇷"],
+        "de": ["GERMAN", "DEUTSCH", "GER", "DEU", "🇩🇪"],
         "it": ["ITALIAN", "ITA", "🇮🇹"],
         "pt": ["PORTUGUESE", "POR", "DUBLADO", "🇧🇷", "🇵🇹"],
         "hi": ["HINDI", "HIN", "🇮🇳"],
         "ko": ["KOREAN", "KOR", "🇰🇷"],
-        "zh": ["CHINESE", "MANDARIN", "CHI", "🇨🇳"],
+        "zh": ["CHINESE", "MANDARIN", "CHI", "ZHO", "🇨🇳"],
         "ru": ["RUSSIAN", "RUS", "🇷🇺"],
         "ar": ["ARABIC", "ARA", "🇸🇦"],
     ]
 
     static func matchesLang(_ upper: String, _ lang: String) -> Bool {
-        let code = String(lang.prefix(2))
-        let markers = langMarkers[code] ?? [lang.uppercased()]
-        let words = Set(upper.components(separatedBy: CharacterSet.alphanumerics.inverted))
-        return markers.contains { m in
-            m.count <= 3 && m.allSatisfy(\.isLetter) ? words.contains(m) : upper.contains(m)
-        } || upper.contains("MULTI")
+        let base = String(lang.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first ?? "")
+        guard !base.isEmpty else { return false }
+        let markers = langMarkers[base] ?? langMarkers.values.first { $0.contains(base.uppercased()) } ?? [base.uppercased()]
+        return mentions(markers, in: upper, words: Set(upper.components(separatedBy: CharacterSet.alphanumerics.inverted)))
+    }
+
+    private static func mentions(_ markers: [String], in upper: String, words: Set<String>) -> Bool {
+        markers.contains { marker in
+            marker.allSatisfy(\.isLetter) ? words.contains(marker) : upper.contains(marker)
+        }
     }
 
     // MARK: - Parsing
@@ -128,8 +136,11 @@ enum StreamRank {
         p.upper = u
         let tokens = Set(u.components(separatedBy: CharacterSet.alphanumerics.inverted))
 
+        p.languages = langMarkers.compactMap { code, markers in
+            mentions(markers, in: u, words: tokens) ? code : nil
+        }.sorted()
         p.height = [4320, 2160, 1440, 1080, 720, 576, 540, 480, 360].first { h in
-            u.contains("\(h)P") || (h == 2160 && (u.contains("4K") || u.contains("UHD"))) || (h == 4320 && u.contains("8K"))
+            tokens.contains("\(h)P") || (h == 2160 && (tokens.contains("4K") || tokens.contains("UHD"))) || (h == 4320 && tokens.contains("8K"))
         }
         let sources: [(String, String)] = [("REMUX", "REMUX"), ("BLURAY", "BluRay"), ("BLU-RAY", "BluRay"),
             ("WEB-DL", "WEB-DL"), ("WEBDL", "WEB-DL"), ("WEBRIP", "WEBRip"), ("HDTV", "HDTV"),
@@ -143,13 +154,23 @@ enum StreamRank {
         p.hdr = p.dolbyVision || ["HDR10+", "HDR10", "HDR", "HLG"].contains { u.contains($0) }
         p.audio = ["TRUEHD ATMOS", "ATMOS", "TRUEHD", "DTS-HD", "DTS", "EAC3", "DDP", "AAC"]
             .first { u.contains($0) }.map { $0.contains("ATMOS") ? "Atmos" : $0 }
-        p.channels = ["7.1", "5.1", "2.0"].first { u.contains($0) }
+        if p.audio != nil {
+            // Avoid labelling a file size like "5.1 GB" as a speaker layout.
+            p.channels = ["7.1", "5.1", "2.0"].first { channels in
+                guard let range = u.range(of: channels) else { return false }
+                let after = u[range.upperBound...].drop(while: { $0 == " " })
+                return !["GB", "GIB", "MB", "MIB", "TB", "TIB"].contains(where: { after.hasPrefix($0) })
+            }
+        }
 
         for tag in ["RD+", "AD+", "PM+", "TB+", "DL+", "ED+", "OC+", "PK+"] where u.contains("[\(tag)]") || u.contains(tag) {
             p.cached = true; p.cachedTag = tag; break
         }
-        if !p.cached, u.contains("⚡") || u.contains("[CACHED]") || u.contains("INSTANT") {
-            p.cached = true; p.cachedTag = "⚡"
+        if !p.cached, u.contains("⚡") || tokens.contains("CACHED") || tokens.contains("INSTANT") {
+            p.cached = true; p.cachedTag = "Cached"
+        }
+        if u.contains("UNCACHED") || u.contains("NOT CACHED") || u.contains("NOT-CACHED") {
+            p.cached = false; p.cachedTag = nil
         }
         p.seeders = firstNumber(after: ["👤", "👥", "SEEDERS:", "SEEDS:"], in: u)
         p.sizeBytes = parseSize(after: "💾", in: text) ?? parseSize(after: nil, in: text)
@@ -185,10 +206,70 @@ enum StreamRank {
             let w = w.replacingOccurrences(of: ",", with: ".")
             // "4.2GB"
             if let idx = w.firstIndex(where: \.isLetter), idx != w.startIndex,
-               let n = Double(w[..<idx]), let m = units[String(w[idx...])] { return n * m }
+               let n = Double(w[..<idx]), let m = units[String(w[idx...])], n > 0, (n * m).isFinite { return n * m }
             // "4.2 GB"
-            if let n = Double(w), i + 1 < words.count, let m = units[words[i + 1]] { return n * m }
+            if let n = Double(w), i + 1 < words.count, let m = units[words[i + 1]], n > 0, (n * m).isFinite { return n * m }
         }
         return nil
+    }
+}
+
+/// Derived once per returned link. Filtering and rendering never parse the
+/// filename again, including while download progress updates are arriving.
+struct SourceCard: Identifiable {
+    enum Order: String, CaseIterable {
+        case recommended = "Smart", quality = "Resolution", size = "Smallest first"
+    }
+    enum Quality: String, CaseIterable {
+        case all = "All qualities", uhd = "4K and up", hd = "1080p to 1440p", compact = "720p and below"
+        func accepts(_ height: Int?) -> Bool {
+            switch self {
+            case .all: return true
+            case .uhd: return (height ?? 0) >= 2160
+            case .hd: return (1080..<2160).contains(height ?? 0)
+            case .compact: return (1...720).contains(height ?? 0)
+            }
+        }
+    }
+    let source: Source
+    let resolution: Int?
+    let size: Double?
+    let heading: String
+    let traits: [String]
+    var id: UUID { source.id }
+
+    init(_ source: Source) {
+        self.source = source
+        let parsed = StreamRank.parse(source.name)
+        resolution = parsed.height
+        size = parsed.sizeBytes
+        var title = [String]()
+        if let h = parsed.height { title.append(h >= 4320 ? "8K" : h >= 2160 ? "4K" : "\(h)p") }
+        if let origin = parsed.source { title.append(origin) }
+        if let bytes = parsed.sizeBytes {
+            let gib = bytes / 1_073_741_824
+            title.append(gib >= 1 ? String(format: "%.1f GB", gib) : String(format: "%.0f MB", bytes / 1_048_576))
+        }
+        heading = title.isEmpty ? "Play stream" : title.joined(separator: "  ·  ")
+        var badges = [String]()
+        if let codec = parsed.codec { badges.append(codec) }
+        if parsed.dolbyVision { badges.append("Dolby Vision") }
+        else if parsed.hdr { badges.append("HDR") }
+        if let audio = parsed.audio { badges.append(audio) }
+        if let channels = parsed.channels { badges.append(channels) }
+        if parsed.cached { badges.append("Cached") }
+        if let seeders = parsed.seeders { badges.append("\(seeders) seeds") }
+        let languages = parsed.languages
+        if !languages.isEmpty { badges.append(languages.joined(separator: " / ").uppercased()) }
+        traits = badges
+    }
+
+    static func select(_ cards: [Self], order: Order, quality: Quality) -> [Self] {
+        let matches = quality == .all ? cards : cards.filter { quality.accepts($0.resolution) }
+        switch order {
+        case .recommended: return matches
+        case .quality: return matches.sorted { ($0.resolution ?? 0) > ($1.resolution ?? 0) }
+        case .size: return matches.sorted { ($0.size ?? .infinity) < ($1.size ?? .infinity) }
+        }
     }
 }
