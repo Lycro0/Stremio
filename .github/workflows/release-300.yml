@@ -186,7 +186,7 @@ jobs:
 
   simulator:
     name: iPhone Simulator
-    runs-on: macos-26
+    runs-on: macos-26-intel
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
     steps:
