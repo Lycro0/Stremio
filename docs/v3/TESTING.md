@@ -1,0 +1,19 @@
+# Verification record
+
+## Local checks on the initial candidate
+
+- `python3 scripts/verify_versions.py` checks version, lockfile, identifiers and installer naming. Workflow lint and shell syntax checks cover the new release paths.
+- `cargo test --locked -p stream-ranking -p debrid -p credential-store -p media-integrations` passed 31 unit tests on Linux. These packages are separate from the Windows executable suite.
+- Swift 6.2.1 parsed the application sources. Eight portable Swift executables passed for artwork, download safety, captions, viewer isolation, subtitle selection, track restoration, routing, remux and related helpers. Routing and timestamps share an executable. The native build runs the full list in `ios/build.sh`.
+- An isolated URLSession exercise used a loopback HTTP server. Checked a 64 KiB no-store response, a streamed oversized response without Content-Length, HTTP 403, empty data and 30 immediate or delayed cancellations.
+- Slint 1.17.1 checked the shell. Offline screenshot review used copies of the native Slint files with inputs supplied to the viewer, public catalogue art, synthetic profile data and a still for the player. This exercises rendering independently of Rust callbacks and MPV. No test artwork or profile data goes in the packages.
+
+## Visual review
+
+Compared 2.0.3 and redesigned Home and profile entry. Reviewed Home at 900, 1280, 1366, 1600, 1920, 2560, 3440 and 3840 pixel widths, plus player controls, search, signed-out library, downloads, empty Discover and add-ons and compact settings. The passes addressed unused navigation space, profile sizing and search guidance. At large desktop sizes the hero scales independently from shelf width. At compact sizes fewer cards fit and the rightmost card indicates more content. Version strings, artwork during playback and signed-in data require runtime input.
+
+## CI and acceptance
+
+Use the linked run in [release tracking](RELEASE.md) for build results. The stable 2.0.3 run passed 70 selected desktop tests with 96 filtered. The new job requests the entire desktop test executable serially. The simulator job uses a disposable copy of the project configured for the Simulator SDK. The device build stays arm64. A screenshot from the offline catalogue demonstrates a UI state only. The production IPA is separate and unsigned.
+
+Repeat on devices with a backed-up 2.0.3 profile. Check PIN reset and removal, add-on order, history, offline files and sync after a viewer switch. Exercise full keyboard navigation, screen readers, larger text, rotation, Bluetooth, interruptions, AirPlay, PiP and sleep. Try a local video, a supported remote stream and an unavailable provider. Verify caption delay after seeking, alternate audio, buffering recovery and track changes. Test the updater with the actual stable feed. Record credentials only in protected system storage. No personal accounts, paid services or physical devices are part of the local results.
