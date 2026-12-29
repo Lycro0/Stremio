@@ -48,7 +48,22 @@ const MAX_CONCURRENT_DOWNLOADS: usize = 8;
 const MAX_CONCURRENT_DISK_READS: usize = 4;
 const MAX_CONCURRENT_DECODES: usize = 3;
 const MAX_FETCH_WORKERS: usize = 16;
+// Bound a burst of obsolete rows during fast scrolling. Keep the most recently
+// requested viewport and let evicted keys be requested again on re-entry.
+const MAX_WAITING_IMAGES: usize = 192;
 const MAX_RETRY_ATTEMPTS: u32 = 3;
+
+impl FetchQueue {
+    fn enqueue(&mut self, job: FetchJob) -> Option<String> {
+        let evicted = if self.jobs.len() >= MAX_WAITING_IMAGES {
+            self.jobs.pop_front().map(|oldest| oldest.url)
+        } else {
+            None
+        };
+        self.jobs.push_back(job);
+        evicted
+    }
+}
 
 struct FetchJob {
     url: String,
@@ -183,7 +198,7 @@ fn client() -> &'static reqwest::Client {
         );
         headers.insert(
             reqwest::header::ACCEPT,
-            "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
+            "image/webp,image/jpeg,image/png"
                 .parse()
                 .expect("valid Accept"),
         );
@@ -212,25 +227,23 @@ fn decode_semaphore() -> &'static Arc<Semaphore> {
 }
 
 fn schedule_fetch(url: String) {
-    let now = Instant::now();
-    let previous_attempts = match download_state().get(&url) {
-        Some(DownloadState::InProgress) => return,
-        Some(DownloadState::Failed { retry_at, .. }) if retry_at > now => return,
-        Some(DownloadState::Failed { attempts, .. }) => attempts,
-        None => 0,
-    };
-
-    download_state().insert(url.clone(), DownloadState::InProgress);
     start_disk_maintenance_once();
-
     let workers_to_start = {
         let mut queue = fetch_queue()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        queue.jobs.push_back(FetchJob {
-            url,
-            previous_attempts,
-        });
+        // Claim the key under the same lock as enqueue. Simultaneous view
+        // callbacks must not create two downloads for one slot.
+        let previous_attempts = match download_state().get(&url) {
+            Some(DownloadState::InProgress) => return,
+            Some(DownloadState::Failed { retry_at, .. }) if retry_at > Instant::now() => return,
+            Some(DownloadState::Failed { attempts, .. }) => attempts,
+            None => 0,
+        };
+        download_state().insert(url.clone(), DownloadState::InProgress);
+        if let Some(oldest) = queue.enqueue(FetchJob { url, previous_attempts }) {
+            download_state().invalidate(&oldest);
+        }
         let available_workers = MAX_FETCH_WORKERS.saturating_sub(queue.active_workers);
         let workers_to_start = available_workers.min(queue.jobs.len());
         queue.active_workers += workers_to_start;
@@ -287,7 +300,7 @@ impl ArtworkSlot {
 
     fn split(key: &str) -> (Self, &str) {
         if let Some((spec, url)) = key.split_once('|') {
-            for slot in [Self::Detail, Self::Logo, Self::Backdrop, Self::Episode] {
+            for slot in [Self::Poster, Self::Detail, Self::Logo, Self::Backdrop, Self::Episode] {
                 if spec == slot.spec() {
                     return (slot, url);
                 }
@@ -299,7 +312,10 @@ impl ArtworkSlot {
 
 pub fn slot_image(url: Option<&Url>, slot: ArtworkSlot) -> (slint::SharedString, slint::Image) {
     let Some(url) = url else { return Default::default() };
-    let key = format!("{}|{url}", slot.spec());
+    let key = match slot {
+        ArtworkSlot::Poster => url.to_string(),
+        _ => format!("{}|{url}", slot.spec()),
+    };
     let image = get_image(&key, true);
     (key.into(), image)
 }
@@ -460,10 +476,14 @@ async fn download_and_cache(url: &str, disk_key: &str, slot: ArtworkSlot) -> Res
         .acquire_owned()
         .await
         .map_err(|_| "image network queue closed".to_owned())?;
-    let bytes = download_with_retry(url).await?;
+    let (bytes, persist) = download_with_retry(url).await?;
+    drop(_permit);
     crate::performance::counters().record_image_download();
 
     let (decoded, bytes) = decode(bytes, slot).await?;
+    if !persist {
+        return Ok(decoded);
+    }
     let path = cache_path(disk_key);
     match tokio::task::spawn_blocking(move || write_cache_file(&path, &bytes)).await {
         Ok(Ok(())) => {}
@@ -473,7 +493,18 @@ async fn download_and_cache(url: &str, disk_key: &str, slot: ArtworkSlot) -> Res
     Ok(decoded)
 }
 
-async fn download_with_retry(url: &str) -> Result<Vec<u8>, String> {
+fn permits_persistence(headers: &reqwest::header::HeaderMap) -> bool {
+    headers.get_all(reqwest::header::CACHE_CONTROL).iter().all(|value| {
+        value.to_str().is_ok_and(|policy| {
+            policy.split(',').all(|part| {
+                let name = part.split('=').next().unwrap_or_default().trim();
+                !name.eq_ignore_ascii_case("no-store") && !name.eq_ignore_ascii_case("no-cache")
+            })
+        })
+    })
+}
+
+async fn download_with_retry(url: &str) -> Result<(Vec<u8>, bool), String> {
     let mut last_error = "request was not attempted".to_owned();
 
     for attempt in 0..MAX_RETRY_ATTEMPTS {
@@ -514,6 +545,7 @@ async fn download_with_retry(url: &str) -> Result<Vec<u8>, String> {
         }
 
         let mut body = Vec::with_capacity(response.content_length().unwrap_or(0) as usize);
+        let persist = permits_persistence(response.headers());
         let mut stream = response.bytes_stream();
         let mut failed = None;
         while let Some(chunk) = stream.next().await {
@@ -536,7 +568,7 @@ async fn download_with_retry(url: &str) -> Result<Vec<u8>, String> {
             continue;
         }
         if !body.is_empty() {
-            return Ok(body);
+            return Ok((body, persist));
         }
         last_error = "empty image response".to_owned();
     }
@@ -620,7 +652,7 @@ fn decode_for_slot(bytes: &[u8], slot: ArtworkSlot) -> Result<ImageEntry, String
         }
     }
 
-    let image = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
+    let image = image::DynamicImage::from_decoder(decoder).map_err(|error| error.to_string())?;
     let image = if image.width() > max_width || image.height() > max_height {
         image.resize(
             max_width,
@@ -951,6 +983,37 @@ mod tests {
         assert_eq!((decoded.width(), decoded.height()), (2, 1));
         // RGB pixels are preserved and every alpha byte is opaque.
         assert_eq!(decoded.as_bytes(), [255, 0, 0, 255, 0, 128, 255, 255]);
+    }
+
+    #[test]
+    fn discard_oldest_work_when_scrolling_thousands_of_covers() {
+        let mut queue = super::FetchQueue::default();
+        for n in 0..10_000usize {
+            let lost = queue.enqueue(super::FetchJob { url: n.to_string(), previous_attempts: 0 });
+            assert_eq!(lost, n.checked_sub(super::MAX_WAITING_IMAGES).map(|i| i.to_string()));
+            assert!(queue.jobs.len() <= super::MAX_WAITING_IMAGES);
+        }
+        assert_eq!(queue.jobs.back().unwrap().url, "9999");
+    }
+
+    #[test]
+    fn cache_directives_apply_across_headers() {
+        use reqwest::header::{HeaderMap, CACHE_CONTROL};
+        let mut headers = HeaderMap::new();
+        headers.insert(CACHE_CONTROL, "private, max-age=300".parse().unwrap());
+        assert!(super::permits_persistence(&headers));
+        headers.append(CACHE_CONTROL, "NO-STORE".parse().unwrap());
+        assert!(!super::permits_persistence(&headers));
+        headers.insert(CACHE_CONTROL, "no-cache".parse().unwrap());
+        assert!(!super::permits_persistence(&headers));
+    }
+
+    #[test]
+    fn explicit_poster_key_never_reaches_origin() {
+        let original = "https://example.org/path?lang=ko";
+        let poster = format!("{}|{original}", super::ArtworkSlot::Poster.spec());
+        assert_eq!(super::artwork_candidates(&poster), [original]);
+        assert!(decode_image(b"broken poster").is_err());
     }
 
     #[test]
