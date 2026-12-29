@@ -18,7 +18,10 @@ use stremio_core::{
         Runtime, RuntimeAction,
         msg::{Action, ActionCatalogWithFilters, ActionCtx, ActionLoad},
     },
-    types::{addon::ExtraValue, resource::MetaItemPreview},
+    types::{
+        addon::{ExtraValue, ResourceRequest},
+        resource::MetaItemPreview,
+    },
 };
 
 static LAST_SYNC_STATE: OnceLock<Mutex<Option<SyncFingerprint>>> = OnceLock::new();
@@ -254,35 +257,33 @@ pub fn setup(
         let runtime = runtime.clone();
         let ui_weak = ui_weak.clone();
         move |query| {
+            // Resolve edits in order and only reset the viewport if this
+            // provider can actually answer the new request.
+            let Ok(model) = runtime.model() else { return };
+            let discover = &model.discover;
+            let Some(request) = search_request(
+                discover.selected.as_ref().map(|s| &s.request),
+                discover.selectable.types.first().map(|t| &t.request),
+                discover
+                    .selectable
+                    .extra
+                    .iter()
+                    .any(|field| field.name == "search"),
+                query.as_str(),
+            ) else {
+                return;
+            };
+            drop(model);
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_discover_has_next_page(false);
                 ui.set_discover_scroll_y(0.0);
             }
             clear_sync_state();
-            // Resolve edits in order. An empty account may have no selected or
-            // selectable catalog, especially while add-ons are loading.
-            let Ok(model) = runtime.model() else { return };
-            let discover = &model.discover;
-            let query = query.trim();
-            if !query.is_empty() && !discover.selectable.extra.iter().any(|e| e.name == "search") {
-                return;
-            }
-            let Some(mut request) = discover.selected.as_ref().map(|s| s.request.clone())
-                .or_else(|| discover.selectable.types.first().map(|t| t.request.clone()))
-            else { return };
-            drop(model);
-            request.path.extra.retain(|e| e.name != "search");
-            if !query.is_empty() {
-                request.path.extra.push(ExtraValue {
-                    name: "search".to_string(),
-                    value: query.to_string(),
-                });
-            }
             runtime.dispatch(RuntimeAction {
                 field: None,
-                action: Action::Load(ActionLoad::CatalogWithFilters(Some(
-                    CatalogSelected { request },
-                ))),
+                action: Action::Load(ActionLoad::CatalogWithFilters(Some(CatalogSelected {
+                    request,
+                }))),
             });
         }
     });
@@ -655,4 +656,76 @@ fn prettify_extra_name(name: &str) -> String {
         first.make_ascii_uppercase();
     }
     label
+}
+
+fn search_request(
+    selected: Option<&ResourceRequest>,
+    fallback: Option<&ResourceRequest>,
+    searchable: bool,
+    query: &str,
+) -> Option<ResourceRequest> {
+    let query = query.trim();
+    if !query.is_empty() && !searchable {
+        return None;
+    }
+    let mut request = selected.or(fallback)?.clone();
+    // Offsets belong to the previous result set, unlike genre and provider filters.
+    request
+        .path
+        .extra
+        .retain(|field| !matches!(field.name.as_str(), "search" | "skip"));
+    if !query.is_empty() {
+        request.path.extra.push(ExtraValue {
+            name: "search".into(),
+            value: query.into(),
+        });
+    }
+    Some(request)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stremio_core::types::addon::ResourcePath;
+
+    fn catalog(id: &str) -> ResourceRequest {
+        let mut path = ResourcePath::without_extra("catalog", "series", id);
+        for (name, value) in [("genre", "Drama"), ("search", "old"), ("skip", "100")] {
+            path.extra.push(ExtraValue {
+                name: name.into(),
+                value: value.into(),
+            });
+        }
+        ResourceRequest::new(
+            "https://provider.invalid/manifest.json".parse().unwrap(),
+            path,
+        )
+    }
+
+    #[test]
+    fn empty_account_accepts_edits_without_dispatching() {
+        for input in ["", "  ", "映画", "새로운"] {
+            assert!(search_request(None, None, true, input).is_none());
+        }
+        assert!(search_request(Some(&catalog("a")), None, false, "title").is_none());
+    }
+
+    #[test]
+    fn clearing_search_keeps_selected_provider_and_filters_but_resets_page() {
+        let selected = catalog("dramas");
+        let request = search_request(Some(&selected), Some(&catalog("top")), false, "  ").unwrap();
+        assert_eq!(request.path.id, "dramas");
+        assert_eq!(request.path.extra, selected.path.extra[..1]);
+    }
+
+    #[test]
+    fn typing_replaces_search_and_can_start_from_the_first_provider() {
+        let mut current = catalog("top");
+        for input in ["제", "제목", "日本語"] {
+            current = search_request(None, Some(&current), true, &format!(" {input} ")).unwrap();
+            assert_eq!(current.path.extra.len(), 2);
+            assert_eq!(current.path.extra[1].value, input);
+            assert_eq!(current.path.extra[1].name, "search");
+        }
+    }
 }
