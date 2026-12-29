@@ -608,6 +608,19 @@ mod tests {
     }
 
     #[test]
+    fn major_upgrade_is_offered_once_and_ignores_preview_builds() {
+        let releases = || {
+            ["2.0.3", "3.0.0", "3.1.0-preview.1"].into_iter().map(|version| Release {
+                version: version.to_owned(),
+                ..Release::default()
+            })
+        };
+        let offered = latest_stable_release(releases(), "2.0.3").unwrap();
+        assert_eq!(offered.version, "3.0.0");
+        assert!(latest_stable_release(releases(), "3.0.0").is_none());
+    }
+
+    #[test]
     fn release_urls_and_api_lookups_use_the_versioned_tag() {
         assert_eq!(canonical_release_tag("1.2.3"), "v1.2.3");
         assert_eq!(canonical_release_tag("v1.2.3"), "v1.2.3");
