@@ -24,6 +24,11 @@ import Foundation
         precondition(Browse.isChart(name: "This week's Top 10 shows", key: "custom"))
         precondition(!Browse.isChart(name: "Popular", key: "top"))
         precondition(!Browse.isChart(name: "Top 100", key: "list"))
+        let season = (0..<2400).map { Episode(id: "opaque-\($0)", name: "Épisode \($0)", season: 8, number: $0) }
+        precondition(Browse.episodes(in: season, matching: " 1456 ") { _ in fatalError() }.first?.id == "opaque-1456")
+        precondition(Browse.episodes(in: season, matching: "épisode 1951") { $0.name }.count == 1)
+        precondition(Browse.episodes(in: season, matching: "Épisode") { _ in nil }.isEmpty)
+        precondition(Browse.episodes(in: season, matching: "") { _ in nil }.count == season.count)
         var received = [Int: Int]()
         await Browse.load(Array(0..<200), limit: 3, fetch: { $0 * 2 }, receive: { received[$0] = $1 })
         precondition(received.count == 200 && received[42] == 84)

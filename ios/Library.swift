@@ -4,7 +4,7 @@ import SwiftUI
 // poster grid or list with watch progress, search, local favorites, watched filters,
 // pull-to-refresh, and a context menu (favorite, mark watched, remove).
 
-fileprivate let libAccent = Color(red:207.0/255, green:16.0/255, blue:43.0/255)
+fileprivate let libAccent = NetflixTheme.accent
 
 fileprivate struct LibEntry: Identifiable {
     let title: Title
@@ -19,7 +19,7 @@ fileprivate struct LibEntry: Identifiable {
 }
 
 fileprivate enum LibFilter: String, CaseIterable, Identifiable {
-    case all = "All", favorites = "Favorites", watched = "Watched", unwatched = "Unwatched"
+    case all = "All", inProgress = "In progress", favorites = "Favorites", watched = "Watched", unwatched = "Unwatched"
     var id: String { rawValue }
 }
 
@@ -91,7 +91,8 @@ struct LibraryView: View {
     @State private var batch: Task<Void,Never>?
     @State private var batchMessage = ""
     @State private var type = "all"
-    @State private var sort = LibSort.lastWatched
+    @AppStorage("library.order") private var sort = LibSort.lastWatched
+    @State private var pendingRemoval: LibEntry?
     @State private var loading = false
     @State private var failed = false
     @State private var loadID = UUID()
@@ -118,14 +119,15 @@ struct LibraryView: View {
     private func matches(_ e: LibEntry, _ f: LibFilter) -> Bool {
         switch f {
         case .all: return true
+        case .inProgress: return e.progress > 0 && e.progress < 1
         case .favorites: return favorites.contains(e.id)
         case .watched: return e.watched
         case .unwatched: return !e.watched
         }
     }
 
-    private var shown: [LibEntry] {
-        let filtered = typed.filter { matches($0, filter) }
+    private func shown(_ scoped: [LibEntry]) -> [LibEntry] {
+        let filtered = scoped.filter { matches($0, filter) }
         switch sort {
         case .lastWatched:
             return filtered.sorted {
@@ -186,6 +188,13 @@ struct LibraryView: View {
         .alert("Library update failed", isPresented: Binding(
             get: { !actionError.isEmpty }, set: { if !$0 { actionError = "" } }
         )) { Button("OK") { actionError = "" } } message: { Text(actionError) }
+        .confirmationDialog("Remove from library?", isPresented: Binding(
+            get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }
+        ), titleVisibility: .visible, presenting: pendingRemoval) { entry in
+            Button("Remove from library", role: .destructive) { Task { await remove(entry) } }
+        } message: { entry in
+            Text(entry.title.name)
+        }
         .onDisappear { batch?.cancel() }
         .onChange(of: profile.library) { _ in Task { await load() } }
     }
@@ -201,7 +210,8 @@ struct LibraryView: View {
     }
 
     private var content: some View {
-        let visibleEntries = shown
+        let scoped = typed
+        let visibleEntries = shown(scoped)
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -213,7 +223,8 @@ struct LibraryView: View {
                                     .foregroundColor(type == t ? .white : .gray)
                                     .background(Capsule().fill(type == t ? libAccent : Color.white.opacity(0.08)))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.plain).frame(minHeight: 44)
+                            .accessibilityAddTraits(type == t ? .isSelected : [])
                         }
                     }
                     .padding(.horizontal)
@@ -222,13 +233,14 @@ struct LibraryView: View {
                     HStack(spacing: 8) {
                         ForEach(LibFilter.allCases) { f in
                             Button { filter = f } label: {
-                                Text("\(f.rawValue) \(typed.filter { matches($0, f) }.count)")
+                                Text("\(f.rawValue) \(scoped.filter { matches($0, f) }.count)")
                                     .font(.caption.weight(.semibold))
                                     .padding(.horizontal, 12).padding(.vertical, 6)
                                     .foregroundColor(.white)
                                     .background(Capsule().fill(filter == f ? libAccent : Color.white.opacity(0.1)))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.plain).frame(minHeight: 44)
+                            .accessibilityAddTraits(filter == f ? .isSelected : [])
                         }
                     }
                     .padding(.horizontal)
@@ -347,7 +359,7 @@ struct LibraryView: View {
         }
         if !entry.raw.isEmpty {
             Button(role: .destructive) {
-                Task { await remove(entry) }
+                pendingRemoval = entry
             } label: { Label("Remove from library", systemImage: "trash") }
         }
     }
@@ -468,7 +480,11 @@ struct LibraryView: View {
         guard let key = LibStore.destination(profile), !entry.raw.isEmpty else { return }
         do {
             try await LibStore.remove(entry, key: key)
+            loadID = UUID()
+            loading = false
+            selected.remove(entry.id)
             entries.removeAll { $0.id == entry.id }
+            if type != "all" && !entries.contains(where: { $0.title.type == type }) { type = "all" }
             await profile.refresh()
         } catch {
             actionError = "Couldn’t confirm removal. Refresh your library and try again."

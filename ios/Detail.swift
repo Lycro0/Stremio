@@ -43,7 +43,8 @@ private struct DetailMeta {
         releaseInfo = text("releaseInfo")
         if releaseInfo.isEmpty, let year = meta["year"] { releaseInfo = "\(year)" }
         runtime = text("runtime")
-        rating = text("imdbRating")
+        let score = text("imdbRating").trimmingCharacters(in: .whitespacesAndNewlines)
+        if let value = Double(score), value > 0, value <= 10 { rating = score }
         genres = meta["genres"] as? [String] ?? meta["genre"] as? [String] ?? []
         cast = meta["cast"] as? [String] ?? []
         let links = meta["links"] as? [API.Object] ?? []
@@ -153,6 +154,9 @@ struct Detail: View {
     @State private var failed = false
     @State private var meta = DetailMeta()
     @State private var progressTick = 0
+    @State private var episodeQuery = ""
+    @State private var suggestedInSeries: Episode?
+    @AppStorage("browse.hideSpoilers") private var hideSpoilers = false
     @State private var expandedDescription = false
     @State private var trailerItem: DetailTrailer?
     @AppStorage("player.autoNext") private var autoNext = true
@@ -208,7 +212,7 @@ struct Detail: View {
 
     private var nextEpisodeTitle: String? {
         guard let next = nextEpisode else { return nil }
-        if let real = episodeTitle(next) { return real }
+        if !hideSpoilers, let real = episodeTitle(next) { return real }
         return next.season == 0 ? "Special \(next.number)" : "Episode \(next.number)"
     }
 
@@ -250,11 +254,21 @@ struct Detail: View {
     private var suggested: Episode? {
         if !isSeries { return episodes.first }
         if episodeID != nil { return requestedEpisode }
+        return suggestedInSeries
+    }
+
+    // Do not reopen a viewer defaults suite or walk a whole series on each
+    // keystroke, image load or download progress update.
+    private func refreshSuggestion() {
+        guard isSeries, episodeID == nil else { return }
+        let prefs = ViewerPrefs.current
         let available = episodes.filter { $0.isAvailable }
         let regular = available.filter { $0.season > 0 }
         let list = regular.isEmpty ? available : regular
-        return list.last { !DetailProgress.watched($0.id) && DetailProgress.fraction($0.id) != nil }
-            ?? list.first { !DetailProgress.watched($0.id) } ?? list.first
+        suggestedInSeries = list.last {
+            prefs.double(forKey: "resume." + $0.id) > 0 && prefs.double(forKey: "duration." + $0.id) > 0
+                && !prefs.bool(forKey: "watched." + $0.id)
+        } ?? list.first { !prefs.bool(forKey: "watched." + $0.id) } ?? list.first
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -323,12 +337,14 @@ struct Detail: View {
         .fullScreenCover(item: $playing, onDismiss: advance) { source in
             Cinema(source: source, videoID: selected?.id, parentID: title.id, mediaTitle: presenceTitle, mediaType: title.type,
                    showName: title.name, episodeTitle: selectedEpisodeTitle, poster: meta.poster ?? title.poster,
-                   nextTitle: nextEpisodeTitle, nextThumbnail: nextEpisode?.thumbnail) {
+                   nextTitle: nextEpisodeTitle, nextThumbnail: hideSpoilers ? nil : nextEpisode?.thumbnail) {
                 if let id = selected?.id { DetailProgress.setWatched(id, true) }
                 finished = source
                 playing = nil
             }
         }
+        .onChange(of: progressTick) { _ in refreshSuggestion() }
+        .onChange(of: season) { _ in episodeQuery = "" }
         .onChange(of: playing?.id) { _ in progressTick += 1 }
         .fullScreenCover(item: $trailerItem) { item in TrailerPlayer(youtubeID: item.id) }
     }
@@ -499,8 +515,7 @@ struct Detail: View {
         case .episodes:
             if !episodes.isEmpty {
                 seasonBar
-                let _ = progressTick
-                ForEach(episodes.filter { $0.season == season }) { episode in episodeRow(episode) }
+                episodeList
             }
         case .similar:
             VStack {
@@ -546,6 +561,31 @@ struct Detail: View {
             .font(.footnote)
     }
 
+    private var episodeList: some View {
+        let inSeason = episodes.filter { $0.season == season }
+        let visible = Browse.episodes(in: inSeason, matching: episodeQuery) { episode in
+            if hideSpoilers && !DetailProgress.watched(episode.id) { return nil }
+            return episodeTitle(episode)
+        }
+        return LazyVStack(alignment: .leading, spacing: 16) {
+            if inSeason.count > 12 {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass").foregroundColor(NetflixTheme.secondary)
+                    TextField(hideSpoilers ? "Find by episode number" : "Episode number or title", text: $episodeQuery)
+                        .autocorrectionDisabled().submitLabel(.search)
+                    if !episodeQuery.isEmpty {
+                        Button { episodeQuery = "" } label: {
+                            Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                        }.accessibilityLabel("Clear episode search")
+                    }
+                }.padding(.leading, 14).frame(minHeight: 46)
+                    .background(NetflixTheme.input, in: RoundedRectangle(cornerRadius: CinemaLayout.action))
+            }
+            if visible.isEmpty { Text("No matching episodes").foregroundColor(NetflixTheme.secondary) }
+            ForEach(visible) { episode in episodeRow(episode) }
+        }
+    }
+
     private var seasonBar: some View {
         HStack {
             Menu {
@@ -565,8 +605,10 @@ struct Detail: View {
             }
             Spacer()
             let inSeason = episodes.filter { $0.season == season }
-            let allWatched = !inSeason.isEmpty && inSeason.allSatisfy { DetailProgress.watched($0.id) }
+            let prefs = ViewerPrefs.current
+            let allWatched = !inSeason.isEmpty && inSeason.allSatisfy { prefs.bool(forKey: "watched." + $0.id) }
             Menu {
+                Toggle("Hide unwatched previews", isOn: $hideSpoilers)
                 Toggle("Play next", isOn: $autoNext).tint(NetflixTheme.accent)
                 Button {
                     for episode in inSeason { DetailProgress.setWatched(episode.id, !allWatched) }
@@ -578,7 +620,7 @@ struct Detail: View {
             } label: {
                 Image(systemName: "ellipsis.circle").font(.title3).foregroundColor(.white.opacity(0.8))
             }
-            .accessibilityLabel("Season options")
+            .frame(width: 44, height: 44).accessibilityLabel("Season options")
         }
     }
 
@@ -601,12 +643,14 @@ struct Detail: View {
         let watched = DetailProgress.watched(episode.id)
         let fraction = DetailProgress.fraction(episode.id)
         let number = "S\(episode.season):E\(episode.number)"
-        let heading = episodeTitle(episode) ?? "Episode \(episode.number)"
+        let hidden = hideSpoilers && !watched
+        let generic = episode.season == 0 ? "Special \(episode.number)" : "Episode \(episode.number)"
+        let heading = hidden ? generic : (episodeTitle(episode) ?? generic)
         let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 12))
         return Button { begin(episode, play: true) } label: {
             VStack(alignment: .leading, spacing: 8) {
                 layout {
-                    let urls = thumbnailURLs(episode)
+                    let urls = hidden ? [meta.background, meta.poster, title.poster].compactMap { $0 } : thumbnailURLs(episode)
                     FallbackImage(urls: urls).id(urls)
                         .frame(width: 128, height: 72)
                         .overlay {
@@ -621,19 +665,27 @@ struct Detail: View {
                             }
                         }.clipShape(RoundedRectangle(cornerRadius: 6))
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("\(episode.number). " + heading).font(.subheadline.bold()).lineLimit(3)
+                        Text(heading == generic ? heading : "\(episode.number). " + heading).font(.subheadline.bold()).lineLimit(3)
+                        if !episode.isAvailable {
+                            Label("Coming soon", systemImage: "calendar").font(.caption)
+                        } else if downloads.state(for: episode.id) == .done {
+                            Label("Downloaded", systemImage: "checkmark.circle.fill").font(.caption)
+                        } else if episode.id == (selected?.id ?? suggestedInSeries?.id) && !watched {
+                            Label(fraction == nil ? "Up next" : "Continue watching", systemImage: "play.fill").font(.caption)
+                        }
                         if let runtime = info?.runtime, !runtime.isEmpty { Text(runtime).font(.caption) }
                         if let date = info?.released, !date.isEmpty {
                             Text(date).font(.caption.monospacedDigit()).foregroundColor(NetflixTheme.secondary)
                         }
                     }
                 }
-                if let synopsis = info?.overview, !synopsis.isEmpty {
+                if !hidden, let synopsis = info?.overview, !synopsis.isEmpty {
                     Text(synopsis).font(.footnote).foregroundColor(NetflixTheme.secondary).lineLimit(3)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 .multilineTextAlignment(.leading)
         }.accessibilityLabel(number + ", " + heading + (watched ? ", watched" : ""))
+        .accessibilityValue(episode.isAvailable ? (downloads.state(for: episode.id) == .done ? "Downloaded" : "") : "Coming soon")
         .contextMenu {
             Button {
                 DetailProgress.setWatched(episode.id, !watched)
@@ -765,6 +817,7 @@ struct Detail: View {
             return
         }
         failed = episodes.isEmpty
+        refreshSuggestion()
         // A second provider can use a different ID for the same episode.
         let target = requestedEpisode
         season = target?.season ?? suggested?.season ?? seasons.first ?? 1

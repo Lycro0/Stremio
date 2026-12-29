@@ -26,6 +26,16 @@ enum Browse {
         return candidate
     }
 
+    /// Use exact episode numbers for large seasons, preserving the provider's
+    /// order and opaque IDs. A title lookup is never needed for numeric input.
+    static func episodes(in season: [Episode], matching input: String,
+                         title: (Episode) -> String?) -> [Episode] {
+        let term = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if term.isEmpty { return season }
+        if let n = Int(term) { return season.filter { $0.number == n } }
+        return season.filter { title($0)?.localizedStandardContains(term) == true }
+    }
+
     /// Stream results into their reserved slots without starting every provider
     /// at once. Cancellation stops both new requests and stale UI publications.
     @MainActor static func load<Item, Result>(

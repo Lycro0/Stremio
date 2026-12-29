@@ -30,7 +30,7 @@ enum AddonHealth {
         let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         let start = Date()
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await API.session.data(for: request)
             let ms = Int(Date().timeIntervalSince(start) * 1000)
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                 return "HTTP \(http.statusCode) · \(ms) ms"
@@ -41,7 +41,7 @@ enum AddonHealth {
             return "OK · \(ms) ms"
         } catch {
             if (error as? URLError)?.code == .timedOut { return "Timed out" }
-            return "Error: " + error.localizedDescription
+            return "Unable to connect"
         }
     }
 }
@@ -66,7 +66,7 @@ struct Addons: View {
     @State private var savingOrder = false
     @State private var details: AddonDetailItem?
     @State private var health = [String: String]()
-    private let accent = Color(red:207.0/255,green:16.0/255,blue:43.0/255)
+    private let accent = NetflixTheme.accent
 
     private var reordering: Bool { editMode == .active }
 
@@ -170,8 +170,9 @@ struct Addons: View {
                             .padding(.horizontal,14).padding(.vertical,7)
                             .foregroundColor(filter == item ? .white : .secondary)
                             .background(Capsule().fill(filter == item ? accent : Color.white.opacity(0.08)))
+                            .frame(minHeight: 44).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).accessibilityAddTraits(filter == item ? .isSelected : [])
                 }
             }
         }
@@ -439,6 +440,7 @@ private struct AddonDetails: View {
     @State private var manifest: API.Object?
     @State private var loadState = ""
     @State private var health = ""
+    @State private var copied = false
 
     private struct ResourceRow: Identifiable {
         let id = UUID()
@@ -480,13 +482,27 @@ private struct AddonDetails: View {
                 Section("Link") {
                     Text(URL(string: addon.transportUrl)?.host ?? "Custom source")
                         .font(.footnote.monospaced()).foregroundStyle(.secondary)
-                    Text("Full links may contain account keys. Only share them with people you trust.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if let url = URL(string:addon.transportUrl), !addon.transportUrl.isEmpty {
-                        ShareLink(item:url) { Label("Share add-on link",systemImage:"square.and.arrow.up") }.tint(accent)
+                    if let url = URL(string: addon.transportUrl), !addon.transportUrl.isEmpty {
+                        DisclosureGroup("Share or copy full link") {
+                            Text("This link may contain account keys. Only share it with people you trust.")
+                                .font(.caption).foregroundStyle(.secondary)
+                            ShareLink(item: url) {
+                                Label("Share add-on link", systemImage: "square.and.arrow.up")
+                            }
+                            Button {
+                                UIPasteboard.general.setItems([["public.utf8-plain-text": addon.transportUrl]],
+                                    options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
+                                copied = true
+                            } label: {
+                                Label(copied ? "Copied for two minutes" : "Copy on this iPhone", systemImage: copied ? "checkmark" : "doc.on.doc")
+                            }.buttonStyle(.borderless)
+                            .task(id: copied) {
+                                guard copied else { return }
+                                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                                if !Task.isCancelled { copied = false }
+                            }
+                        }.tint(accent)
                     }
-                    Button { UIPasteboard.general.string = addon.transportUrl } label: { Label("Copy link",systemImage:"doc.on.doc") }
-                        .tint(accent)
                     Button { Task { health = "Checking…"; health = await AddonHealth.check(addon.transportUrl) } } label: {
                         HStack {
                             Label("Check health",systemImage:"waveform.path.ecg")
