@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-swiftc -swift-version 5 -parse-as-library ios/StremioCore/ArtworkURLResolver.swift ios/tests/ArtworkTests.swift -o artwork-tests
+swiftc -swift-version 5 -parse-as-library ios/StremioCore/ArtworkURLResolver.swift ios/StremioCore/ArtworkTransfer.swift ios/tests/ArtworkTests.swift -o artwork-tests
 ./artwork-tests
 app=Payload/StremioOLED.app
 swiftc -swift-version 5 -parse-as-library ios/DownloadStorage.swift ios/tests/DownloadSafetyTests.swift -o download-tests

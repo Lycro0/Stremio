@@ -26,6 +26,17 @@ struct ArtworkURLResolver: Hashable {
         self.mediaID = mediaID ?? Self.identity(url)
     }
 
+    /// Reserve at most 12 megapixels per decoded frame. A portrait fallback
+    /// in a wide slot is aspect-fit by the view, so size it the same way here.
+    func thumbnailEdge(width w: Int, height h: Int) -> Int {
+        guard w > 0, h > 0 else { return 1 }
+        let x = Double(width) / Double(w), y = Double(height) / Double(h)
+        let scale = fit || (width > height && h > w) ? min(x, y) : max(x, y)
+        let budget = (12_000_000.0 / (Double(w) * Double(h))).squareRoot()
+        let longest = Double(max(w, h)) * min(1, scale, budget)
+        return max(1, Int(min(8192, ceil(longest))))
+    }
+
     private static func identity(_ url: URL) -> String {
         let parts = url.pathComponents
         switch url.host?.lowercased() {

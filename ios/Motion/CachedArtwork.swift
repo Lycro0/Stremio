@@ -74,7 +74,7 @@ private actor ArtworkDisk {
         index()
         let path = file(url)
         guard let entry = entries[path] else { return nil }
-        guard entry.size > 0, entry.size <= 16 * 1024 * 1024,
+        guard entry.size > 0, entry.size <= ArtworkResponse.limit,
               let data = try? Data(contentsOf: path), data.count == entry.size else {
             discard(url)
             return nil
@@ -108,40 +108,45 @@ private actor ArtworkDisk {
 
 private actor ArtworkLoader {
     static let shared = ArtworkLoader()
-    private let session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpMaximumConnectionsPerHost = 5
-        config.timeoutIntervalForRequest = 12
-        config.timeoutIntervalForResource = 24
-        config.urlCache = nil
-        config.httpShouldSetCookies = false
-        return URLSession(configuration: config)
-    }()
     private let context = CIContext(options: [.cacheIntermediates: false])
-    private var pending: [String: Task<Bytes?, Never>] = [:]
+    private struct Pending {
+        let task: Task<ArtworkResponse?, Never>
+        var viewers = Set<UUID>()
+    }
+    // A single original URL can be used by a billboard, ambient colour and
+    // two poster sizes. Share only the transport, never the decoded image.
+    private var pending: [String: Pending] = [:]
     private struct Bytes {
         let data: Data
         let cached: Bool
         let canStore: Bool
     }
 
+    private func release(_ source: String, _ viewer: UUID) {
+        guard pending[source]?.viewers.remove(viewer) != nil else { return }
+        if pending[source]?.viewers.isEmpty == true {
+            pending.removeValue(forKey: source)?.task.cancel()
+        }
+    }
+
     private func bytes(_ url: URL, _ key: ArtworkKey) async -> Bytes? {
         let token = (key.cacheKey as String) + "|" + url.absoluteString
-        if let existing = pending[token] { return await existing.value }
-        let task = Task<Bytes?, Never> { [session] in
-            if let data = await ArtworkDisk.shared.read(token) { return Bytes(data: data, cached: true, canStore: false) }
-            guard let (data, response) = try? await session.data(from: url),
-                  let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                  data.count <= 16 * 1024 * 1024,
-                  let source = CGImageSourceCreateWithData(data as CFData, nil),
-                  CGImageSourceGetCount(source) > 0 else { return nil }
-            let policy = http.value(forHTTPHeaderField: "Cache-Control")?.lowercased() ?? ""
-            return Bytes(data: data, cached: false,
-                         canStore: !policy.contains("no-store") && !policy.contains("no-cache"))
+        if let data = await ArtworkDisk.shared.read(token) {
+            return Bytes(data: data, cached: true, canStore: false)
         }
-        pending[token] = task
-        defer { pending[token] = nil }
-        return await task.value
+        guard !Task.isCancelled else { return nil }
+        let source = url.absoluteString
+        let viewer = UUID()
+        let task = pending[source]?.task ?? Task { await ArtworkTransfer.shared.fetch(url) }
+        pending[source, default: Pending(task: task)].viewers.insert(viewer)
+        defer { release(source, viewer) }
+        let response = await withTaskCancellationHandler(operation: {
+            await task.value
+        }, onCancel: {
+            Task { await self.release(source, viewer) }
+        })
+        guard let response, !Task.isCancelled else { return nil }
+        return Bytes(data: response.data, cached: false, canStore: response.canStore)
     }
 
     // Actor isolation serialises expensive thumbnail decoding off the main thread.
@@ -179,14 +184,12 @@ private actor ArtworkLoader {
                   var w = info[kCGImagePropertyPixelWidth] as? Int,
                   var h = info[kCGImagePropertyPixelHeight] as? Int, w > 0, h > 0 else { return nil }
             if (info[kCGImagePropertyOrientation] as? Int ?? 1) >= 5 { swap(&w, &h) }
-            let x = Double(key.width) / Double(w), y = Double(key.height) / Double(h)
-            let factor = key.fit ? min(x, y) : max(x, y)
-            let longest = min(8192, ceil(Double(max(w, h)) * min(1, factor)))
+            let longest = key.thumbnailEdge(width: w, height: h)
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceShouldCacheImmediately: true,
-                kCGImageSourceThumbnailMaxPixelSize: Int(longest)
+                kCGImageSourceThumbnailMaxPixelSize: longest
             ]
             guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
             let image = cg
@@ -194,7 +197,7 @@ private actor ArtworkLoader {
             if UserDefaults.standard.bool(forKey: "artwork.debug") {
                 let known = ["image.tmdb.org","images.metahub.space","episodes.metahub.space","i.ytimg.com"]
                 let origin = known.contains(url.host ?? "") ? "https://\(url.host ?? "")\(url.path)" : "private provider"
-                print("Artwork \(origin) \(key.slot) \(w)x\(h)px -> \(CGFloat(key.width)/key.scale)x\(CGFloat(key.height)/key.scale)pt ratio \(factor)")
+                print("Artwork \(origin) \(key.slot) \(w)x\(h)px -> \(CGFloat(key.width)/key.scale)x\(CGFloat(key.height)/key.scale)pt edge \(longest)")
             }
             #endif
             memory.images.setObject(image, forKey: key.cacheKey, cost: cg.bytesPerRow * cg.height)
@@ -238,7 +241,7 @@ struct CachedArtwork: View {
                     let portraitInWideSlot = geo.size.width > geo.size.height && cover.height > cover.width
                     let contain = fit || portraitInWideSlot
                     Image(decorative: cover, scale: scale)
-                        .resizable()
+                        .resizable().interpolation(.high)
                         .aspectRatio(contentMode: contain ? .fit : .fill)
                         .frame(maxWidth: CGFloat(cover.width) / scale * 1.3, maxHeight: CGFloat(cover.height) / scale * 1.3)
                         .frame(width: geo.size.width, height: geo.size.height)
@@ -275,10 +278,9 @@ struct CachedArtwork: View {
         if name.isEmpty {
             Color.clear
         } else {
-            let seed = name.utf8.reduce(0) { ($0 * 31 + Int($1)) % 360 }
             ZStack {
                 if !fit {
-                    LinearGradient(colors: [Color(hue: Double(seed) / 360, saturation: 0.54, brightness: 0.48),
+                    LinearGradient(colors: [Color(white: 0.16),
                                             Color(white: 0.04)],
                                    startPoint: .topLeading, endPoint: .bottomTrailing)
                 }
@@ -290,9 +292,10 @@ struct CachedArtwork: View {
     }
 
     static func prefetch(_ urls: [URL], size: CGSize, scale: CGFloat) async {
-        guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        let process = ProcessInfo.processInfo
+        guard !process.isLowPowerModeEnabled, process.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue else { return }
         var seen = Set<URL>()
-        let keys = urls.filter { seen.insert($0).inserted }.compactMap { ArtworkKey($0, size, scale) }
+        let keys = urls.lazy.filter { seen.insert($0).inserted }.prefix(9).compactMap { ArtworkKey($0, size, scale) }
         await withTaskGroup(of: Void.self) { group in
             for (index, key) in keys.enumerated() {
                 if index >= 3 { await group.next() }
