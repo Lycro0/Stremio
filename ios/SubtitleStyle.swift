@@ -146,6 +146,12 @@ struct SubtitleText: View {
 }
 
 struct SubtitleSettingsPanel: View {
+    private let titleDelay: Binding<Double>?
+
+    init(titleDelay: Binding<Double>? = nil) {
+        self.titleDelay = titleDelay
+    }
+
     private var s = CaptionOptions()
     private static let faces = UIFont.familyNames.flatMap { UIFont.fontNames(forFamilyName: $0) }.sorted()
     @AppStorage("sub.delay") private var delay = 0.0
@@ -234,6 +240,31 @@ struct SubtitleSettingsPanel: View {
         .padding(.horizontal, 16)
     }
 
+    private func timing(_ label: String, value: Binding<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(label).font(.headline)
+                Spacer()
+                Text(String(format: "%+.2f s", value.wrappedValue)).monospacedDigit()
+            }
+            HStack(spacing: 4) {
+                ForEach([-1.0, -0.05, 0.05, 1.0], id: \.self) { delta in
+                    Button {
+                        value.wrappedValue = ((value.wrappedValue + delta) * 20).rounded() / 20
+                    } label: {
+                        Text(String(format: "%+g", delta)).font(.subheadline.monospacedDigit())
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(NetflixTheme.input, in: RoundedRectangle(cornerRadius: 8))
+                    }.buttonStyle(.plain)
+                    .accessibilityLabel(String(format: "%.2f seconds %@", abs(delta), delta < 0 ? "earlier" : "later"))
+                }
+            }
+            Button("Reset delay") { value.wrappedValue = 0 }
+                .buttonStyle(.borderless).disabled(value.wrappedValue == 0)
+        }
+    }
+
     private var controls: some View {
         List {
             Section {
@@ -246,21 +277,14 @@ struct SubtitleSettingsPanel: View {
             } footer: {
                 Text("Applies to text captions drawn by the app. Picture subtitles keep their original appearance.")
             }
+            Section {
+                if let titleDelay { timing("This video", value: titleDelay) }
+                timing("Profile default", value: $delay)
+            } header: { Text("Timing") } footer: {
+                Text("Positive values show captions later. The video adjustment adds to your profile delay. Applies to add-on and FFmpeg captions. Apple’s native captions use the system clock.")
+            }
             typography
             contrast
-            Section {
-                Text(String(format: "%+.2f s", delay)).monospacedDigit()
-                HStack {
-                    ForEach([-1.0, -0.05, 0.05, 1.0], id: \.self) { delta in
-                        Button(String(format: "%+g", delta)) {
-                            delay = ((delay + delta) * 20).rounded() / 20
-                        }.buttonStyle(.bordered).frame(maxWidth: .infinity)
-                    }
-                }
-                Button("Reset delay") { delay = 0 }.disabled(delay == 0)
-            } header: { Text("Delay") } footer: {
-                Text("Positive values show subtitles later. Negative values show them earlier.")
-            }
         }
     }
 
@@ -272,6 +296,7 @@ struct SubtitleSettingsPanel: View {
                 VStack(spacing: 0) { preview.frame(height: 170); controls }
             }
         }
+        .tint(NetflixTheme.accent)
         .navigationTitle("Subtitle style")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }

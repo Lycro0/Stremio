@@ -1,6 +1,6 @@
 import SwiftUI
 
-private let extrasAccent = Color(red: 0.98, green: 0.16, blue: 0.24)
+private let extrasAccent = NetflixTheme.accent
 
 // MARK: - Up Next
 
@@ -8,26 +8,13 @@ struct UpNextCard: View {
     let title: String
     let subtitle: String?
     let thumbnail: URL?
-    let countdown: Int
+    @ObservedObject var clock: PlaybackClock
     let onPlay: () -> Void
     let onCancel: () -> Void
 
-    @State private var remaining: Int
-    @State private var fired = false
-    private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-
-    init(title: String, subtitle: String?, thumbnail: URL?, countdown: Int,
-         onPlay: @escaping () -> Void, onCancel: @escaping () -> Void) {
-        self.title = title
-        self.subtitle = subtitle
-        self.thumbnail = thumbnail
-        self.countdown = max(1, countdown)
-        self.onPlay = onPlay
-        self.onCancel = onCancel
-        _remaining = State(initialValue: max(1, countdown))
-    }
-
-    private var progress: CGFloat { CGFloat(countdown - remaining) / CGFloat(countdown) }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var remaining: Int { Int(exactly: max(0, clock.duration - clock.position).rounded(.up)) ?? 0 }
+    private var progress: CGFloat { 1 - CGFloat(min(30, remaining)) / 30 }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -44,15 +31,15 @@ struct UpNextCard: View {
                     Text(subtitle).font(.caption).foregroundColor(.white.opacity(0.6)).lineLimit(1)
                 }
                 HStack(spacing: 10) {
-                    Button(action: play) {
+                    Button(action: onPlay) {
                         HStack(spacing: 6) {
                             ZStack {
                                 Circle().stroke(Color.white.opacity(0.25), lineWidth: 2.5)
                                 Circle().trim(from: 0, to: progress)
                                     .stroke(extrasAccent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                                     .rotationEffect(.degrees(-90))
-                                    .animation(.linear(duration: 1), value: remaining)
-                                Text("\(remaining)").font(.caption2.monospacedDigit().weight(.bold))
+                                    .animation(reduceMotion ? nil : .linear(duration: 1), value: remaining)
+                                Text("\(remaining)").font(.caption2.monospacedDigit().weight(.bold)).lineLimit(1).minimumScaleFactor(0.7)
                             }
                             .frame(width: 24, height: 24)
                             Text("Play")
@@ -61,8 +48,10 @@ struct UpNextCard: View {
                         .foregroundColor(.white)
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(Capsule().fill(extrasAccent.opacity(0.25)))
+                        .frame(minHeight: 44)
                     }
-                    Button("Cancel") { fired = true; onCancel() }
+                    Button("Cancel", action: onCancel)
+                        .frame(minHeight: 44)
                         .font(.caption.weight(.semibold))
                         .foregroundColor(.white.opacity(0.7))
                 }
@@ -73,17 +62,6 @@ struct UpNextCard: View {
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.12)))
         .frame(maxWidth: 380)
         .padding(8)
-        .onReceive(ticker) { _ in
-            guard !fired else { return }
-            if remaining > 1 { remaining -= 1 } else { play() }
-        }
-    }
-
-    private func play() {
-        guard !fired else { return }
-        fired = true
-        remaining = 0
-        onPlay()
     }
 }
 
@@ -272,6 +250,10 @@ struct LockedOverlay: View {
             }
         }
         .ignoresSafeArea()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Unlock video controls")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { onUnlock() }
     }
 
     private func flashHint() {

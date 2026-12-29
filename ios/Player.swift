@@ -123,6 +123,7 @@ struct TrackChoice: Hashable {
 final class PlaybackClock: ObservableObject {
     @Published fileprivate(set) var position = 0.0
     @Published fileprivate(set) var duration = 0.0
+    @Published fileprivate(set) var bufferedUntil = 0.0
 }
 
 // Player preferences shared with Settings (keys are a cross-file contract).
@@ -142,6 +143,7 @@ enum PlayerPrefs {
 @MainActor
 private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     let videoID: String?
+    let sourceDescription: String
     let mediaTitle: String
     let mediaType: String
     private let url: URL
@@ -153,6 +155,8 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     private var probeID: UUID?
     private var decoderID: ObjectIdentifier?
     private var userPaused = false
+    private var heldRate: Float?
+    private var restoreRateOnPlay = false
 
     private func checkpoint() -> PlaybackCheckpoint {
         func track(_ choice: TrackChoice?) -> PlaybackCheckpoint.Track? {
@@ -173,7 +177,13 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         if let audio = state.audio, let index = match(audio, in: audioTracks) { selectAudio(index) }
         if let sub = state.manualSubtitle {
             // A decoder-specific index is meaningless after the backend changes.
-            selectSubtitle(match(sub, in: subtitleTracks) ?? -1)
+            if let index = match(sub, in: subtitleTracks) {
+                selectSubtitle(index)
+            } else {
+                // This decoder lacks the track. Do not persist the fallback as a manual Off.
+                captions.choose(.off, user: true)
+                applyRenderer()
+            }
         }
         applyAspect(state.aspect)
         setAudioDelay(state.audioDelay)
@@ -275,7 +285,11 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         self.videoID = videoID
         self.presence = presence
         url = source.url
+        sourceDescription = source.name
         speed = PlayerPrefs.defaultSpeed
+        if let videoID, resumeStore.bool(forKey: "sub.off." + videoID) {
+            captions.choose(.off, user: true)
+        }
     }
 
     // Seconds from the engine's clock, for the caption overlays.
@@ -432,6 +446,10 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         let isPlaying = state.isPlaying
         let isBuffering = state == .initialized || state == .preparing || state == .readyToPlay || state == .buffering
         if playing != isPlaying { playing = isPlaying }
+        if isPlaying, restoreRateOnPlay {
+            restoreRateOnPlay = false
+            engine?.setRate(speed)
+        }
         if buffering != isBuffering { buffering = isBuffering }
         if !playing { lastTick = nil }
         publish()
@@ -458,6 +476,20 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         duration = total
         if clock.position != time { clock.position = time }
         if clock.duration != total { clock.duration = total }
+        // Avoid implying that gaps in an AVPlayerItem's loaded ranges are buffered.
+        var buffered = 0.0
+        if let item = (layer.player as? KSAVPlayer)?.player.currentItem, total > 0 {
+            for value in item.loadedTimeRanges {
+                let range = value.timeRangeValue
+                let start = range.start.seconds
+                let end = start + range.duration.seconds
+                if start <= time, time < end, end.isFinite {
+                    buffered = min(total, end)
+                    break
+                }
+            }
+        }
+        if clock.bufferedUntil != buffered { clock.bufferedUntil = buffered }
         for handler in tickHandlers { handler(time, total) }
         if segmentTask == nil, total > 0 {
             let id = videoID, type = mediaType
@@ -711,12 +743,17 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     }
 
     func selectSubtitle(_ index: Int32) {
+        if let videoID {
+            if index < 0 { resumeStore.set(true, forKey: "sub.off." + videoID) }
+            else { resumeStore.removeObject(forKey: "sub.off." + videoID) }
+        }
         captions.choose(index < 0 ? .off : .embedded(index), user: true)
         applyRenderer()
     }
 
     func requestExternal(_ user: Bool) -> Bool {
         guard running, captions.choose(.external, user: user) else { return false }
+        if user, let videoID { resumeStore.removeObject(forKey: "sub.off." + videoID) }
         applyRenderer()
         return true
     }
@@ -744,7 +781,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
 
     // Embedded (FFmpeg-decoded) cues for the current time.
     func embeddedCues(at time: Double) -> [SubtitlePart] {
-        guard let info = subtitleSource[currentSubtitle] else { return [] }
+        guard time >= 0, let info = subtitleSource[currentSubtitle] else { return [] }
         return info.search(for: time)
     }
 
@@ -790,7 +827,17 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
 
     // Press-and-hold speed: changes the engine rate only; `speed` stays the rate to return to.
     func setTemporaryRate(_ rate: Float?) {
-        guard let layer, layer.state.isPlaying else { return }
+        // A held rate is transient. Releasing while paused must not resume AVPlayer.
+        guard let layer else { return }
+        if let rate {
+            guard layer.state.isPlaying else { return }
+            heldRate = rate
+        } else {
+            guard heldRate != nil else { return }
+            heldRate = nil
+            restoreRateOnPlay = !layer.state.isPlaying
+            guard !restoreRateOnPlay else { return }
+        }
         engine?.setRate(rate ?? speed)
         updateNowPlaying(time: currentSeconds, total: totalSeconds, rate: rate ?? speed)
     }
@@ -845,7 +892,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         var info = nowPlayingBase
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = time
         if total > 0 { info[MPMediaItemPropertyPlaybackDuration] = total }
-        info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? Double(rate ?? speed) : 0.0
+        info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? Double(rate ?? heldRate ?? speed) : 0.0
         info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
@@ -965,6 +1012,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         guard running else { return }
         cancelProbe()
         firstDisplay = nil
+        videoRectObservation = nil
         metrics.memory()
         metrics.record(.stop)
         completed = finished
@@ -1045,12 +1093,13 @@ private struct EmbeddedCaptions: View {
     @ObservedObject var session: PlaybackSession
     let lifted: Bool
     @AppStorage("sub.delay") private var delay = 0.0
+    let titleDelay: Double
     var body: some View {
         ZStack {
             if session.showsEmbeddedCues {
                 TimelineView(.periodic(from: .now, by: 0.12)) { _ in
                     // Positive delay shows subtitles later.
-                    let parts = session.embeddedCues(at: max(0, session.currentSeconds - delay))
+                    let parts = session.embeddedCues(at: session.currentSeconds - delay - titleDelay)
                     let text = parts.compactMap { $0.text?.string }.filter { !$0.isEmpty }.joined(separator: "\n")
                     let images = parts.compactMap { $0.image }
                     ZStack {
@@ -1100,6 +1149,9 @@ struct Cinema: View {
     private let episodeTitle: String?
     private let onEnd: () -> Void
     private let nextTitle: String?
+    private let nextThumbnail: URL?
+    @State private var captionRate = CaptionRate.original
+    @AppStorage private var titleDelay: Double
     @AppStorage("player.autoNext") private var autoNext = true
     @State private var controls = true
     @State private var scrubbing = false
@@ -1109,6 +1161,7 @@ struct Cinema: View {
     // mid-tap and the selection is lost).
     @State private var openMenus = 0
     @State private var endedWithoutAdvance = false
+    @State private var didFinish = false
     @AppStorage("player.gestures") private var gesturesOn = true
     @StateObject private var sleep = SleepTimer()
     @State private var locked = false
@@ -1125,17 +1178,18 @@ struct Cinema: View {
     @State private var layout = PlayerLayoutCoordinator()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalClass
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var toast: String?
     @State private var toastToken = 0
     private let poster: URL?
     private let parentID: String?
 
-    fileprivate static let accent = Color(red: 207.0/255, green: 16.0/255, blue: 43.0/255)
-    private static let speeds: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2]
+    fileprivate static let accent = NetflixTheme.accent
+    private static let speeds: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
 
     init(source: Source, videoID: String?, parentID: String? = nil, mediaTitle: String = "Video", mediaType: String = "movie",
          showName: String? = nil, episodeTitle: String? = nil, poster: URL? = nil,
-         nextTitle: String? = nil, onEnd: @escaping () -> Void) {
+         nextTitle: String? = nil, nextThumbnail: URL? = nil, onEnd: @escaping () -> Void) {
         let meta = PresenceMeta(showName: showName ?? mediaTitle, episodeLine: episodeTitle, poster: poster)
         _session = StateObject(wrappedValue: PlaybackSession(source: source, videoID: videoID, mediaTitle: mediaTitle,
                                                              mediaType: mediaType, presence: meta))
@@ -1146,6 +1200,8 @@ struct Cinema: View {
         self.poster = poster
         self.onEnd = onEnd
         self.nextTitle = nextTitle
+        self.nextThumbnail = nextThumbnail
+        _titleDelay = AppStorage(wrappedValue: 0.0, "sub.titleDelay." + (videoID ?? ""))
     }
 
     private var titleParts: (String, String?) {
@@ -1176,7 +1232,7 @@ struct Cinema: View {
                               onHoldSpeed: { session.setTemporaryRate($0) })
                 .ignoresSafeArea()
             if controls && !locked {
-                LinearGradient(colors: [.black.opacity(0.75), .clear, .clear, .black.opacity(0.8)],
+                LinearGradient(colors: [.black.opacity(0.85), .black.opacity(0.24), .black.opacity(0.24), .black.opacity(0.9)],
                                startPoint: .top, endPoint: .bottom)
                     .ignoresSafeArea().allowsHitTesting(false)
             }
@@ -1190,9 +1246,9 @@ struct Cinema: View {
         .coordinateSpace(name: "Cinema.safe")
         .onPreferenceChange(PlayerLayoutCoordinator.Frames.self) { layout.frames = $0 }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: toast)
-        .animation(.easeInOut(duration: 0.25), value: session.activeSegment)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: session.activeSegment)
         .sheet(isPresented: $showSubtitleStyle, onDismiss: { scheduleHide() }) {
-            NavigationStack { SubtitleSettingsPanel() }
+            NavigationStack { SubtitleSettingsPanel(titleDelay: session.videoID == nil ? nil : $titleDelay) }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: controls)
         .statusBarHidden(!controls)
@@ -1209,10 +1265,17 @@ struct Cinema: View {
             scheduleHide()
         }
         .onDisappear {
+            sleep.set(.off)
+            sleep.onFire = nil
             session.stop()
             Orientation.request(.portrait)
         }
         .onChange(of: session.playing) { _ in scheduleHide() }
+        .onChange(of: voiceOver) { active in
+            if active { controls = true }
+            scheduleHide()
+        }
+        .onChange(of: addonSubtitles) { if !$0 { scheduleHide() } }
         .onChange(of: openMenus) { count in if count == 0 { scheduleHide() } }
         .onChange(of: session.ended) { ended in
             guard ended else { return }
@@ -1224,7 +1287,7 @@ struct Cinema: View {
                 controls = true
                 return
             }
-            if autoNext || mediaType != "series" {
+            if mediaType != "series" || (autoNext && !upNextDismissed) {
                 finish()
             } else {
                 // Auto-next off: save as finished but stay on screen; the Next button still advances.
@@ -1241,6 +1304,8 @@ struct Cinema: View {
     }
 
     private func finish() {
+        guard !didFinish else { return }
+        didFinish = true
         session.stop(finished: true)
         dismiss()
         onEnd()
@@ -1250,7 +1315,7 @@ struct Cinema: View {
         hideToken += 1
         let token = hideToken
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
-            guard token == hideToken, session.playing, !scrubbing, !addonSubtitles, !showSubtitleStyle,
+            guard token == hideToken, !voiceOver, session.playing, !scrubbing, !addonSubtitles, !showSubtitleStyle,
                   openMenus == 0 else { return }
             controls = false
         }
@@ -1266,7 +1331,7 @@ struct Cinema: View {
     }
 
     private var showUpNext: Bool {
-        mediaType == "series" && autoNext && session.nearEnd && !upNextDismissed && !endedWithoutAdvance
+        mediaType == "series" && nextTitle != nil && autoNext && session.nearEnd && !upNextDismissed && !endedWithoutAdvance
             && !sleep.isEndOfEpisode && !locked
     }
 
@@ -1274,9 +1339,9 @@ struct Cinema: View {
     private var cornerCards: some View {
         VStack(alignment: .trailing, spacing: 12) {
             if showUpNext {
-                UpNextCard(title: nextTitle ?? "Next episode", subtitle: showName ?? titleParts.0, thumbnail: poster, countdown: 10,
+                UpNextCard(title: nextTitle ?? "Next episode", subtitle: showName ?? titleParts.0, thumbnail: nextThumbnail ?? poster, clock: session.clock,
                            onPlay: { finish() }, onCancel: { upNextDismissed = true })
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
             } else if let segment = session.activeSegment, !locked {
                 SkipButton(segment: segment) { session.skipActiveSegment(); scheduleHide() }
                     .transition(.opacity)
@@ -1284,7 +1349,7 @@ struct Cinema: View {
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .playerRegion(.cards)
-        .animation(.easeInOut(duration: 0.25), value: showUpNext)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: showUpNext)
     }
 
     private func menuOpened() { openMenus += 1 }
@@ -1301,9 +1366,10 @@ struct Cinema: View {
                                        lineBlock: CGFloat(50 * captionScale + lineSpacing + 24))
             let hdr = hdrEnabled && session.videoBadges.contains { $0 == "Dolby Vision" || $0 == "HDR10" || $0 == "HLG" }
             ZStack {
-                EmbeddedCaptions(session: session, lifted: visible)
+                EmbeddedCaptions(session: session, lifted: visible, titleDelay: titleDelay)
                 if let id = session.videoID {
                     ExternalCaptions(time: { session.currentSeconds }, videoID: id, mediaType: mediaType,
+                                     sourceDescription: session.sourceDescription, rate: $captionRate, titleDelay: $titleDelay,
                                      showing: $addonSubtitles, lifted: visible,
                                      enabled: session.captions.owner == .external,
                                      autoSelect: session.tracksReady && session.captions.owner == .off && !session.captions.manual,
@@ -1338,7 +1404,9 @@ struct Cinema: View {
                     }
                 }
             }.playerRegion(.header)
-            Spacer(minLength: 0)
+            if verticalClass != .compact || session.captions.owner == .off {
+                Spacer(minLength: 0)
+            }
             if visible && !(showUpNext && verticalClass == .compact) {
                 transport.playerRegion(.transport)
             }
@@ -1358,19 +1426,32 @@ struct Cinema: View {
                 Image(systemName: "chevron.backward").font(.title2.weight(.semibold)).frame(width: 44, height: 44)
             }.accessibilityLabel("Close video")
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: titleParts.0).font(.headline).lineLimit(1)
+                Text(verbatim: titleParts.0).font(.headline.weight(.bold)).lineLimit(1)
                 if let episode = titleParts.1 {
                     Text(verbatim: episode).font(.subheadline).foregroundColor(.white.opacity(0.7)).lineLimit(1)
                 }
             }
             .minimumScaleFactor(0.75)
             Spacer()
-            CinemaSleepMenu(timer: sleep, opened: menuOpened, closed: menuClosed).frame(height: 44).accessibilityLabel("Sleep timer")
+            if verticalClass == .compact {
+                CinemaSleepMenu(timer: sleep, opened: menuOpened, closed: menuClosed)
+                    .frame(minWidth: 44, minHeight: 44).accessibilityLabel("Sleep timer")
+            }
             Menu {
                 ForEach(session.videoBadges, id: \.self) { badge in
                     Text("Source: \(badge)")
                 }
-                Toggle(isOn: $showStats) { Label("Stats for nerds", systemImage: "chart.bar.doc.horizontal") }.tint(NetflixTheme.accent)
+                if verticalClass != .compact {
+                    Menu("Sleep timer") {
+                        ForEach(SleepTimer.Option.allCases) { option in
+                            Button { sleep.set(option) } label: {
+                                if option == sleep.option { Label(option.label, systemImage: "checkmark") }
+                                else { Text(option.label) }
+                            }
+                        }
+                    }
+                }
+                Toggle(isOn: $showStats) { Label("Playback information", systemImage: "chart.bar.doc.horizontal") }.tint(NetflixTheme.accent)
                     .onAppear(perform: menuOpened).onDisappear(perform: menuClosed)
             } label: {
                 Image(systemName: "ellipsis.circle").font(.title3).frame(width: 44, height: 44)
@@ -1389,20 +1470,25 @@ struct Cinema: View {
     }
 
     private var transport: some View {
-        HStack(spacing: 36) {
+        HStack(spacing: 28) {
             Button { session.skip(-10); scheduleHide() } label: {
-                Image(systemName: "gobackward.10").font(.system(size: 30, weight: .medium)).frame(width: 48, height: 48)
+                Image(systemName: "gobackward.10").font(.system(size: 26, weight: .medium)).frame(width: 52, height: 52)
+                    .background(.black.opacity(0.55), in: Circle())
             }.accessibilityLabel("Back 10 seconds")
             Button { session.togglePlay(); scheduleHide() } label: {
                 Image(systemName: session.playing ? "pause.fill" : "play.fill")
-                    .font(.system(size: 52, weight: .semibold)).frame(width: 72, height: 72)
+                    .font(.system(size: 30, weight: .bold)).foregroundStyle(.black)
+                    .frame(width: 68, height: 68).background(.white, in: Circle())
             }.accessibilityLabel(session.playing ? "Pause" : "Play")
             .disabled(endedWithoutAdvance)
             Button { session.skip(10); scheduleHide() } label: {
-                Image(systemName: "goforward.10").font(.system(size: 30, weight: .medium)).frame(width: 48, height: 48)
+                Image(systemName: "goforward.10").font(.system(size: 26, weight: .medium)).frame(width: 52, height: 52)
+                    .background(.black.opacity(0.55), in: Circle())
             }.accessibilityLabel("Forward 10 seconds")
         }
         .opacity(session.buffering || endedWithoutAdvance ? 0 : 1)
+        .allowsHitTesting(!session.buffering && !endedWithoutAdvance)
+        .accessibilityHidden(session.buffering || endedWithoutAdvance)
     }
 
     private var footer: some View {
@@ -1410,14 +1496,13 @@ struct Cinema: View {
             PlayerTimeline(clock: session.clock, scrubbing: $scrubbing,
                            seek: { session.seek(to: $0) }, done: { scheduleHide() })
             HStack(spacing: 0) {
-                Spacer(minLength: 0)
-                // Extension point: footer buttons (subtitle style, downloads).
                 speedMenu
+                Spacer(minLength: 0)
                 aspectMenu
                 if session.supportsAudioDelay { audioDelayMenu }
                 if session.audioTracks.count > 1 { audioMenu }
                 subtitlesMenu
-                if mediaType == "series" {
+                if mediaType == "series", nextTitle != nil {
                     Button { finish() } label: {
                         Image(systemName: "forward.end.fill").frame(width: 44, height: 44)
                     }.accessibilityLabel("Next episode")
@@ -1441,8 +1526,12 @@ struct Cinema: View {
             .pickerStyle(.inline)
             .onAppear(perform: menuOpened).onDisappear(perform: menuClosed)
         } label: {
-            Image(systemName: "gauge.with.dots.needle.67percent").frame(width: 44, height: 44)
-        }.accessibilityLabel("Playback speed")
+            Text(String(format: "%g×", session.speed))
+                .font(.subheadline.weight(.bold).monospacedDigit())
+                .padding(.horizontal, 10).frame(minHeight: 30)
+                .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
+                .frame(minWidth: 44, minHeight: 44)
+        }.accessibilityLabel("Playback speed").accessibilityValue(speedLabel(session.speed))
     }
 
     private var aspectMenu: some View {
@@ -1523,9 +1612,14 @@ struct Cinema: View {
                     }
                     .pickerStyle(.inline)
                 }
+                if session.subtitleTracks.isEmpty, session.videoID != nil {
+                    Button { session.selectSubtitle(-1); showToast("Subtitles off for this title") } label: {
+                        Label("Off for this title", systemImage: "captions.bubble")
+                    }
+                }
                 Section {
                     Button { showSubtitleStyle = true } label: {
-                        Label("Subtitle style…", systemImage: "textformat.size")
+                        Label("Style & delay…", systemImage: "textformat.size")
                     }
                 }
                 if session.videoID != nil {
@@ -1599,10 +1693,16 @@ private struct PlayerTimeline: View {
     let seek: (Double) -> Void
     let done: () -> Void
     @State private var scrubValue = 0.0
+    @State private var remaining = true
+    private var current: Double { scrubbing ? scrubValue : clock.position }
+    private var endLabel: String {
+        guard clock.duration > 0 else { return "--:--" }
+        return remaining ? "−" + clockText(max(0, clock.duration - current)) : clockText(clock.duration)
+    }
 
     var body: some View {
         HStack(spacing: 12) {
-            Text(clockText(scrubbing ? scrubValue : clock.position)).font(.caption.monospacedDigit())
+            Text(clockText(current)).font(.caption.monospacedDigit().weight(.semibold))
             SwiftUI.Slider(value: Binding(get: { scrubbing ? scrubValue : clock.position },
                                           set: { scrubValue = $0 }),
                            in: 0...max(clock.duration, 1), onEditingChanged: { editing in
@@ -1618,7 +1718,29 @@ private struct PlayerTimeline: View {
             .frame(minHeight: 44)
             .tint(Cinema.accent)
             .disabled(clock.duration <= 0)
-            Text(clock.duration > 0 ? clockText(clock.duration) : "--:--").font(.caption.monospacedDigit())
+            .accessibilityLabel("Playback position")
+            .accessibilityValue(clockText(current))
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: seek(current + 10)
+                case .decrement: seek(current - 10)
+                @unknown default: return
+                }
+                done()
+            }
+            .overlay(alignment: .bottomLeading) {
+                if clock.duration > 0, clock.bufferedUntil > current {
+                    ProgressView(value: min(1, clock.bufferedUntil / clock.duration))
+                        .tint(.white.opacity(0.65)).allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            Button { remaining.toggle(); done() } label: {
+                Text(endLabel).font(.caption.monospacedDigit().weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            .accessibilityLabel(remaining ? "Remaining time" : "Duration")
+            .accessibilityValue(endLabel)
+            .accessibilityHint("Switch between remaining time and duration")
         }
     }
 }

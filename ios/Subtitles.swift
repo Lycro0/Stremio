@@ -5,12 +5,6 @@ import Compression
 // bytes -> SubtitleDecode.unpack (gzip/zip) -> SubtitleDecode.text (encoding) -> SubtitleParse.parse (format) -> [Cue]
 // Every step is a pure static function so each can be reasoned about (and tested) in isolation.
 
-struct Cue {
-    let start: Double   // seconds
-    let end: Double     // seconds
-    let text: String
-}
-
 enum SubtitleError: LocalizedError {
     case http(Int), tooLarge, zip, badGzip, empty, unrecognized
 
@@ -132,161 +126,6 @@ enum SubtitleDecode {
     }
 }
 
-enum SubtitleFormat { case srtOrVTT, ass, microDVD }
-
-enum SubtitleParse {
-    static func normalizeNewlines(_ text: String) -> String {
-        var raw = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-        while raw.hasPrefix("\u{FEFF}") { raw.removeFirst() }
-        return raw
-    }
-
-    /// Content sniffing (extensions/URLs are unreliable for add-on downloads).
-    static func detect(_ text: String) -> SubtitleFormat? {
-        let head = String(text.prefix(4000))
-        if head.range(of: "[Script Info]", options: .caseInsensitive) != nil
-            || head.range(of: "[Events]", options: .caseInsensitive) != nil
-            || head.range(of: "(?m)^Dialogue:", options: .regularExpression) != nil { return .ass }
-        if head.contains("-->") { return .srtOrVTT }
-        if head.range(of: "(?m)^\\s*\\{\\d+\\}\\{\\d*\\}", options: .regularExpression) != nil { return .microDVD }
-        return nil
-    }
-
-    static func parse(_ text: String) -> [Cue] {
-        let raw = normalizeNewlines(text)
-        let cues: [Cue]
-        switch detect(raw) {
-        case .ass: cues = parseASS(raw)
-        case .srtOrVTT: cues = parseSRT(raw)
-        case .microDVD: cues = parseMicroDVD(raw)
-        case nil: cues = []
-        }
-        return cues.sorted { $0.start < $1.start }
-    }
-
-    /// "01:02:03,456", "01:02:03.456", "02:03.456", "0:00:01.23" -> seconds.
-    static func seconds(_ field: String) -> Double? {
-        let parts = field.trimmingCharacters(in: .whitespaces)
-            .replacingOccurrences(of: ",", with: ".").split(separator: ":", omittingEmptySubsequences: false)
-        guard (2...3).contains(parts.count) else { return nil }
-        var result = 0.0
-        for part in parts {
-            guard let value = Double(part), value.isFinite, value >= 0 else { return nil }
-            result = result * 60 + value
-        }
-        return result
-    }
-
-    /// Parses a "start --> end [settings]" line.
-    static func timing(_ line: String) -> (Double, Double)? {
-        guard line.contains("-->") else { return nil }
-        let sides = line.components(separatedBy: "-->")
-        guard sides.count == 2,
-              let startField = sides[0].split(whereSeparator: { $0.isWhitespace }).last,
-              let endField = sides[1].split(whereSeparator: { $0.isWhitespace }).first,
-              let start = seconds(String(startField)), let end = seconds(String(endField)) else { return nil }
-        return (start, max(end, start + 0.1))
-    }
-
-    /// Line-based SRT / WebVTT: tolerates missing index lines, missing blank separators, VTT headers/NOTE/STYLE.
-    static func parseSRT(_ raw: String) -> [Cue] {
-        var cues: [Cue] = []
-        var current: (Double, Double)?
-        var body: [String] = []
-        var collecting = false
-        func flush() {
-            if case let (s, e)? = current {
-                var lines = body
-                // Without blank separators the next cue's numeric index ends up in this body.
-                while let last = lines.last, last.trimmingCharacters(in: .whitespaces).allSatisfy(\.isNumber),
-                      !last.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeLast() }
-                let text = clean(lines.joined(separator: "\n"))
-                if !text.isEmpty { cues.append(Cue(start: s, end: e, text: text)) }
-            }
-            current = nil; body = []
-        }
-        for line in raw.components(separatedBy: "\n") {
-            if let t = timing(line) {
-                flush()
-                current = t
-                collecting = true
-            } else if line.trimmingCharacters(in: .whitespaces).isEmpty {
-                collecting = false
-            } else if collecting {
-                body.append(line)
-            }
-        }
-        flush()
-        return cues
-    }
-
-    /// ASS/SSA: reads the [Events] Format line for field order; Text is always the last field.
-    static func parseASS(_ raw: String) -> [Cue] {
-        var fields = ["layer", "start", "end", "style", "name", "marginl", "marginr", "marginv", "effect", "text"]
-        var inEvents = false
-        var cues: [Cue] = []
-        for line in raw.components(separatedBy: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("[") { inEvents = trimmed.lowercased() == "[events]"; continue }
-            guard inEvents || trimmed.lowercased().hasPrefix("dialogue:") else { continue }
-            guard let colon = trimmed.firstIndex(of: ":") else { continue }
-            let key = trimmed[..<colon].lowercased()
-            let value = String(trimmed[trimmed.index(after: colon)...])
-            if key == "format" {
-                fields = value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
-                continue
-            }
-            guard key == "dialogue", let startIdx = fields.firstIndex(of: "start"),
-                  let endIdx = fields.firstIndex(of: "end") else { continue }
-            let parts = value.split(separator: ",", maxSplits: max(fields.count - 1, 0), omittingEmptySubsequences: false)
-            guard parts.count == fields.count, let start = seconds(String(parts[startIdx])),
-                  let end = seconds(String(parts[endIdx])) else { continue }
-            let textIdx = fields.firstIndex(of: "text") ?? fields.count - 1
-            let text = clean(String(parts[textIdx]))
-            if !text.isEmpty, end > start { cues.append(Cue(start: start, end: end, text: text)) }
-        }
-        return cues
-    }
-
-    /// MicroDVD: "{startFrame}{endFrame}Line one|Line two". A leading "{1}{1}25.000" sets the frame rate.
-    static func parseMicroDVD(_ raw: String, defaultFPS: Double = 23.976) -> [Cue] {
-        var fps = defaultFPS
-        var cues: [Cue] = []
-        let pattern = try! NSRegularExpression(pattern: "^\\s*\\{(\\d+)\\}\\{(\\d*)\\}(.*)$")
-        for line in raw.components(separatedBy: "\n") {
-            let ns = line as NSString
-            guard let m = pattern.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)),
-                  let startFrame = Double(ns.substring(with: m.range(at: 1))) else { continue }
-            let endFrame = Double(ns.substring(with: m.range(at: 2)))
-            let body = ns.substring(with: m.range(at: 3))
-            if cues.isEmpty, startFrame <= 1, let rate = Double(body.trimmingCharacters(in: .whitespaces)),
-               rate > 1, rate < 200 { fps = rate; continue }
-            let start = startFrame / fps
-            let end = (endFrame ?? (startFrame + fps * 3)) / fps
-            let text = clean(body.replacingOccurrences(of: "|", with: "\n"))
-            if !text.isEmpty, end > start { cues.append(Cue(start: start, end: end, text: text)) }
-        }
-        return cues
-    }
-
-    static func clean(_ text: String) -> String {
-        var t = text
-            .replacingOccurrences(of: "\\{[^}]{0,300}\\}", with: "", options: .regularExpression) // ASS / MicroDVD overrides
-            .replacingOccurrences(of: "\\N", with: "\n").replacingOccurrences(of: "\\n", with: "\n")
-            .replacingOccurrences(of: "\\h", with: " ")
-            .replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: [.regularExpression, .caseInsensitive])
-            .replacingOccurrences(of: "<[^>]{1,200}>", with: "", options: .regularExpression)
-        for (entity, value) in [("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""),
-                                ("&#39;", "'"), ("&apos;", "'"), ("&nbsp;", " "), ("&lrm;", ""), ("&rlm;", "")] {
-            t = t.replacingOccurrences(of: entity, with: value)
-        }
-        return t.components(separatedBy: "\n")
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-            .joined(separator: "\n")
-    }
-}
-
 extension Cue {
     /// Pure: raw bytes -> cues. Throws a user-presentable SubtitleError.
     static func decode(_ data: Data, lang: String = "") throws -> [Cue] {
@@ -299,15 +138,21 @@ extension Cue {
     }
 
     /// Downloads (redirects followed by URLSession; http and https allowed) and decodes.
-    static func load(_ url: URL, lang: String = "") async throws -> [Cue] {
+    static func load(_ url: URL, lang: String = "") async throws -> CaptionTimeline {
         var request = URLRequest(url: url, timeoutInterval: 20)
         request.setValue("gzip, deflate", forHTTPHeaderField: "Accept-Encoding")
-        let (data, response) = try await API.session.data(for: request)
+        let (bytes, response) = try await API.session.bytes(for: request)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw SubtitleError.http(http.statusCode)
         }
-        guard data.count <= SubtitleDecode.maxDownload else { throw SubtitleError.tooLarge }
-        return try decode(data, lang: lang)
+        guard response.expectedContentLength <= SubtitleDecode.maxDownload else { throw SubtitleError.tooLarge }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < SubtitleDecode.maxDownload else { throw SubtitleError.tooLarge }
+            data.append(byte)
+        }
+        try Task.checkCancellation()
+        return try CaptionTimeline(sorted: decode(data, lang: lang))
     }
 }
 
@@ -316,6 +161,7 @@ private struct CaptionFile: Identifiable {
     let label: String
     let lang: String
     let originalLanguage: String
+    let release: String?
     let url: URL
 }
 
@@ -323,6 +169,9 @@ struct ExternalCaptions: View {
     let time: () -> Double
     let videoID: String
     let mediaType: String
+    let sourceDescription: String
+    @Binding var rate: CaptionRate
+    @Binding var titleDelay: Double
     // The player's own controls open the picker; captions sit higher while the controls are visible.
     @Binding var showing: Bool
     var lifted = false
@@ -339,7 +188,7 @@ struct ExternalCaptions: View {
     @EnvironmentObject private var profile: Profile
     @AppStorage("sub.delay") private var delay = 0.0
     @AppStorage("player.preferredSubLang") private var preferredLang = "en"
-    @State private var cues: [Cue] = []
+    @State private var cues = CaptionTimeline()
     @State private var tracks: [CaptionFile] = []
     @State private var provider: URL?
     @State private var providerName = ""
@@ -353,23 +202,6 @@ struct ExternalCaptions: View {
         profile.installed.filter { $0.supports("subtitles",mediaType,videoID) && ($0.legacyTransport != nil || $0.subtitleManifest != nil) }
     }
 
-    private func caption(at time: Double) -> String? {
-        var lo = 0
-        var hi = cues.count
-        while lo < hi {
-            let mid = (lo + hi) / 2
-            if cues[mid].start <= time { lo = mid + 1 } else { hi = mid }
-        }
-        // Overlapping cues: show every cue active at this time, earliest first.
-        var lines: [String] = []
-        var i = lo - 1
-        while i >= 0, i >= lo - 8 {
-            if time < cues[i].end { lines.insert(cues[i].text, at: 0) }
-            i -= 1
-        }
-        return lines.isEmpty ? nil : lines.joined(separator: "\n")
-    }
-
     /// Maps add-on results (v3 and legacy OpenSubtitles shapes are handled by `API.subtitles`) to picker rows.
     private static func files(from subs: [AddonSubtitle], addon: String) -> [CaptionFile] {
         var seen = Set<String>()
@@ -379,8 +211,9 @@ struct ExternalCaptions: View {
             let code = sub.lang.isEmpty ? "und" : sub.lang
             let extra = sub.label.flatMap { $0.isEmpty ? nil : $0 }
             var label = "\(SubLang.display(code)) · \(extra ?? "#\(index + 1)")"
+            if let release = sub.release { label += "\n" + release }
             if !addon.isEmpty { label += " · \(addon)" }
-            return CaptionFile(label: label, lang: SubLang.normalize(code), originalLanguage: code, url: sub.url)
+            return CaptionFile(label: label, lang: SubLang.normalize(code), originalLanguage: code, release: sub.release, url: sub.url)
         }
     }
 
@@ -394,13 +227,17 @@ struct ExternalCaptions: View {
         guard autoSelect, policy != .off, !preferredLang.isEmpty else { return }
         guard !providers.isEmpty else { return }
         let files = await fetch(providers)
-        let candidates = files.enumerated().map { i, file in
-            SubtitleCandidate(index: Int32(i), language: file.originalLanguage, title: file.label, external: true)
+        let match = CaptionMatch(videoID: videoID, description: sourceDescription)
+        let candidates = files.enumerated().compactMap { i, file -> SubtitleCandidate? in
+            guard let bonus = match.bonus(for: file.release) else { return nil }
+            return SubtitleCandidate(index: Int32(i), language: file.originalLanguage,
+                                     title: file.release ?? "", external: true, releaseBonus: bonus)
         }
-        for index in SubtitleCandidate.ranked(candidates, language: preferredLang, audio: audio, mode: policy) {
+        for index in SubtitleCandidate.ranked(candidates, language: preferredLang, audio: audio, mode: policy).prefix(5) {
             let file = files[Int(index)]
             guard !Task.isCancelled, !userChose, cues.isEmpty else { return }
             if let parsed = try? await Cue.load(file.url, lang: file.lang), !parsed.isEmpty, !userChose, !Task.isCancelled, claim(false) {
+                rate = .original
                 cues = parsed
                 activeURL = file.url
                 return
@@ -412,7 +249,7 @@ struct ExternalCaptions: View {
         ZStack {
             if enabled && !cues.isEmpty {
                 TimelineView(.periodic(from: .now, by: 0.1)) { _ in
-                    if let line = caption(at: time() - delay) {
+                    if let line = cues.caption(at: rate.cueTime(video: time(), delay: delay + titleDelay)) {
                         SubtitleText(line, lifted: lifted)
                     }
                 }
@@ -422,23 +259,33 @@ struct ExternalCaptions: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: autoSelect ? videoID + "|" + audio : nil) {
             guard autoSelect else { return }
-            cues = []; activeURL = nil; userChose = false
+            cues = CaptionTimeline(); activeURL = nil; userChose = false
             await autoPick()
         }
         .sheet(isPresented: $showing, onDismiss: { selected = nil; provider = nil; tracks = []; message = ""; loading = false }) {
             NavigationStack {
                 List {
                     Section {
-                        Button("Turn off add-on subtitles") { userChose = true; disable(); cues = []; activeURL = nil; showing = false }
+                        Button("Turn off add-on subtitles") { userChose = true; disable(); cues = CaptionTimeline(); activeURL = nil; showing = false }
                             .disabled(!enabled || cues.isEmpty)
-                        NavigationLink("Style & delay") { SubtitleSettingsPanel() }
+                        NavigationLink("Style & delay") { SubtitleSettingsPanel(titleDelay: $titleDelay) }
+                    }
+                    Section {
+                        Picker("Subtitle → video", selection: $rate) {
+                            ForEach(CaptionRate.allCases, id: \.self) { rate in Text(rate.rawValue).tag(rate) }
+                        }
+                        .disabled(!enabled || cues.isEmpty)
+                    } header: {
+                        Text("Correct timing drift")
+                    } footer: {
+                        Text("For add-on tracks that drift further out of sync over time, match the frame rates. For a constant offset, adjust delay instead. Changing tracks resets the rate.")
                     }
                     Section("Choose a provider") {
                         if providers.isEmpty {
                             Text("No installed add-on provides subtitles for this title.").foregroundColor(.secondary)
                         }
                         ForEach(providers) { addon in
-                            Button(addon.name) { provider = addon.manifest; providerName = addon.name }
+                            Button(addon.name) { selected = nil; provider = addon.manifest; providerName = addon.name }
                         }
                         Text("Only the title or episode ID and media type are requested. Embedded captions remain available in the player controls.")
                             .font(.footnote).foregroundColor(.secondary)
@@ -488,19 +335,20 @@ struct ExternalCaptions: View {
                     userChose = true
                     loading = true
                     message = ""
-                    let parsed: [Cue]
+                    let parsed: CaptionTimeline
                     do {
                         parsed = try await Cue.load(file.url, lang: file.lang)
                     } catch {
                         guard !Task.isCancelled else { return }
                         loading = false
-                        message = "Couldn’t load this track: \(error.localizedDescription)"
+                        message = (error as? SubtitleError)?.errorDescription ?? "Couldn’t load this track. Try another or check your connection."
                         selected = nil
                         return
                     }
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, selected?.id == file.id else { return }
                     loading = false
                     guard !parsed.isEmpty, claim(true) else { message = "No usable captions found."; return }
+                    rate = .original
                     cues = parsed
                     activeURL = file.url
                     message = "Loaded \(parsed.count) lines."

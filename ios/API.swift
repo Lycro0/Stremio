@@ -96,6 +96,7 @@ struct Episode: Identifiable {
     let id: String, name: String
     let season: Int, number: Int
     var releaseDate: Date? = nil
+    var thumbnail: URL? = nil
     var isAvailable: Bool { releaseDate.map { $0 <= Date() } ?? true }
 }
 struct Source: Identifiable {
@@ -186,7 +187,10 @@ enum API {
             let date = (item["released"] as? String).flatMap { raw in
                 LibraryEntry.parseDate(raw.count == 10 ? raw + "T00:00:00Z" : raw)
             }
-            return Episode(id:id, name:item["title"] as? String ?? "Episode \(e)", season:s, number:e, releaseDate:date)
+            let image = (item["thumbnail"] as? String).flatMap { URL(string: $0) }
+            let thumbnail = image?.scheme == "https" && image?.host?.isEmpty == false ? image : nil
+            return Episode(id: id, name: item["title"] as? String ?? "Episode \(e)", season: s,
+                           number: e, releaseDate: date, thumbnail: thumbnail)
         }.sorted { ($0.season,$0.number) < ($1.season,$1.number) }
     }
 
@@ -632,6 +636,7 @@ struct AddonSubtitle: Hashable {
     let url: URL
     let lang: String
     let label: String?
+    var release: String? = nil
 }
 
 extension API {
@@ -650,7 +655,12 @@ extension API {
         return list.compactMap { item in
             guard let raw = item["url"] as? String, let url = URL(string: raw),
                   url.scheme == "https" || url.scheme == "http", url.host != nil else { return nil }
-            return AddonSubtitle(url: url, lang: item["lang"] as? String ?? "und", label: label)
+            // Match only provider-supplied metadata. Never surface a signed download URL or query.
+            let release = ["release", "filename", "title", "name"]
+                .compactMap { item[$0] as? String }
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty && $0.count <= 240 && !$0.contains("://") && !$0.contains("?") && !$0.contains("=") }
+            return AddonSubtitle(url: url, lang: item["lang"] as? String ?? "und", label: label, release: release)
         }
     }
 

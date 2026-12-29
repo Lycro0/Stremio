@@ -59,6 +59,7 @@ struct SubtitleCandidate {
     var isDefault = false
     var hearingImpaired = false
     var external = false
+    var releaseBonus = 0
 
     private static func canonical(_ value: String) -> String {
         let pieces = value.lowercased().replacingOccurrences(of: "_", with: "-").split(separator: "-")
@@ -81,7 +82,7 @@ struct SubtitleCandidate {
         let sdh = hearingImpaired || words.contains("sdh") || words.contains("cc") || lower.contains("hearing impaired")
         if sdh { value += mode == .preferSDH ? 20 : -10 }
         if !external { value += 5 }
-        return value
+        return value + releaseBonus
     }
 
     static func ranked(_ options: [Self], language: String, audio: String, mode: SubtitlePreference) -> [Int32] {
@@ -108,5 +109,42 @@ struct CaptionCoordinator: Equatable {
         owner = next
         manual = user
         return true
+    }
+}
+
+/// Conservative evidence for automatic selection. Only an explicit mismatch
+/// excludes a candidate. Manual selection always lists every valid link.
+struct CaptionMatch {
+    private static let episodePattern = try! NSRegularExpression(
+        pattern: #"(?i)(?:^|[^a-z0-9])S(\d{1,3})[ ._-]*E(\d{1,4})(?!\d)"#)
+    private let season: Int?
+    private let episode: Int?
+    private let source: Set<String>
+
+    init(videoID: String, description: String) {
+        let fields = videoID.split(separator: ":")
+        season = fields.count == 3 ? Int(fields[1]) : nil
+        episode = fields.count == 3 ? Int(fields[2]) : nil
+        source = Self.tokens(description)
+    }
+
+    private static func tokens(_ value: String) -> Set<String> {
+        Set(value.uppercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+    }
+
+    func bonus(for release: String?) -> Int? {
+        guard let release else { return 0 }
+        var bonus = 0
+        if let season, let episode,
+           let match = Self.episodePattern.firstMatch(in: release, range: NSRange(release.startIndex..., in: release)) {
+            let text = release as NSString
+            guard Int(text.substring(with: match.range(at: 1))) == season,
+                  Int(text.substring(with: match.range(at: 2))) == episode else { return nil }
+            bonus += 12
+        }
+        let markers: Set<String> = ["WEBRIP", "WEBDL", "BLURAY", "REMUX", "AMZN", "NF", "HDTV", "DSNP", "ATVP"]
+        let common = source.intersection(Self.tokens(release))
+        bonus += min(2, common.intersection(markers).count) * 4
+        return bonus
     }
 }

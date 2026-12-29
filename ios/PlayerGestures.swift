@@ -84,7 +84,12 @@ struct PlayerGestureLayer: View {
 
     @AppStorage("player.doubleTapCenter") private var doubleTapCenter = "playPause"
     @AppStorage("player.holdSpeed") private var holdSpeed = 2.0
-    @State private var holding = false
+    @GestureState private var holding = false
+    @GestureState private var dragging = false
+    @GestureState private var pinching = false
+    @State private var rateApplied = false
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum PanMode { case undecided, ignored, scrub, brightness, volume }
     private enum Side { case left, right }
@@ -146,8 +151,20 @@ struct PlayerGestureLayer: View {
             .simultaneousGesture(holdGesture)
         }
         .allowsHitTesting(enabled)
-        .onChange(of: enabled) { on in if !on { endHold() } }
-        .onDisappear { endHold() }
+        .onChange(of: enabled) { if !$0 { cancelGestures() } }
+        .onChange(of: phase) { if $0 != .active { cancelGestures() } }
+        .onChange(of: holding) { active in
+            if active, enabled, phase == .active {
+                rateApplied = true
+                onHoldSpeed(Float(holdSpeed))
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            } else { endHold() }
+        }
+        .onChange(of: dragging) { active in
+            if !active, panMode != .undecided { panMode = .undecided; scheduleHUDHide() }
+        }
+        .onChange(of: pinching) { if !$0 { pinchFired = false } }
+        .onDisappear { cancelGestures() }
     }
 
     // MARK: Press and hold speed
@@ -155,21 +172,25 @@ struct PlayerGestureLayer: View {
     private var holdGesture: some Gesture {
         LongPressGesture(minimumDuration: 0.5, maximumDistance: 10)
             .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
-            .onChanged { value in
-                guard enabled, holdSpeed > 0, !holding, panMode == .undecided else { return }
-                if case .second(true, _) = value {
-                    holding = true
-                    onHoldSpeed(Float(holdSpeed))
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                }
+            .updating($holding) { value, active, _ in
+                guard enabled, holdSpeed.isFinite, (0.1...8).contains(holdSpeed),
+                      panMode == .undecided, !pinching else { return }
+                if case .second(true, _) = value { active = true }
             }
-            .onEnded { _ in endHold() }
     }
 
     private func endHold() {
-        guard holding else { return }
-        holding = false
+        guard rateApplied else { return }
+        rateApplied = false
         onHoldSpeed(nil)
+    }
+
+    private func cancelGestures() {
+        endHold()
+        panMode = .undecided
+        pinchFired = false
+        hudHideWork?.cancel()
+        hudVisible = false
     }
 
     @ViewBuilder
@@ -207,7 +228,7 @@ struct PlayerGestureLayer: View {
         onSkip(delta)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
 
-        rippleSide = side
+        rippleSide = reduceMotion ? nil : side
         rippleLocation = loc
         rippleScale = 0.2
         rippleOpacity = 0.35
@@ -273,8 +294,9 @@ struct PlayerGestureLayer: View {
 
     private func dragGesture(size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 12, coordinateSpace: .local)
+            .updating($dragging) { _, active, _ in active = true }
             .onChanged { v in
-                guard enabled, !holding else { return }
+                guard enabled, !holding, !pinching else { return }
                 if panMode == .undecided {
                     let s = v.startLocation
                     if s.x < edgeInset || s.x > size.width - edgeInset ||
@@ -316,7 +338,7 @@ struct PlayerGestureLayer: View {
                 }
             }
             .onEnded { _ in
-                if panMode == .scrub { onSeek(scrubTarget) }
+                if enabled, !pinching, panMode == .scrub { onSeek(scrubTarget) }
                 if panMode != .undecided && panMode != .ignored { scheduleHUDHide() }
                 panMode = .undecided
             }
@@ -324,8 +346,10 @@ struct PlayerGestureLayer: View {
 
     private var pinchGesture: some Gesture {
         MagnificationGesture()
+            .updating($pinching) { _, active, _ in active = true }
             .onChanged { scale in
-                guard enabled, !pinchFired else { return }
+                guard enabled, !pinchFired, !holding else { return }
+                if panMode != .undecided { panMode = .ignored; hudVisible = false }
                 if scale > 1.15 || scale < 0.87 {
                     pinchFired = true
                     onToggleFill()
