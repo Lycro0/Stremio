@@ -27,6 +27,7 @@ targets:
           - "StremioCore/**"
           - "Motion/**"
           - "build.sh"
+          - "FramePacing.md"
           - "project.yml"
           - "Info.plist"
           - "*.xcodeproj"
