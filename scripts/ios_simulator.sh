@@ -41,9 +41,13 @@ capture() {
   xcrun simctl terminate "$device" "$bundle"
 }
 xcrun simctl launch "$device" "$bundle"
-sleep 1.75
-xcrun simctl io "$device" screenshot smoke/intro.png
-sleep 4
+# On a cold simulator the system launch screen can outlast the first capture.
+# Sample the real animation without changing its duration or skipping startup.
+for frame in 1 2 3 4 5 6 7 8; do
+  sleep 0.35
+  xcrun simctl io "$device" screenshot "smoke/intro-$frame.png"
+done
+sleep 3
 xcrun simctl io "$device" screenshot smoke/profiles.png
 xcrun simctl terminate "$device" "$bundle"
 capture plain -StremioPendingArtwork

@@ -19,7 +19,8 @@
 <key>CFBundleURLName</key><string>net.lycro.stremiooled.discord</string>
 <key>CFBundleURLSchemes</key><array><string>discord-1582453668991602903</string></array>
 </dict></array>
-<key>UILaunchScreen</key><dict/>
+<key>UILaunchStoryboardName</key><string>LaunchScreen</string>
+<key>UIUserInterfaceStyle</key><string>Dark</string>
 <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict>
 <key>CFBundleIconFiles</key><array><string>Icon120</string><string>Icon180</string></array>
 </dict></dict>

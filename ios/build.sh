@@ -58,6 +58,7 @@ mkdir -p Payload
 cp -R "$built" "$app"
 plutil -replace CFBundleVersion -string "${IOS_BUILD_NUMBER:-44}" "$app/Info.plist"
 plutil -lint "$app/Info.plist"
+test -d "$app/LaunchScreen.storyboardc"
 for size in 120 180; do
   sips -z "$size" "$size" app/ui/assets/images/app_icon.png --out "$app/Icon$size.png"
 done

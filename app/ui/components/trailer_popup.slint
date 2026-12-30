@@ -95,7 +95,14 @@ export component TrailerHoverPopup inherits Rectangle {
             width: parent.width;
             height: parent.height;
             enabled: root.active;
-            clicked => { if self.mouse-y < root.video-height { root.play-requested(); } }
+            clicked => {
+                // Clicking the space around the volume controls must never start playback.
+                if self.mouse-y < root.video-height
+                    && (self.mouse-y < root.video-height - 3.5 * root.unit
+                        || self.mouse-x < parent.width - 12.25 * root.unit) {
+                    root.play-requested();
+                }
+            }
             scroll-event(event) => {
                 root.scroll-by(-event.delta-y);
                 return accept;
@@ -209,11 +216,11 @@ export component TrailerHoverPopup inherits Rectangle {
                 volume-slider := Slider {
                     unit: root.unit;
                     accessible-label: @tr("Trailer volume");
-                    x: 0.75 * root.unit;
-                    width: 7.5 * root.unit;
+                    x: 0px;
+                    width: 8.75 * root.unit;
                     height: parent.height;
                     value <=> root.volume;
-                    track-inset: 0.5 * root.unit;
+                    track-inset: 1.125 * root.unit;
                     thumb-size: 0.9 * root.unit;
                     track-size: 0.26 * root.unit;
                     track-color: white;
