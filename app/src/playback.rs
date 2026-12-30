@@ -403,8 +403,8 @@ impl PlaybackSelections {
         if let Some(preview) = find_meta_preview(model, meta_id) {
             let stream_url = preview
                 .trailer_streams
-                .first()
-                .and_then(|stream| trailer_stream_url(stream, streaming_server_url, settings));
+                .iter()
+                .find_map(|stream| trailer_stream_url(stream, streaming_server_url, settings));
             return Some(TrailerPreview {
                 meta_id: preview.id.clone(),
                 title: preview.name.clone(),

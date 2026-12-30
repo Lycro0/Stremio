@@ -621,17 +621,17 @@ mod tests {
     }
 
     #[test]
-    fn cinematic_upgrade_is_the_latest_stable_for_both_previous_series() {
+    fn browsing_upgrade_is_the_latest_stable_for_previous_series() {
         let releases = || {
-            ["3.4.0-beta.1", "3.0.0", "3.3.0", "2.0.3"].into_iter().map(|version| Release {
+            ["3.7.0-beta.1", "3.6.0", "3.0.0", "3.3.0", "2.0.3"].into_iter().map(|version| Release {
                 version: version.to_owned(),
                 ..Release::default()
             })
         };
-        for installed in ["2.0.3", "3.0.0"] {
-            assert_eq!(latest_stable_release(releases(), installed).unwrap().version, "3.3.0");
+        for installed in ["2.0.3", "3.0.0", "3.3.0"] {
+            assert_eq!(latest_stable_release(releases(), installed).unwrap().version, "3.6.0");
         }
-        assert!(latest_stable_release(releases(), "3.3.0").is_none());
+        assert!(latest_stable_release(releases(), "3.6.0").is_none());
     }
 
     #[test]

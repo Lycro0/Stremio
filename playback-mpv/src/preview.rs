@@ -75,6 +75,8 @@ pub struct PreviewSource {
     pub url: String,
     pub start_seconds: f64,
     pub muted: bool,
+    pub volume: u8,
+    pub banner: bool,
 }
 
 /// A tightly packed, top-down RGBA preview frame.
@@ -156,7 +158,7 @@ impl PreviewController {
         let mut mailbox = lock_mailbox(&self.shared);
         ensure_open(&mailbox)?;
         mailbox.source_revision = mailbox.source_revision.wrapping_add(1);
-        mailbox.muted = source.muted;
+        mailbox.audio = (source.volume.min(100), source.muted);
         let revision = mailbox.source_revision;
         mailbox.controls.push_back(Control::Play(revision, source));
         drop(mailbox);
@@ -164,12 +166,16 @@ impl PreviewController {
         Ok(())
     }
 
-    /// Applies a mute change to the session that is playing now.
-    pub fn set_muted(&self, muted: bool) -> Result<(), MpvError> {
+    /// Keep only the latest slider value while a trailer is loading.
+    pub fn set_audio(&self, volume: u8, muted: bool) -> Result<(), MpvError> {
         let mut mailbox = lock_mailbox(&self.shared);
         ensure_open(&mailbox)?;
-        mailbox.muted = muted;
-        mailbox.controls.push_back(Control::Mute(muted));
+        let volume = volume.min(100);
+        mailbox.audio = (volume, muted);
+        if matches!(mailbox.controls.back(), Some(Control::Audio(..))) {
+            mailbox.controls.pop_back();
+        }
+        mailbox.controls.push_back(Control::Audio(volume, muted));
         drop(mailbox);
         self.shared.condvar.notify_one();
         Ok(())
@@ -281,13 +287,13 @@ struct SharedMailbox {
 struct Mailbox {
     controls: std::collections::VecDeque<Control>,
     source_revision: u64,
-    muted: bool,
+    audio: (u8, bool),
     closed: bool,
 }
 
 enum Control {
     Play(u64, PreviewSource),
-    Mute(bool),
+    Audio(u8, bool),
     Stop(u64),
     Shutdown,
 }
@@ -526,11 +532,9 @@ fn handle_control(
             }
             true
         }
-        Control::Mute(muted) => {
-            if source.is_some()
-                && let Err(error) = client.set_flag("mute", muted)
-            {
-                tracing::debug!(%error, "hover preview mute change was rejected");
+        Control::Audio(volume, muted) => {
+            if source.is_some() {
+                apply_audio(client, volume, muted);
             }
             true
         }
@@ -545,6 +549,15 @@ fn handle_control(
     }
 }
 
+fn apply_audio(client: &MpvClient, volume: u8, muted: bool) {
+    if let Err(error) = client.set_double("volume", f64::from(volume)) {
+        tracing::debug!(%error, "could not set preview volume");
+    }
+    if let Err(error) = client.set_flag("mute", muted) {
+        tracing::debug!(%error, "could not set preview mute");
+    }
+}
+
 fn load_source(
     client: &MpvClient,
     shared: &SharedMailbox,
@@ -552,6 +565,14 @@ fn load_source(
     revision: u64,
     source: &PreviewSource,
 ) -> Result<Option<PlayingSource>, PreviewUnavailableReason> {
+    // Silence the previous session before loadfile can begin playing.
+    let _ = client.set_flag("mute", true);
+    let format = if source.banner {
+        "bestvideo[height<=720]+bestaudio/best[height<=720]/best"
+    } else {
+        PREVIEW_YTDL_FORMAT
+    };
+    let _ = client.set_string("ytdl-format", format);
     let start = if source.start_seconds.is_finite() {
         source.start_seconds.max(0.0)
     } else {
@@ -593,10 +614,14 @@ fn load_source(
     }
 
     let rotation = normalize_rotation(client.get_i64("video-params/rotate").unwrap_or(0));
-    apply_scale_filter(client, config, rotation)?;
-    if let Err(error) = client.set_flag("mute", source.muted) {
-        tracing::debug!(%error, "hover preview could not apply the initial mute state");
+    let mut size = config.clone();
+    if source.banner {
+        size.max_width = 1280;
+        size.max_height = 720;
     }
+    apply_scale_filter(client, &size, rotation)?;
+    let (volume, muted) = lock_mailbox(shared).audio;
+    apply_audio(client, volume, muted || source.banner);
     let _ = client.set_flag("pause", false);
 
     match wait_for_event(
@@ -817,6 +842,22 @@ mod tests {
     }
 
     #[test]
+    fn volume_drag_coalesces_and_caps_levels() {
+        let controller = PreviewController {
+            shared: Arc::default(),
+        };
+        controller.set_audio(0, true).unwrap();
+        controller.set_audio(155, false).unwrap();
+        let mailbox = lock_mailbox(&controller.shared);
+        assert_eq!(mailbox.controls.len(), 1);
+        assert!(matches!(
+            mailbox.controls.front(),
+            Some(Control::Audio(100, false))
+        ));
+        assert_eq!(mailbox.audio, (100, false));
+    }
+
+    #[test]
     fn a_new_source_invalidates_the_previous_revision() {
         let shared = SharedMailbox::default();
         let controller = PreviewController {
@@ -827,6 +868,8 @@ mod tests {
             url: "https://example.invalid/trailer.mp4".to_owned(),
             start_seconds: 0.0,
             muted: true,
+            volume: 60,
+            banner: false,
         };
         controller.play(source.clone()).expect("first play queued");
         let first = lock_mailbox(&controller.shared).source_revision;

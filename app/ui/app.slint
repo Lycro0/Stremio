@@ -214,12 +214,12 @@ component UtilityButton inherits ButtonSurface {
     in property <length> unit;
     in property <image> symbol;
     in property <bool> selected;
-    width: 3 * root.unit;
+    width: 3.25 * root.unit;
     height: 3.5 * root.unit;
     border-radius: Theme.compact-radius;
-    background: root.has-hover ? Theme.overlay-hover : transparent;
+    background: root.pressed ? Theme.overlay-pressed : root.has-hover || root.has-focus ? Theme.overlay-hover : transparent;
     Image {
-        width: 1.5 * root.unit;
+        width: 1.7 * root.unit;
         height: self.width;
         source: root.symbol;
         colorize: root.selected || root.has-hover ? Theme.text-primary : Theme.text-secondary;
@@ -472,6 +472,39 @@ export component MainWindow inherits Window {
     in-out property <image> spotlight-logo;
     in-out property <string> spotlight-logo-key;
     in-out property <string> feature-id;
+    in-out property <string> spotlight-trailer;
+    callback banner-preview-requested(string);
+    callback banner-preview-stop();
+    private property <bool> banner-visible: root.show-main-shell && root.effective-active-tab == 0 && !root.clips-selected
+        && root.scrolling-enabled && !root.effective-show-details && !root.opening-card
+        && root.window-focused && root.board-scroll-y > -0.42 * root.height;
+    private property <string> banner-key: root.banner-visible && root.hover-preview-enabled
+        && !root.hover-preview-active ? root.feature-id : "";
+    private property <string> requested-banner;
+    // Allow rapid arrow presses to settle before opening a network stream.
+    changed banner-key => {
+        banner-delay.stop();
+        root.requested-banner = "";
+        root.banner-preview-stop();
+        if root.banner-key != "" { banner-delay.start(); banner-delay.restart(); }
+    }
+    changed spotlight-trailer => {
+        if root.banner-key != "" && root.spotlight-trailer != ""
+            && !root.hover-preview-loading && !root.hover-preview-has-frame {
+            banner-delay.start(); banner-delay.restart();
+        }
+    }
+    banner-delay := Timer {
+        interval: 650ms;
+        running: false;
+        triggered => {
+            self.stop();
+            if root.banner-key != "" {
+                root.requested-banner = root.banner-key;
+                root.banner-preview-requested(root.banner-key);
+            }
+        }
+    }
     in-out property <string> spotlight-genres;
     in-out property <string> spotlight-tagline;
     in-out property <string> spotlight-network;
@@ -584,13 +617,18 @@ export component MainWindow inherits Window {
     in-out property <bool> hover-preview-has-frame: false;
     in-out property <bool> hover-preview-loading: false;
     in-out property <bool> hover-preview-muted: true;
+    in-out property <float> hover-preview-volume: 60;
+    private property <int> hover-preview-session;
+    private property <int> preview-scroll-generation;
+    private property <int> preview-scroll-command;
+    callback hover-preview-volume-changed(float);
     in-out property <string> hover-preview-status: "";
     in-out property <string> hover-preview-title: "";
     in-out property <string> hover-preview-year: "";
     in-out property <string> hover-preview-runtime: "";
     in-out property <string> hover-preview-rating: "";
     in-out property <string> hover-preview-description: "";
-    in-out property <[string]> hover-preview-genres: [];
+    in-out property <string> hover-preview-genres;
     in-out property <image> hover-preview-poster;
     in-out property <bool> hover-preview-in-library: false;
     private property <length> hover-preview-anchor-x: 0px;
@@ -614,6 +652,7 @@ export component MainWindow inherits Window {
         }
         root.hover-preview-dismiss-pending = false;
         root.hover-preview-popup-hovered = false;
+        root.hover-preview-session += 1;
         root.hover-preview-anchor-x = anchor-x;
         root.hover-preview-anchor-y = anchor-y;
         root.hover-preview-anchor-width = anchor-width;
@@ -1333,6 +1372,11 @@ export component MainWindow inherits Window {
     }
     public function scroll-page(command: int) {
         end-correction.stop();
+        if root.hover-preview-active {
+            root.preview-scroll-command = command;
+            root.preview-scroll-generation += 1;
+            return;
+        }
         if !root.effective-show-details && root.effective-active-tab == 5 {
             if command == -3 || command == 3 { root.calendar-boundary(command > 0); }
             else if command < 0 { root.calendar-previous(); }
@@ -1477,11 +1521,11 @@ export component MainWindow inherits Window {
                 background: transparent;
                 z: 100;
 
-                HorizontalLayout {
-                    padding-right: root.ui-unit;
-                    spacing: 0.25 * root.ui-unit;
-
+                Rectangle {
+                    width: parent.width;
+                    height: parent.height;
                     Rectangle {
+                        x: 0px;
                         width: 6 * root.ui-unit;
                         height: 5 * root.ui-unit;
                         ButtonSurface {
@@ -1511,6 +1555,8 @@ export component MainWindow inherits Window {
                     }
 
                     HorizontalLayout {
+                        x: 6 * root.ui-unit;
+                        width: 24 * root.ui-unit;
                         padding-top: 0.75 * root.ui-unit;
                         padding-bottom: 0.75 * root.ui-unit;
                         DestinationButton {
@@ -1542,23 +1588,20 @@ export component MainWindow inherits Window {
                             clicked => { root.destination(3); }
                         }
                     }
-                    Rectangle { horizontal-stretch: 1; }
-
-                    // Search bar in top navbar
-                    HorizontalLayout {
-                        alignment: center;
-                        padding-top: 1 * root.ui-unit;
-                        padding-bottom: 1 * root.ui-unit;
-                        padding-left: 0px;
-                        padding-right: 0.5 * root.ui-unit;
-                        
+                    // Centre the search field on the window. Keep both control groups
+                    // pinned even when focus expands the field on a narrow display.
+                    Rectangle {
+                        width: min((search-input.has-focus ? 30 : 22) * root.ui-unit,
+                            parent.width - 54 * root.ui-unit);
+                        height: 3 * root.ui-unit;
+                        x: max(31 * root.ui-unit, (parent.width - self.width) / 2);
+                        y: root.ui-unit;
+                        animate width { duration: Theme.hover; easing: ease-out; }
                         search-input := SearchBox {
                             focus-request: root.search-focus-request;
                             placeholder-text: root.effective-active-tab == 2 && root.library-active-type != "Local"
                                 ? @tr("Filter library") : @tr("Search  ·  Ctrl+F");
-                            width: min((self.has-focus ? 30 : 22) * root.ui-unit,
-                                max(12 * root.ui-unit, root.width - 54 * root.ui-unit));
-                            animate width { duration: Theme.hover; easing: ease-out; }
+                            width: parent.width;
                             height: 3 * root.ui-unit;
                             unit: root.ui-unit;
                             text <=> root.search-query;
@@ -1588,8 +1631,10 @@ export component MainWindow inherits Window {
                     }
 
                     HorizontalLayout {
+                        width: 20.5 * root.ui-unit;
+                        x: parent.width - self.width - root.ui-unit;
                         spacing: 0.5 * root.ui-unit;
-                        alignment: center;
+                        alignment: end;
                         padding-top: 0.75 * root.ui-unit;
                         padding-bottom: 0.75 * root.ui-unit;
 
@@ -2006,8 +2051,10 @@ export component MainWindow inherits Window {
                         open-network => { root.open-external-url(root.spotlight-network-url); }
                         spotlight-synopsis: root.spotlight-synopsis;
                         spotlight-can-save: root.spotlight-can-save;
-                        rotate-allowed: root.scrolling-enabled && !root.effective-show-details && !root.hover-preview-active
-                            && !root.all-visible && root.board-scroll-y >= -1px && root.window-focused;
+                        rotate-allowed: root.banner-visible;
+                        trailer-frame: root.hover-preview-frame;
+                        trailer-visible: root.banner-key != "" && root.requested-banner == root.banner-key
+                            && root.hover-preview-has-frame;
                         spotlight-index: root.spotlight-index;
                         spotlight-row: root.spotlight-row;
                         next-spotlight-source => { root.next-spotlight-source(); }
@@ -2582,6 +2629,11 @@ export component MainWindow inherits Window {
             description: root.hover-preview-description;
             genres: root.hover-preview-genres;
             in-library: root.hover-preview-in-library;
+            session: root.hover-preview-session;
+            volume <=> root.hover-preview-volume;
+            volume-changed(level) => { root.hover-preview-volume-changed(level); }
+            scroll-command: root.preview-scroll-command;
+            scroll-generation: root.preview-scroll-generation;
             anchor-x: root.hover-preview-anchor-x;
             anchor-y: root.hover-preview-anchor-y;
             anchor-width: root.hover-preview-anchor-width;

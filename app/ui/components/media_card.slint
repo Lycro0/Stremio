@@ -106,10 +106,12 @@ export component MediaCard inherits Rectangle {
             root.hover-preview-requested(
                 root.item.id,
                 root.item.media-type,
-                root.absolute-position.x,
-                root.absolute-position.y,
-                root.width,
-                root.height,
+                // In repeated rows the delegate root includes the cell
+                // translation twice. The hit surface reports window coordinates.
+                card-button.absolute-position.x + root.inset,
+                card-button.absolute-position.y + root.inset,
+                root.poster-width,
+                root.poster-height,
             );
         }
     }

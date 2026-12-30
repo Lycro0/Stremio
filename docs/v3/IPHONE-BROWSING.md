@@ -1,6 +1,6 @@
-# iPhone browsing preview
+# iPhone browsing in 3.6.0
 
-Build 43 uses the 3.3.0 bundle identifier and data format. It is an unsigned development build. The public Windows and iPhone release remains build 41 on iPhone.
+Build 44 keeps the 3.3.0 bundle identifier and data format.
 
 ## Finding things
 
@@ -9,7 +9,7 @@ Build 43 uses the 3.3.0 bundle identifier and data format. It is an unsigned dev
 - **New & Hot** uses the first titles from new, popular and trending catalogs, then other visible rows. The order comes from installed catalogs. Pick a thumbnail to change the preview. A play button appears when a compatible trailer is available.
 - In **Search**, the compass opens Discover. The download arrow and bell open offline files and release updates. Tap a suggestion for details or its play button for playback options.
 - **Clips** puts sound, list, share and title controls on the right. The scrubber appears for direct clips with a known duration. Embedded players handle their own timeline. Widescreen footage retains its original aspect ratio.
-- In **My Stremio**, tap the profile for settings or switching. **My List → See All** opens the full library with filters, sorting, favourites, watch history and batch actions. The Likes shelf remembers the latest 60 likes made on this iPhone after installing the preview. Removing a like removes the title from that shelf.
+- In **My Stremio**, tap the profile for settings or switching. **My List → See All** opens the full library with filters, sorting, favourites, watch history and batch actions. The Likes shelf remembers the latest 60 likes made on this iPhone after installing 3.6.0. Removing a like removes the title from that shelf.
 - In title details, tap the preview to play a trailer muted. The preview stays visible while scrolling in portrait. With accessibility text sizes or in landscape it scrolls with the page to leave room for content. **Sources** remains available alongside **My List**, **Rate** and **Share**. **Download** opens a file choice for HTTPS sources. Actual offline support depends on the selected provider and file.
 - The **Collection** tab shows personal collections and playlists containing this title. Add or remove a title, create a collection or open the other items in it. **More Like This** uses catalog matches by genre.
 
@@ -30,10 +30,10 @@ External lookups require a supported IMDb title ID. Each enabled service receive
 
 - [TMDB’s image language filters](https://developer.themoviedb.org/docs/image-languages) could improve featured art. A language-neutral poster can leave more space for a localized logo. The current catalog may return a poster with typography already printed on it. A fallback is still needed for titles with no neutral art.
 - [TMDB regional watch providers](https://developer.themoviedb.org/reference/tv-series-watch-providers) could add a separate “Where to watch” list. The results distinguish rent, purchase and streaming by country and require JustWatch attribution. They do not supply playable Stremio sources.
-- [Letterboxd](https://letterboxd.com/api-beta/access/) provides direct API access by request. [Rotten Tomatoes](https://www.rottentomatoes.com/help_desk/licensing) directs integration requests to its licensing process. This preview reads named ratings provided by configured metadata services. It does not scrape those websites or bundle third-party API keys.
+- [Letterboxd](https://letterboxd.com/api-beta/access/) provides direct API access by request. [Rotten Tomatoes](https://www.rottentomatoes.com/help_desk/licensing) directs integration requests to its licensing process. Stremio reads named ratings provided by configured metadata services. It does not scrape those websites or bundle third-party API keys.
 
 ## Verification
 
-The validation workflow only builds and uploads artifacts. It cannot publish a release. The iPhone job runs the Swift suites in ios/build.sh, including rating identity, source precedence, missing values and scale tests. The simulator job captures the intro, both profile screens, Home, the series filter, a title, pending and offline artwork, Search, Clips, My Stremio and accessibility text. The simulator launch arguments are compiled out of device builds.
+The iPhone job runs the Swift suites in ios/build.sh, including rating identity, source precedence, missing values and scale tests. The simulator job captures the intro, both profile screens, Home, the series filter, a title, pending and offline artwork, Search, Clips, My Stremio and accessibility text. The simulator launch arguments are compiled out of device builds.
 
 Manual checks on a signed device should cover profile PIN challenges, saving and removing personal API keys, the offline download lifecycle, preview sound and interruptions, and playback from an installed streaming add-on.

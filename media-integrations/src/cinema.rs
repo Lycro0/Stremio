@@ -25,6 +25,7 @@ pub struct Cinema {
     pub genres: String,
     pub score: String,
     pub tagline: String,
+    pub trailer: Option<String>,
     pub certification: String,
 }
 
@@ -64,6 +65,30 @@ fn art(value: &Value, key: &str) -> Option<Url> {
         ))
     .then_some(url)
 }
+fn trailer_url(meta: &Value) -> Option<String> {
+    let streams = meta["trailerStreams"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|stream| &stream["ytId"]);
+    let trailers = meta["trailers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| item["type"] == "Trailer")
+        .map(|item| &item["source"]);
+    streams
+        .chain(trailers)
+        .filter_map(Value::as_str)
+        .find(|id| {
+            id.len() == 11
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        })
+        .map(|id| format!("https://www.youtube.com/watch?v={id}"))
+}
+
 fn parse(meta: &Value, id: &str, kind: &str) -> Option<Cinema> {
     if meta["id"] != id || meta["type"] != kind {
         return None;
@@ -163,6 +188,7 @@ fn parse(meta: &Value, id: &str, kind: &str) -> Option<Cinema> {
         genres,
         score,
         tagline: field(meta, "tagline", 135),
+        trailer: trailer_url(meta),
         certification: field(meta, "certification", 18),
     })
 }
@@ -209,6 +235,19 @@ pub async fn title(kind: &str, id: &str) -> Option<Arc<Cinema>> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn trailer_accepts_only_video_ids() {
+        let meta = serde_json::json!({"trailerStreams":[{"ytId":"https://untrusted.invalid"}],
+            "trailers":[{"type":"Trailer","source":"KPLWWIOCOOQ"}]});
+        assert_eq!(
+            trailer_url(&meta).as_deref(),
+            Some("https://www.youtube.com/watch?v=KPLWWIOCOOQ")
+        );
+        assert!(
+            trailer_url(&serde_json::json!({"trailerStreams":[{"ytId":"a?b=cde1234"}]})).is_none()
+        );
+    }
+
     #[test]
     fn public_ids_only() {
         assert!(valid_id("tt0944947"));

@@ -163,6 +163,7 @@ pub fn spotlight(ui: &MainWindow, kind: &str, id: &str) {
     let key = format!("{kind}/{id}");
     ui.set_feature_id(key.clone().into());
     ui.set_spotlight_score(Default::default());
+    ui.set_spotlight_trailer(Default::default());
     ui.set_spotlight_genres(Default::default());
     ui.set_spotlight_network(Default::default());
     ui.set_spotlight_network_url(Default::default());
@@ -198,6 +199,7 @@ pub fn spotlight(ui: &MainWindow, kind: &str, id: &str) {
             if ui.get_spotlight_synopsis().is_empty() {
                 ui.set_spotlight_synopsis(meta.summary.as_str().into());
             }
+            ui.set_spotlight_trailer(meta.trailer.as_deref().unwrap_or_default().into());
             ui.set_spotlight_score(meta.score.as_str().into());
             ui.set_spotlight_genres(meta.genres.as_str().into());
             ui.set_spotlight_tagline(meta.tagline.as_str().into());

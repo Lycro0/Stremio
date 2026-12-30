@@ -94,7 +94,8 @@ export component BoardPage inherits Rectangle {
     in property <string> spotlight-synopsis;
     in property <bool> spotlight-can-save;
     in property <bool> rotate-allowed;
-    private property <bool> rotating: false;
+    in property <image> trailer-frame;
+    in property <bool> trailer-visible;
     in property <int> spotlight-index;
     in property <int> spotlight-row;
     in-out property <length> home-scroll-y;
@@ -238,7 +239,8 @@ export component BoardPage inherits Rectangle {
                     height: parent.height;
                     unit: root.unit;
                     card: root.sections[root.spotlight-row].items[root.spotlight-index];
-                    rotating <=> root.rotating;
+                    trailer-frame: root.trailer-frame;
+                    trailer-visible: root.trailer-visible;
                     rotate-allowed: root.rotate-allowed;
                     source-name: root.sections.length > 1 ? root.sections[root.spotlight-row].title : "";
                     next-source => { root.next-spotlight-source(); }

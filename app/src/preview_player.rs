@@ -64,11 +64,12 @@ impl PreviewPlayer {
     ///
     /// Runs on the UI thread, so the popup's text is populated in the same
     /// frame the popup becomes visible even when no trailer can be decoded.
-    pub fn begin(&self, ui: &MainWindow, trailer: &TrailerPreview) {
+    pub fn begin(&self, ui: &MainWindow, trailer: &TrailerPreview, banner: bool) {
         let (source, projection) = {
             let mut state = lock_state(&self.state);
             state.generation = state.generation.wrapping_add(1);
             state.active_id = Some(trailer.meta_id.clone());
+            state.banner = banner;
             state.has_frame = false;
             let enabled = state.enabled || ui.get_clips_selected();
             let playable = enabled && state.worker_ready && trailer.stream_url.is_some();
@@ -86,12 +87,16 @@ impl PreviewPlayer {
                 generation: state.generation,
                 url: trailer.stream_url.clone().unwrap_or_default(),
                 start_seconds: TRAILER_START_SECONDS,
-                muted: state.muted,
+                muted: state.muted || banner,
+                volume: state.volume,
+                banner,
             });
             (source, state.projection())
         };
 
-        apply_metadata(ui, trailer);
+        if !banner {
+            apply_metadata(ui, trailer);
+        }
         apply_projection(ui, &projection);
         ui.set_hover_preview_frame(slint::Image::default());
 
@@ -104,12 +109,20 @@ impl PreviewPlayer {
         }
     }
 
+    pub fn dismiss_banner(&self) {
+        let banner = lock_state(&self.state).banner;
+        if banner {
+            self.dismiss();
+        }
+    }
+
     /// Ends the session and releases the decoder.
     pub fn dismiss(&self) {
         let projection = {
             let mut state = lock_state(&self.state);
             state.generation = state.generation.wrapping_add(1);
             state.active_id = None;
+            state.banner = false;
             state.loading = false;
             state.has_frame = false;
             state.status = String::new();
@@ -121,15 +134,26 @@ impl PreviewPlayer {
         self.schedule_projection_with_clear(projection);
     }
 
-    /// Flips the mute state and returns the new value.
     pub fn toggle_muted(&self) -> bool {
-        let (muted, projection) = {
+        self.update_audio(None)
+    }
+
+    pub fn set_volume(&self, level: f32) {
+        self.update_audio(Some(level));
+    }
+
+    fn update_audio(&self, level: Option<f32>) -> bool {
+        let projection = {
             let mut state = lock_state(&self.state);
-            state.muted = !state.muted;
-            (state.muted, state.projection())
+            if state.banner {
+                return true;
+            }
+            state.change_audio(level);
+            state.projection()
         };
+        let muted = projection.muted;
         if let Some(controller) = self.controller() {
-            log_worker_command(controller.set_muted(muted));
+            log_worker_command(controller.set_audio(projection.volume, muted));
         }
         self.schedule_projection(projection);
         muted
@@ -255,7 +279,10 @@ struct PreviewState {
     worker_ready: bool,
     generation: u64,
     active_id: Option<String>,
+    banner: bool,
+    last_volume: u8,
     muted: bool,
+    volume: u8,
     loading: bool,
     has_frame: bool,
     status: String,
@@ -269,9 +296,27 @@ impl PreviewState {
             generation: 0,
             active_id: None,
             muted: true,
+            volume: 60,
+            last_volume: 60,
+            banner: false,
             loading: false,
             has_frame: false,
             status: String::new(),
+        }
+    }
+
+    fn change_audio(&mut self, level: Option<f32>) {
+        if let Some(level) = level {
+            self.volume = level.clamp(0.0, 100.0).round() as u8;
+            self.muted = self.volume == 0;
+            if !self.muted {
+                self.last_volume = self.volume;
+            }
+        } else {
+            self.muted = !self.muted;
+            if self.volume == 0 {
+                self.volume = self.last_volume;
+            }
         }
     }
 
@@ -281,6 +326,7 @@ impl PreviewState {
             loading: self.loading,
             has_frame: self.has_frame,
             muted: self.muted,
+            volume: self.volume,
             status: self.status.clone(),
         }
     }
@@ -291,6 +337,7 @@ struct UiProjection {
     loading: bool,
     has_frame: bool,
     muted: bool,
+    volume: u8,
     status: String,
 }
 
@@ -298,6 +345,7 @@ fn apply_projection(ui: &MainWindow, projection: &UiProjection) {
     ui.set_hover_preview_loading(projection.loading);
     ui.set_hover_preview_has_frame(projection.has_frame);
     ui.set_hover_preview_muted(projection.muted);
+    ui.set_hover_preview_volume(f32::from(projection.volume));
     ui.set_hover_preview_status(projection.status.as_str().into());
 }
 
@@ -309,13 +357,7 @@ fn apply_metadata(ui: &MainWindow, trailer: &TrailerPreview) {
     ui.set_hover_preview_rating(trailer.rating.as_str().into());
     ui.set_hover_preview_description(trailer.description.as_str().into());
     ui.set_hover_preview_in_library(trailer.in_library);
-    ui.set_hover_preview_genres(slint::ModelRc::new(slint::VecModel::from(
-        trailer
-            .genres
-            .iter()
-            .map(|genre| slint::SharedString::from(genre.as_str()))
-            .collect::<Vec<_>>(),
-    )));
+    ui.set_hover_preview_genres(trailer.genres.join("   ·   ").into());
     ui.set_hover_preview_poster(crate::image_cache::get_poster_image(
         &trailer.poster,
         &ui_weak,
@@ -372,6 +414,20 @@ mod tests {
         let mut state = state_with_session();
         state.active_id = None;
         assert!(state.active_id.is_none());
+    }
+
+    #[test]
+    fn preview_volume_restores_the_last_audible_level() {
+        let mut state = PreviewState::new(true);
+        state.change_audio(Some(136.0));
+        assert_eq!(state.volume, 100);
+        state.change_audio(Some(34.2));
+        state.change_audio(Some(-5.0));
+        assert!(state.muted);
+        assert_eq!(state.volume, 0);
+        state.change_audio(None);
+        assert!(!state.muted);
+        assert_eq!(state.volume, 34);
     }
 
     #[test]

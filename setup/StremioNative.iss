@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "3.3.0"
+  #define AppVersion "3.6.0"
 #endif
 
 #ifndef BuildRoot

@@ -172,6 +172,36 @@ pub fn install_hover_preview_callbacks(
 ) {
     let ui_weak = ui.as_weak();
 
+    ui.on_banner_preview_requested({
+        let ui_weak = ui_weak.clone();
+        let runtime = runtime.clone();
+        let playback_selections = playback_selections.clone();
+        let preview = preview.clone();
+        move |key| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let Some((_, id)) = key.split_once('/') else {
+                return;
+            };
+            let Some(mut trailer) = resolve_trailer(&runtime, &playback_selections, id) else {
+                return;
+            };
+            if trailer.stream_url.is_none() && !ui.get_spotlight_trailer().is_empty() {
+                trailer.stream_url = Some(ui.get_spotlight_trailer().to_string());
+            }
+            if trailer.stream_url.is_some() {
+                preview.begin(&ui, &trailer, true);
+            }
+        }
+    });
+    ui.on_banner_preview_stop({
+        let preview = preview.clone();
+        move || preview.dismiss_banner()
+    });
+    ui.on_hover_preview_volume_changed({
+        let preview = preview.clone();
+        move |level| preview.set_volume(level)
+    });
+
     ui.on_hover_preview_requested({
         let ui_weak = ui_weak.clone();
         let runtime = runtime.clone();
@@ -188,7 +218,7 @@ pub fn install_hover_preview_callbacks(
                 ui.invoke_hover_preview_close();
                 return;
             };
-            preview.begin(&ui, &trailer);
+            preview.begin(&ui, &trailer, false);
         }
     });
 

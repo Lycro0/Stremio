@@ -1,0 +1,57 @@
+name: Publish the reviewed Stremio 3.6.0 candidate
+on:
+  push:
+    branches: [publish/stremio-3.6.0]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: publish-stremio-360
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Require a successful production run on the reviewed commit
+        run: |
+          set -euo pipefail
+          path="repos/$GH_REPO/actions/runs?event=push&branch=release%2Fstremio-3.6.0&head_sha=$GITHUB_SHA"
+          id=$(gh api "$path" | jq -er '[.workflow_runs[] | select(.path == ".github/workflows/release-360.yml")][0] | select(.conclusion == "success") | .id')
+          gh api "repos/$GH_REPO/actions/runs/$id/jobs" | jq -e '
+            [.jobs[] | select(.conclusion == "success") | .name] |
+            contains(["Windows x64", "iphone", "iPhone Simulator", "candidate"])'
+          echo "Validated build $id on $GITHUB_SHA"
+          gh run download "$id" --name windows-installer --name iphone --name checksums --dir artifacts
+      - name: Verify checksums and publish all four assets together
+        working-directory: artifacts
+        run: |
+          set -euo pipefail
+          exe=StremioSetup-v3.6.0-x64.exe
+          zip=stremio-native-v3.6.0-x86_64-pc-windows-msvc.zip
+          ipa=Stremio-3.6.0.ipa
+          sha256sum "windows-installer/$exe" "windows-installer/$zip" "iphone/$ipa" |
+            sed -E 's@  (windows-installer|iphone)/@  @' | cmp - checksums/SHA256SUMS.txt
+          unzip -tq "iphone/$ipa"
+          unzip -tq "windows-installer/$zip"
+          unzip -p "windows-installer/$zip" stremio-installer.exe | cmp - "windows-installer/$exe"
+          # Fail closed if the tag check is unavailable or any release uses it.
+          gh api "repos/$GH_REPO/git/matching-refs/tags/v3.6.0" | jq -e 'all(.[]; .ref != "refs/tags/v3.6.0")'
+          gh api "repos/$GH_REPO/releases?per_page=100" | jq -e 'all(.[]; .tag_name != "v3.6.0")'
+          gh release create v3.6.0 --target "$GITHUB_SHA" --latest \
+            --title "Stremio 3.6.0 for Windows and iPhone" --notes-file ../docs/v3/NOTES-3.6.0.md \
+            "windows-installer/$exe" "windows-installer/$zip" "iphone/$ipa" checksums/SHA256SUMS.txt
+          gh api "repos/$GH_REPO/git/ref/tags/v3.6.0" | jq -e --arg sha "$GITHUB_SHA" '.object.sha == $sha'
+          gh api "repos/$GH_REPO/releases/latest" | jq -e '
+            .tag_name == "v3.6.0" and (.draft == false) and (.prerelease == false) and
+            (.assets | length == 4) and all(.assets[]; .state == "uploaded" and .size > 0)'
+          gh release download v3.6.0 --dir public
+          cd public
+          cmp SHA256SUMS.txt ../checksums/SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt

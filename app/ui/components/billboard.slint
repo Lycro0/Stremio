@@ -22,11 +22,12 @@ export component Billboard inherits Rectangle {
     in property <string> synopsis;
     in property <string> source-name;
     callback next-source;
-    in-out property <bool> rotating;
+    in property <image> trailer-frame;
+    in property <bool> trailer-visible;
     in property <bool> rotate-allowed;
     Timer {
-        running: root.rotating && root.rotate-allowed && root.count > 1;
-        interval: 12s;
+        running: root.rotate-allowed && root.count > 1;
+        interval: root.trailer-visible ? 20s : 12s;
         triggered => { root.changed-title(mod(root.index + 1, root.count)); }
     }
     callback changed-title(int);
@@ -47,11 +48,11 @@ export component Billboard inherits Rectangle {
     border-radius: 0px;
     background: #000;
 
-    if root.wide : Image {
+    if root.wide || root.trailer-visible : Image {
         x: parent.width * 0.19;
         width: parent.width * 0.81;
         height: parent.height;
-        source: root.backdrop;
+        source: root.trailer-visible ? root.trailer-frame : root.backdrop;
         image-fit: cover;
         vertical-alignment: center;
     }
@@ -61,7 +62,7 @@ export component Billboard inherits Rectangle {
     Rectangle {
         background: @linear-gradient(180deg, #00000000 52%, #00000043 75%, #000000 100%);
     }
-    if !root.wide && root.card.poster.width > 0 : Rectangle {
+    if !root.trailer-visible && !root.wide && root.card.poster.width > 0 : Rectangle {
         height: parent.height - 2 * root.unit;
         width: min(self.height * 0.75, parent.width * 0.29);
         x: parent.width * 0.73 - self.width / 2;
@@ -194,7 +195,7 @@ export component Billboard inherits Rectangle {
             alignment: start;
             if root.playable : PillButton {
                 unit: root.unit;
-                width: 9 * root.unit;
+                width: 10.5 * root.unit;
                 height: 3 * root.unit;
                 label: @tr("Resume");
                 primary: true;
@@ -207,7 +208,7 @@ export component Billboard inherits Rectangle {
             }
             PillButton {
                 unit: root.unit;
-                width: 9 * root.unit;
+                width: root.playable ? 10 * root.unit : 11.5 * root.unit;
                 height: 3 * root.unit;
                 primary: !root.playable;
                 label: root.playable ? @tr("Details") : root.card.media-type == "series" && root.card.video-id == ""
@@ -238,7 +239,7 @@ export component Billboard inherits Rectangle {
     if root.source-name != "" && root.width > 64 * root.unit : ButtonSurface {
         width: min(source-label.preferred-width + 2.2 * root.unit, 19 * root.unit);
         height: 2.75 * root.unit;
-        x: parent.width - self.width - (root.count > 1 ? 15.4 : 1.5) * root.unit;
+        x: parent.width - self.width - (root.count > 1 ? 12.4 : 1.5) * root.unit;
         y: parent.height - 4.375 * root.unit;
         border-radius: self.height / 2;
         background: self.has-hover || self.has-focus ? #39393c : #151517bd;
@@ -256,7 +257,7 @@ export component Billboard inherits Rectangle {
         }
     }
     if root.count > 1 : HorizontalLayout {
-        width: 13.4 * root.unit;
+        width: 10.4 * root.unit;
         height: 3 * root.unit;
         x: parent.width - self.width - 1.5 * root.unit;
         y: parent.height - self.height - 1.5 * root.unit;
@@ -270,28 +271,13 @@ export component Billboard inherits Rectangle {
             vertical-alignment: center;
             horizontal-stretch: 1;
         }
-        ButtonSurface {
-            width: 2.75 * root.unit;
-            height: self.width;
-            border-radius: self.width / 2;
-            background: self.has-hover ? #ffffff : #161619db;
-            accessible-name: root.rotating ? @tr("Pause slideshow") : @tr("Start slideshow");
-            clicked => { root.rotating = !root.rotating; }
-            Image {
-                source: root.rotating ? @image-url("../assets/images/icons/pause.svg") : @image-url("../assets/images/icons/play.svg");
-                colorize: parent.has-hover ? black : white;
-                width: 1.25 * root.unit;
-                height: self.width;
-                image-fit: contain;
-            }
-        }
         for step in [-1, 1] : ButtonSurface {
             width: 2.75 * root.unit;
             height: self.width;
             border-radius: self.width / 2;
             background: self.has-hover ? #ffffff : #161619db;
             accessible-name: step < 0 ? @tr("Previous title") : @tr("Next title");
-            clicked => { root.rotating = false; root.changed-title(mod(root.index + step + root.count, root.count)); }
+            clicked => { root.changed-title(mod(root.index + step + root.count, root.count)); }
             Image {
                 source: step < 0 ? @image-url("../assets/images/icons/chevron-back.svg")
                     : @image-url("../assets/images/icons/chevron-forward.svg");
