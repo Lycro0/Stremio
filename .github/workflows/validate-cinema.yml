@@ -118,6 +118,19 @@ jobs:
           path: smoke/*
           if-no-files-found: warn
 
+      - name: Stage the tested Windows preview
+        shell: pwsh
+        run: |
+          $root = "target/release"
+          New-Item -ItemType Directory -Force "preview/licenses/mpv"
+          Copy-Item "$root/stremio-native.exe","$root/libmpv-2.dll","$root/msvc-runtime/*.dll" -Destination preview
+          Copy-Item "$root/licenses/mpv/LICENSE.*" -Destination preview/licenses/mpv
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Stremio-Cinematic-Windows-x64-preview
+          path: preview/
+          if-no-files-found: error
+
   iphone:
     # arm64 macOS runners are capacity-constrained; Intel builds iOS arm64 fine.
     runs-on: macos-26-intel
@@ -143,6 +156,12 @@ jobs:
           set -o pipefail
           bash ios/build.sh 2>&1 | tee "$RUNNER_TEMP/build.log" | grep -Ev '^    (/|cd |export )|^(SwiftCompile|SwiftDriver|CompileC|Copy|Process|Extract|Ld |Touch|Register|    cd )' || { tail -50 "$RUNNER_TEMP/build.log"; exit 1; }
           grep -Ei 'warning:|error:|passed| PASS|BUILD SUCCEEDED' "$RUNNER_TEMP/build.log" || true
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Stremio-Cinematic-iPhone-preview
+          path: stremio.ipa
+          if-no-files-found: error
 
   simulator:
     name: iPhone Simulator
