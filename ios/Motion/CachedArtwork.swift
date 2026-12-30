@@ -246,7 +246,12 @@ struct CachedArtwork: View {
                         .frame(maxWidth: CGFloat(cover.width) / scale * 1.3, maxHeight: CGFloat(cover.height) / scale * 1.3)
                         .frame(width: geo.size.width, height: geo.size.height)
                         .transition(.opacity)
-                } else if key == nil || key == failed {
+                } else if slot == .logo && !name.isEmpty {
+                    // The featured action can become usable before its logo arrives.
+                    Text(name).font(CinemaType.wordmark).tracking(-0.5)
+                        .lineLimit(2).minimumScaleFactor(0.6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else if key == nil || key == failed || (slot == .poster && !name.isEmpty) {
                     placeholder
                 } else {
                     Color.black.opacity(fit ? 0 : 0.25)
@@ -260,6 +265,10 @@ struct CachedArtwork: View {
                 image = key.flatMap { ArtworkMemory.shared.image($0) }
                 guard let key else { onFailure?(); return }
                 guard image == nil else { return }
+                #if targetEnvironment(simulator)
+                // Reproduce a pending image while keeping catalogue metadata live.
+                if ProcessInfo.processInfo.arguments.contains("-StremioPendingArtwork") { return }
+                #endif
                 let result = await ArtworkLoader.shared.image(key)
                 guard !Task.isCancelled else { return }
                 if let (loaded, hit) = result {

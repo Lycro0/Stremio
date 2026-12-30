@@ -41,6 +41,7 @@ capture() {
   xcrun simctl terminate "$device" "$bundle"
 }
 capture profiles
+capture pending -StremioHome -StremioPendingArtwork
 capture home -StremioHome
 capture offline -StremioHome -StremioFixtures
 capture search -StremioSearch

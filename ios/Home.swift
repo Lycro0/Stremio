@@ -1128,7 +1128,7 @@ fileprivate struct HomeHeroCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 Group {
                     if let logo = meta?.logo, !logoFailed {
-                        CachedArtwork(url: logo, name: "", slot: .logo, mediaID: title.id,
+                        CachedArtwork(url: logo, name: title.name, slot: .logo, mediaID: title.id,
                                       fit: true, onFailure: { logoFailed = true })
                             .frame(maxWidth: 212).frame(height: 72)
                     } else {
