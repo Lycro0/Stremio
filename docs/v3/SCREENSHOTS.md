@@ -26,3 +26,15 @@ At the minimum desktop window size of 1000 × 600 the language list scrolls inde
 | Setup | Sign in |
 | --- | --- |
 | ![Choose a language](screenshots/setup.png) | ![Sign in or use the guest option](screenshots/sign-in.png) |
+
+## Final build d869cf1
+
+The first pair comes from the Windows production executable on a disposable hosted runner. The second pair comes from iOS Simulator. The left iPhone capture holds artwork back while live catalogue metadata loads. No personal library or credentials were used.
+
+| Startup | After choosing Skip setup |
+| --- | --- |
+| ![Fullscreen Windows setup](screenshots/windows-start.png) | ![Windows sign-in](screenshots/windows-sign-in.png) |
+
+| Artwork pending | Artwork loaded |
+| --- | --- |
+| ![Title available during loading](screenshots/iphone-pending.png) | ![Featured title with poster and logo](screenshots/iphone-loaded.png) |

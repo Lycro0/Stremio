@@ -26,3 +26,7 @@ Hosted launch metrics include software rendering and should only be compared wit
 ## Follow-up after the first run
 
 A non-overlapping track now avoids allocating the interval tree and returns the matching text directly after binary search. The same benchmark rerun against 2.0.3 measured 10.79 ms versus 17.87 ms for 100,000 simple lookups, about 40% less time. The overlap set still follows the complete index and measured 226.63 ms versus 104.19 ms for the former truncated output. These are medians from a second paired run on a shared host. Use the paired comparisons because host load varies.
+
+## Hosted Windows observation on d869cf1
+
+The final Windows job observed the first top-level window after 651 ms. At 15.088 seconds the process reported 319.3 MiB working set, 393.0 MiB peak working set and 2.875 seconds of process CPU time. The previous candidate had recorded 675 ms to a window on another runner. Both are single observations using Mesa software OpenGL. Neither measures time to first usable content, hardware-accelerated playback or a repeatable improvement over 2.0.3.
