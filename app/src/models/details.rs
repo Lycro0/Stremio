@@ -257,7 +257,13 @@ pub fn setup(
             }
             if let Ok(mut ep) = get_active_episode_idx().lock() {
                 *ep = 0;
-            } // reset episode
+            }
+            if let Ok(mut query) = get_search_query().lock() {
+                query.clear();
+            }
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_detail_episode_search_query(Default::default());
+            }
 
             // Season selection only changes the videos list in the web client.
             // Reproject immediately so cached metadata still refreshes episode
@@ -586,6 +592,39 @@ pub(crate) fn adjacent_series_season(seasons: &[i32], current: i32, direction: i
         (current_index + 1).min(seasons.len().saturating_sub(1))
     };
     seasons.get(next_index).copied().unwrap_or(current)
+}
+
+// Indices refer to the current list. Selection still uses the add-on's video
+// ID and source index, including when the list has been filtered.
+fn season_progress(episodes: impl Iterator<Item = (bool, bool, f32)>) -> (i32, i32) {
+    let mut watched = 0;
+    let mut first_unseen = None;
+    let mut resume = None;
+    for (index, (seen, upcoming, progress)) in episodes.enumerate() {
+        if seen {
+            watched += 1;
+        } else if !upcoming {
+            first_unseen.get_or_insert(index);
+            if progress > 0.0 && progress < 100.0 {
+                resume.get_or_insert(index);
+            }
+        }
+    }
+    let target = resume.or(first_unseen).map_or(-1, |i| i as i32);
+    (watched, target)
+}
+
+#[test]
+fn season_shortcut_prefers_progress_and_skips_unreleased_or_completed_episodes() {
+    let seen = (true, false, 0.0);
+    let unseen = (false, false, 0.0);
+    let later = (false, true, 0.0);
+    let partial = (false, false, 35.0);
+    assert_eq!(season_progress([unseen, seen, partial].into_iter()), (1, 2));
+    assert_eq!(season_progress([seen, later, unseen].into_iter()), (1, 2));
+    assert_eq!(season_progress([seen, seen, later].into_iter()), (2, -1));
+    assert_eq!(season_progress([partial].into_iter()), (0, 0));
+    assert_eq!(season_progress([].into_iter()), (0, -1));
 }
 
 fn episode_matches(
@@ -1262,6 +1301,11 @@ pub fn sync(
         });
 
         if episodes_changed {
+            let (count, target) = season_progress(slint_episodes.iter().map(|episode| {
+                (episode.is_watched, episode.is_upcoming, episode.progress)
+            }));
+            ui.set_detail_watched_count(count);
+            ui.set_detail_next_index(target);
             let episodes_model = slint::VecModel::from(slint_episodes);
             ui.set_detail_episodes(slint::ModelRc::new(episodes_model));
         }

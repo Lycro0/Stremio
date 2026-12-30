@@ -621,6 +621,20 @@ mod tests {
     }
 
     #[test]
+    fn cinematic_upgrade_is_the_latest_stable_for_both_previous_series() {
+        let releases = || {
+            ["3.4.0-beta.1", "3.0.0", "3.3.0", "2.0.3"].into_iter().map(|version| Release {
+                version: version.to_owned(),
+                ..Release::default()
+            })
+        };
+        for installed in ["2.0.3", "3.0.0"] {
+            assert_eq!(latest_stable_release(releases(), installed).unwrap().version, "3.3.0");
+        }
+        assert!(latest_stable_release(releases(), "3.3.0").is_none());
+    }
+
+    #[test]
     fn release_urls_and_api_lookups_use_the_versioned_tag() {
         assert_eq!(canonical_release_tag("1.2.3"), "v1.2.3");
         assert_eq!(canonical_release_tag("v1.2.3"), "v1.2.3");

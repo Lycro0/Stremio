@@ -2,19 +2,27 @@
 
 Independent Windows x64 and iPhone builds by Lycro0. Distributed under GPL-3.0.
 
-[Download the latest stable release](https://github.com/Lycro0/Stremio/releases/latest) | [Build status](https://github.com/Lycro0/Stremio/actions/workflows/release-300.yml)
+[Download the latest stable release](https://github.com/Lycro0/Stremio/releases/latest) | [Build status](https://github.com/Lycro0/Stremio/actions/workflows/release-330.yml)
 
 Run the unsigned StremioSetup EXE to update the existing Stremio Native installation. It shares the same Windows profile and app directory. Requires x64 with AVX2. Choose **OLED Red** in the theme editor if you previously customized your theme.
 
 Discord activity uses MPV events for episode changes, pause, resume, buffering, seeks and speed changes. While paused, activity shows a fixed position without a running timer. Enable Discord Rich Presence in settings and use the Discord desktop client.
 
+## Browsing in 3.3
+
+Use the collection button on Home to change the featured row. Select the slideshow control to rotate titles. On a series page, the season header offers Resume or the first unwatched episode when you have viewing history. Episode search understands names, air dates, E03 and S01E03.
+
+On Windows, Page Up and Page Down scroll the active list. Home and End jump to its bounds. Turn on Scroll Lock for smaller steps with Up and Down. Editing fields and the player retain their own controls.
+
+Enhanced title details use Cinemeta Live, TMDB images and [TVmaze](https://www.tvmaze.com/api). You can turn off these additional lookups in Settings. See the [Kai review](docs/v3/KAI-REVIEW.md) for attribution, data sources and limitations.
+
 ## iPhone
 
-The unsigned IPA is for sideloading on iOS 16 and later. Retain your signing identity and bundle identifier when upgrading. Build on macOS with Xcode using `bash ios/build.sh`. See the [3.0.0 notes](docs/v3/NOTES.md), [architecture](docs/v3/ARCHITECTURE.md) and [release process](docs/v3/RELEASE.md).
+The unsigned IPA is for sideloading on iOS 16 and later. Retain your signing identity and bundle identifier when upgrading. Build on macOS with Xcode using `bash ios/build.sh`. See the [3.3.0 notes](docs/v3/NOTES-3.3.0.md), [architecture](docs/v3/ARCHITECTURE.md) and [release process](docs/v3/RELEASE-3.3.0.md).
 
 ## Building on Windows
 
-Use the pinned Rust toolchain, Visual Studio 2022 C++ tools, Windows SDK, libclang 22.1.8 and Inno Setup 6. Clone with submodules. Follow the [Windows workflow](.github/workflows/release-300.yml) for vcpkg flags and the release environment. Run `setup\create_setup.cmd` to package the application.
+Use the pinned Rust toolchain, Visual Studio 2022 C++ tools, Windows SDK, libclang 22.1.8 and Inno Setup 6. Clone with submodules. Follow the [Windows workflow](.github/workflows/release-330.yml) for vcpkg flags and the release environment. Run `setup\create_setup.cmd` to package the application.
 
 ## License
 

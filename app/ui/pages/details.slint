@@ -100,6 +100,17 @@ export component DetailsPage inherits Rectangle {
     in property <[string]> episode-names: [];
     in-out property <int> active-episode-idx: 0;
     in property <[EpisodeItem]> episodes: [];
+    in property <int> watched-count;
+    in property <int> next-index: -1;
+    private property <bool> season-visible: root.is-series && !root.in-stream-view && root.episode-search-query == "";
+    private property <bool> has-next: root.season-visible && root.next-index >= 0 && root.next-index < root.episodes.length;
+    private property <bool> can-resume: root.has-next && root.episodes[root.next-index].progress > 0
+        && root.episodes[root.next-index].progress < 100;
+    function open-episode(episode: EpisodeItem) {
+        root.active-episode-idx = episode.source-index;
+        root.episode-changed(episode.source-index, episode.id);
+        root.in-stream-view = true;
+    }
     in-out property <bool> in-stream-view: false;
     in-out property <string> episode-search-query: "";
     in property <string> username: "";
@@ -328,13 +339,34 @@ export component DetailsPage inherits Rectangle {
             padding-bottom: 0.75 * root.unit;
             spacing: 0.75 * root.unit;
 
-            Text {
-                height: 2 * root.unit;
-                color: Theme.text-primary;
-                font-weight: 700;
-                font-size: 1.5 * root.unit;
-                text: root.is-series && !root.in-stream-view ? @tr("Episodes") : @tr("Sources");
-                overflow: elide;
+            HorizontalLayout {
+                height: 2.55 * root.unit;
+                spacing: root.unit;
+                Text {
+                    color: Theme.text-primary;
+                    font-weight: 700;
+                    font-size: 1.5 * root.unit;
+                    vertical-alignment: center;
+                    text: root.is-series && !root.in-stream-view ? @tr("Episodes") : @tr("Sources");
+                    overflow: elide;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    color: Theme.text-secondary;
+                    font-size: 0.9 * root.unit;
+                    vertical-alignment: center;
+                    text: root.season-visible && root.watched-count > 0
+                        ? root.watched-count + " / " + root.episodes.length + " " + @tr("watched") : "";
+                    overflow: elide;
+                }
+                if root.has-next && (root.can-resume || root.watched-count > 0) : PillButton {
+                    unit: root.unit;
+                    width: 10.7 * root.unit;
+                    height: 2.55 * root.unit;
+                    label-font-size: 0.95 * root.unit;
+                    label: (root.can-resume ? @tr("Resume") : @tr("Next")) + "  ·  E" + root.episodes[root.next-index].episode-num;
+                    clicked => { if root.has-next { root.open-episode(root.episodes[root.next-index]); } }
+                }
             }
 
             if (!root.is-series || root.in-stream-view) : HorizontalLayout {
@@ -549,48 +581,68 @@ export component DetailsPage inherits Rectangle {
                     }
                 }
             }
-            if (root.is-series && !root.in-stream-view && root.episodes.length > 0) : ListView {
-                private property <int> scroll-generation: KeyboardScroll.generation;
-                changed scroll-generation => {
-                    if (KeyboardScroll.details && !root.share-modal-open && !root.season-menu-open && !root.stream-filter-open && !root.ranking-filter-open && !root.stream-context-open) {
-                        self.viewport-y = KeyboardScroll.position(self.viewport-y, self.viewport-height, self.height);
+            if (root.is-series && !root.in-stream-view && root.episodes.length > 0) : Rectangle {
+                vertical-stretch: 1;
+                reveal := Timer {
+                    running: false;
+                    interval: 60ms;
+                    triggered => {
+                        self.stop();
+                        let row = episode-list.viewport-height / max(1, root.episodes.length);
+                        let center = episode-list.height / 2 - (episode-list.reveal-index + 0.5) * row;
+                        episode-list.viewport-y = clamp(center, min(0px, episode-list.height - episode-list.viewport-height), 0px);
                     }
                 }
-                vertical-stretch: 1;
-                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
-                for episode in root.episodes : Video {
-                    private property <string> image-key: self.blur-spoiler ? "" : episode.thumbnail-url;
-                    init => {
-                        if self.image-key != "" && episode.thumbnail.width == 0 {
-                            root.poster-requested(self.image-key);
+                episode-list := ListView {
+                    // Wait for the virtual list to measure its rows before revealing
+                    // the saved episode. Image completions must leave scrolling alone.
+                    private property <int> reveal-index: root.episode-search-query == "" ? root.active-episode-idx : 0;
+                    private property <string> filter: root.episode-search-query;
+                    init => { if self.reveal-index > 0 { reveal.start(); } }
+                    changed reveal-index => { reveal.start(); reveal.restart(); }
+                    changed filter => { self.viewport-y = 0px; }
+                    private property <int> visible-season: root.active-season;
+                    changed visible-season => { self.viewport-y = 0px; }
+                    private property <int> scroll-generation: KeyboardScroll.generation;
+                    changed scroll-generation => {
+                        if (KeyboardScroll.details && !root.share-modal-open && !root.season-menu-open && !root.stream-filter-open && !root.ranking-filter-open && !root.stream-context-open) {
+                            reveal.stop();
+                            self.viewport-y = KeyboardScroll.position(self.viewport-y, self.viewport-height, self.height);
                         }
                     }
-                    changed image-key => {
-                        if self.image-key != "" && episode.thumbnail.width == 0 {
-                            root.poster-requested(self.image-key);
-                        }
-                    }
-                    selected-row: root.active-episode-idx == episode.source-index;
-                    has-thumbnail: episode.thumbnail-url != "" || episode.thumbnail.width > 0;
-                    blur-spoiler: root.hide-spoilers && !episode.is-watched;
                     width: parent.width;
-                    unit: root.unit;
-                    expanded: true;
-                    title: self.blur-spoiler ? @tr("Episode") + " " + episode.episode-num : episode.title;
-                    overview: self.blur-spoiler ? "" : episode.overview;
-                    released: episode.released;
-                    thumbnail: episode.thumbnail;
-                    episode-number: episode.episode-num;
-                    upcoming: episode.is-upcoming;
-                    watched: episode.is-watched;
-                    scheduled: episode.is-scheduled;
-                    progress: episode.progress;
-                    selected => {
-                        root.active-episode-idx = episode.source-index;
-                        root.episode-changed(episode.source-index, episode.id);
-                        root.in-stream-view = true;
+                    height: parent.height;
+                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                    for episode in root.episodes : Video {
+                        private property <string> image-key: self.blur-spoiler ? "" : episode.thumbnail-url;
+                        init => {
+                            if self.image-key != "" && episode.thumbnail.width == 0 {
+                                root.poster-requested(self.image-key);
+                            }
+                        }
+                        changed image-key => {
+                            if self.image-key != "" && episode.thumbnail.width == 0 {
+                                root.poster-requested(self.image-key);
+                            }
+                        }
+                        selected-row: root.active-episode-idx == episode.source-index;
+                        has-thumbnail: episode.thumbnail-url != "" || episode.thumbnail.width > 0;
+                        blur-spoiler: root.hide-spoilers && !episode.is-watched;
+                        width: parent.width;
+                        unit: root.unit;
+                        expanded: true;
+                        title: self.blur-spoiler ? @tr("Episode") + " " + episode.episode-num : episode.title;
+                        overview: self.blur-spoiler ? "" : episode.overview;
+                        released: episode.released;
+                        thumbnail: episode.thumbnail;
+                        episode-number: episode.episode-num;
+                        upcoming: episode.is-upcoming;
+                        watched: episode.is-watched;
+                        scheduled: episode.is-scheduled;
+                        progress: episode.progress;
+                        selected => { root.open-episode(episode); }
+                        toggle-watched => { root.toggle-episode-watched(episode.id); }
                     }
-                    toggle-watched => { root.toggle-episode-watched(episode.id); }
                 }
             }
 

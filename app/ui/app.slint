@@ -742,6 +742,8 @@ export component MainWindow inherits Window {
     in-out property <image> detail-background;
     in-out property <string> detail-background-url: "";
     in-out property <[EpisodeItem]> detail-episodes: [];
+    in-out property <int> detail-next-index: -1;
+    in-out property <int> detail-watched-count;
     in-out property <bool> detail-in-stream-view: false;
     in-out property <string> detail-episode-search-query: "";
     in-out property <string> detail-share-url: "";
@@ -2717,12 +2719,14 @@ export component MainWindow inherits Window {
             episode-names: detail-episode-names;
             active-episode-idx <=> root.detail-active-episode-idx;
             episodes: detail-episodes;
+            watched-count: root.detail-watched-count;
+            next-index: root.detail-next-index;
             in-stream-view: root.debug-preview-enabled && root.debug-preview-page == 7
                 ? (root.debug-preview-state == "series-streams"
                     || root.debug-preview-state == "series-stream-loading"
                     || root.debug-preview-state == "series-no-streams")
                 : detail-in-stream-view;
-            episode-search-query: detail-episode-search-query;
+            episode-search-query <=> root.detail-episode-search-query;
             share-url: detail-share-url;
 
             icon-play: root.icon-play;

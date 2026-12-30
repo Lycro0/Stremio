@@ -83,6 +83,23 @@ def scenarios(ui):
                 assert (before - after) * command > 0, (pane, command, before, after)
             if pane == "episode_y":
                 assert ui.board_y == 0, "list behind Details moved"
+    ui.detail_active_episode_idx = 65
+    yield
+    assert ui.episode_y < -3000, "selected episode was off screen"
+    ui.detail_episode_search_query = "e03"
+    yield
+    assert ui.episode_y == 0, "search should start at the first match"
+    ui.detail_episode_search_query = ""
+    yield
+    assert ui.episode_y < -3000, "clearing search should reveal the selected episode"
+    ui.detail_active_episode_idx = 0
+    yield
+    ui.scroll_page(3)
+    yield
+    assert ui.episode_y < -3000
+    ui.detail_active_season = 2
+    yield
+    assert ui.episode_y == 0, "switching seasons must reset a scrolled list"
     ui.show_player = True
     yield
     assert not ui.scrolling_enabled, "player must keep playback keys"
