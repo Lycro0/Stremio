@@ -18,3 +18,11 @@ These are native Slint renders at 1280 × 720, supplied with comparable public c
 | ![Profile selection before](screenshots/profiles-203.png) | ![Profile selection with a lock indicator](screenshots/profiles-300.png) |
 
 ![Desktop player controls](screenshots/player-300.png)
+
+### First run
+
+At the minimum desktop window size of 1000 × 600 the language list scrolls independently of the setup controls. Sign-in and guest access sit side by side.
+
+| Setup | Sign in |
+| --- | --- |
+| ![Choose a language](screenshots/setup.png) | ![Sign in or use the guest option](screenshots/sign-in.png) |

@@ -27,3 +27,9 @@ The [Simulator job](https://github.com/Lycro0/Stremio/actions/runs/52632676384/j
 ## Regression uncovered by the expanded Windows suite
 
 On the first build 176 tests passed and one failed. The expected 70% white tint was #FFFFFFB3 and the editor persisted #FFFFFFB2. The live preview and storage paths now specify the rounded channel values 179 and 128 explicitly. The original assertion remains, with additional checks for a non-white primary colour with its own alpha. The Slint compiler accepted the updated theme. The eight portable Swift programs passed again after adding the non-overlap caption path.
+
+## Second candidate on 0c0ba10
+
+[All four jobs passed](https://github.com/Lycro0/Stremio/actions/runs/52642650867), including 177 unfiltered Windows tests, the real 2.0.3 installer upgrade and all 17 Swift test programs. The hosted desktop appeared after 675 ms and remained fullscreen with no observed helper console. Screenshots confirmed the F11 round trip. The downloaded IPA contained the expected device binary, 24 framework executables and no frame pacing development note.
+
+Screenshot review found two further issues. On this Simulator run the Home metadata arrived before the logo and poster art. The title could remain invisible while a network request was outstanding. The hosted Windows welcome screen revealed the old blue-purple background behind the dialog. Neither candidate was promoted. The next build uses text during artwork loading, includes a separate pending-artwork capture, replaces the legacy background and guest badge, and captures setup dismissal. Compact Slint renders also exposed clipped registration labels and overlapping header text. Rechecked at 1000 × 600 after correction.
