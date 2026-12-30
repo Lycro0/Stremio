@@ -32,8 +32,8 @@ pub fn install(ui: &MainWindow) {
         theme.card_background = hex(card);
         theme.card_border = hex(border);
         theme.text_primary = hex(text);
-        theme.text_secondary = hex(text.with_alpha(0.7));
-        theme.text_muted = hex(text.with_alpha(0.5));
+        theme.text_secondary = tint(text, 0xb3);
+        theme.text_muted = tint(text, 0x80);
         theme.modal_background = hex(card);
         theme.sidebar_background = hex(card.with_alpha(0.85));
         theme.control_background = hex(text.with_alpha(0.08));
@@ -79,8 +79,8 @@ fn assign(theme: &mut config::ThemeConfig, key: &str, value: Color) -> bool {
         "sidebar_background" => theme.sidebar_background = encoded,
         "title_bar" => theme.title_bar = encoded,
         "text_primary" => {
-            theme.text_secondary = hex(value.with_alpha(0.7));
-            theme.text_muted = hex(value.with_alpha(0.5));
+            theme.text_secondary = tint(value, 0xb3);
+            theme.text_muted = tint(value, 0x80);
             theme.text_primary = encoded;
         }
         "text_secondary" => theme.text_secondary = encoded,
@@ -94,6 +94,17 @@ fn assign(theme: &mut config::ThemeConfig, key: &str, value: Color) -> bool {
         _ => return false,
     }
     true
+}
+
+// Match the rounded 70% and 50% bytes in ThemePage. Slint's float
+// conversion truncates fractional channels when the colour is persisted.
+fn tint(color: Color, alpha: u8) -> String {
+    hex(Color::from_argb_u8(
+        alpha,
+        color.red(),
+        color.green(),
+        color.blue(),
+    ))
 }
 
 fn hex(color: Color) -> String {
@@ -133,5 +144,13 @@ mod tests {
         assert_eq!(theme.text_primary, "#FFFFFFFF");
         assert_eq!(theme.text_secondary, "#FFFFFFB3");
         assert_eq!(theme.text_muted, "#FFFFFF80");
+        assign(
+            &mut theme,
+            "text_primary",
+            Color::from_argb_u8(12, 2, 85, 201),
+        );
+        assert_eq!(theme.text_primary, "#0255C90C");
+        assert_eq!(theme.text_secondary, "#0255C9B3");
+        assert_eq!(theme.text_muted, "#0255C980");
     }
 }

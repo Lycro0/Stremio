@@ -753,8 +753,8 @@ export component ThemePage inherits Rectangle {
         Theme.card-border = card_border;
         Theme.primary-foreground = text;
         Theme.text-primary = text;
-        Theme.text-secondary = text.with-alpha(0.7);
-        Theme.text-muted = text.with-alpha(0.5);
+        Theme.text-secondary = text.with-alpha(179 / 255);
+        Theme.text-muted = text.with-alpha(128 / 255);
         Theme.modal-color = card_bg;
         Theme.modal-background = card_bg;
         Theme.sidebar-background = card_bg.with-alpha(0.85);
@@ -779,7 +779,12 @@ export component ThemePage inherits Rectangle {
         if (key == "modal_background") { Theme.modal-background = val; Theme.modal-color = val; }
         if (key == "sidebar_background") { Theme.sidebar-background = val; }
         if (key == "title_bar") { Theme.title-bar = val; }
-        if (key == "text_primary") { Theme.primary-foreground = val; Theme.text-primary = val; }
+        if (key == "text_primary") {
+            Theme.primary-foreground = val;
+            Theme.text-primary = val;
+            Theme.text-secondary = val.with-alpha(179 / 255);
+            Theme.text-muted = val.with-alpha(128 / 255);
+        }
         if (key == "text_secondary") { Theme.text-secondary = val; }
         if (key == "text_muted") { Theme.text-muted = val; }
         if (key == "overlay") { Theme.overlay = val; Theme.overlay-color = val; Theme.control-background = val; }
