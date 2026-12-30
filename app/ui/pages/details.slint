@@ -519,7 +519,7 @@ export component DetailsPage inherits Rectangle {
 
                 Text {
                     horizontal-stretch: 1;
-                    text: root.episode-names.length > root.active-episode-idx
+                    text: !root.hide-spoilers && root.episode-names.length > root.active-episode-idx
                         ? root.episode-names[root.active-episode-idx]
                         : @tr("Episode streams");
                     color: Theme.text-primary;

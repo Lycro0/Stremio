@@ -1,3 +1,4 @@
+import { KeyboardScroll } from "../components/keyboard_scroll.slint";
 import { Theme } from "../theme.slint";
 import { MediaCardItem } from "../components/media_card.slint";
 import { PillButton } from "../components/button.slint";
@@ -61,6 +62,20 @@ export component ClipsPage inherits Rectangle {
     changed art => { root.request-art(); }
     changed catalog => { root.load-row(); }
     changed active => { root.load-row(); }
+
+    private property <int> scroll-generation: KeyboardScroll.generation;
+    changed scroll-generation => {
+        if root.active && !KeyboardScroll.details {
+            if abs(KeyboardScroll.command) == 3 {
+                root.attempts = 0;
+                root.backwards = KeyboardScroll.command > 0;
+                root.row-cursor = root.backwards ? max(0, root.sections.length - 1) : 0;
+                root.cursor = root.backwards ? -1 : 0;
+            } else {
+                root.advance(KeyboardScroll.command < 0);
+            }
+        }
+    }
 
     function next-row(reverse: bool) {
         if (root.sections.length > 0) {

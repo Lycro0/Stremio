@@ -4,6 +4,8 @@ import Foundation
         func key(_ path: String, _ slot: ArtworkSlot, _ width: CGFloat, _ scale: CGFloat = 3) -> ArtworkURLResolver {
             ArtworkURLResolver(URL(string:"https://" + path), CGSize(width:width,height:width * 0.5),scale,slot:slot)!
         }
+        let portrait = key("image.tmdb.org/t/p/w185/person.jpg", .portrait, 66)
+        precondition(portrait.candidates == [portrait.url])
         let t = "image.tmdb.org/t/p/w92/test.jpg"
         let a = key(t,.poster,110)
         precondition(a.width == 330 && a.candidates.first?.path == "/t/p/w500/test.jpg")

@@ -4,6 +4,7 @@ export global KeyboardScroll {
     in-out property <int> command;
     in-out property <int> generation;
     in-out property <bool> details;
+    in-out property <bool> editing;
 
     public pure function position(offset: length, content: length, visible: length) -> length {
         let bottom = min(0px, visible - content);

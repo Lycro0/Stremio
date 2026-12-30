@@ -157,6 +157,7 @@ struct Detail: View {
     @State private var progressTick = 0
     @State private var episodeQuery = ""
     @State private var suggestedInSeries: Episode?
+    @AppStorage("browse.portraits") private var portraits = true
     @AppStorage("browse.hideSpoilers") private var hideSpoilers = false
     @State private var expandedDescription = false
     @State private var trailerItem: DetailTrailer?
@@ -309,7 +310,7 @@ struct Detail: View {
             }
             .onAppear { reaction = ViewerPrefs.current.integer(forKey: reactionKey) }
             .task { if !metadataReady { await load() } }
-            .task(id: title.catalogIdentity) { await loadPeople() }
+            .task(id: title.catalogIdentity + String(portraits)) { await loadPeople() }
             .task(id: request) { if request > 0 { await resolve() } }
             .sheet(isPresented: $showPicker, onDismiss: {
                 if resolving {
@@ -563,7 +564,7 @@ struct Detail: View {
         #if targetEnvironment(simulator)
         if DemoCatalog.enabled { return }
         #endif
-        guard CinemaCredit.supports(title.type, title.id),
+        guard portraits, CinemaCredit.supports(title.type, title.id),
               let manifest = URL(string: "https://cinemeta-live.strem.io/manifest.json"),
               let item = try? await StremioServices.client.metadata(title, manifest: manifest),
               !Task.isCancelled else { return }
@@ -581,7 +582,7 @@ struct Detail: View {
                                 Circle().fill(.white.opacity(0.12))
                                 Text(person.initials).font(.headline)
                                 if let photo = person.photo {
-                                    CachedArtwork(url: photo, name: "", slot: .poster)
+                                    CachedArtwork(url: photo, name: "", slot: .portrait)
                                 }
                             }.frame(width: 66, height: 66).clipShape(Circle()).accessibilityHidden(true)
                             Text(person.name).font(.caption.bold()).lineLimit(2)

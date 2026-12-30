@@ -216,6 +216,8 @@ export component SettingsPage inherits Rectangle {
     in-out property <bool> tidb-show-recap: true;
     in-out property <bool> tidb-show-credits: true;
     in-out property <bool> tidb-show-preview: true;
+    in property <bool> cinema-enabled;
+    callback change-cinema-enabled(bool);
     in-out property <bool> hide-spoilers: false;
     in-out property <bool> gamepad-support: false;
     in-out property <bool> play-in-background: true;
@@ -775,9 +777,20 @@ export component SettingsPage inherits Rectangle {
                     }
                     SettingsOption {
                         unit: root.unit;
-                        label: @tr("SETTINGS_BLUR_UNWATCHED_IMAGE" => "Blur unwatched episodes image");
+                        label: @tr("Enhanced title details");
+                        description: @tr("Load art, cast and network information from Cinemeta Live, TMDB and TVmaze using public title IDs.");
                         ToggleSwitch {
-                            accessible-name: @tr("SETTINGS_BLUR_UNWATCHED_IMAGE" => "Blur unwatched episodes image"); unit: root.unit; checked: root.hide-spoilers; toggled => { root.change-hide-spoilers(self.checked); } }
+                            accessible-name: @tr("Enhanced title details");
+                            unit: root.unit;
+                            checked: root.cinema-enabled;
+                            toggled => { root.change-cinema-enabled(self.checked); }
+                        }
+                    }
+                    SettingsOption {
+                        unit: root.unit;
+                        label: @tr("Hide unwatched episode titles, images and summaries");
+                        ToggleSwitch {
+                            accessible-name: @tr("Hide unwatched episode titles, images and summaries"); unit: root.unit; checked: root.hide-spoilers; toggled => { root.change-hide-spoilers(self.checked); } }
                     }
                     SettingsOption {
                         unit: root.unit;

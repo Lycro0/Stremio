@@ -275,7 +275,7 @@ export component MediaCard inherits Rectangle {
             background: root.highlighted || self.has-focus || self.has-hover
                 ? #ffffff
                 : #08080bd9;
-            accessible-name: @tr("PLAYER_PLAY" => "Play");
+            accessible-name: root.item.can-play ? @tr("PLAYER_PLAY" => "Play") : @tr("Choose a stream");
             clicked => { root.play-clicked(); }
 
             Image {
@@ -360,8 +360,6 @@ export component MediaCard inherits Rectangle {
         y: root.poster-height + root.inset;
         width: root.poster-width;
         height: root.compact-shelf ? 2.65 * root.unit : 4 * root.unit;
-        opacity: 1;
-        animate opacity { duration: 150ms; easing: ease-out; }
         background: transparent;
 
         Text {
@@ -370,6 +368,7 @@ export component MediaCard inherits Rectangle {
             width: parent.width - (root.show-menu-button ? 2.5 * root.unit : 0px);
             height: 1.3 * root.unit;
             text: root.item.title;
+            horizontal-alignment: root.compact-shelf ? center : left;
             color: Theme.primary-foreground;
             font-size: root.compact-shelf ? 0.94 * root.unit : root.unit;
             font-weight: 650;
@@ -382,6 +381,7 @@ export component MediaCard inherits Rectangle {
             width: parent.width - (root.show-menu-button ? 2.5 * root.unit : 0px);
             height: 1.1 * root.unit;
             text: root.item.description;
+            horizontal-alignment: root.compact-shelf ? center : left;
             color: Theme.text-secondary;
             font-size: 0.82 * root.unit;
             vertical-alignment: center;

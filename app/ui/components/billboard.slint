@@ -14,11 +14,21 @@ export component Billboard inherits Rectangle {
     in property <image> backdrop;
     in property <image> logo;
     in property <string> genres;
+    in property <string> tagline;
+    in property <string> network;
+    callback open-network;
     in property <string> score;
     in property <string> facts;
     in property <string> synopsis;
     in property <string> source-name;
     callback next-source;
+    in-out property <bool> rotating;
+    in property <bool> rotate-allowed;
+    Timer {
+        running: root.rotating && root.rotate-allowed && root.count > 1;
+        interval: 12s;
+        triggered => { root.changed-title(mod(root.index + 1, root.count)); }
+    }
     callback changed-title(int);
     callback details;
     callback resume;
@@ -108,7 +118,14 @@ export component Billboard inherits Rectangle {
             color: #ffffff;
             overflow: elide;
         }
-        if !root.short && (root.score != "" || root.genres != "") : HorizontalLayout {
+        if root.tagline != "" && root.height >= 32 * root.unit : Text {
+            text: root.tagline;
+            font-size: 1.16 * root.unit;
+            font-weight: 700;
+            color: #efefef;
+            overflow: elide;
+        }
+        if !root.short && (root.score != "" || root.genres != "" || root.network != "") : HorizontalLayout {
             height: 1.55 * root.unit;
             spacing: 0.7 * root.unit;
             alignment: start;
@@ -124,6 +141,23 @@ export component Billboard inherits Rectangle {
                 color: Theme.imdb;
                 font-weight: 750;
                 vertical-alignment: center;
+            }
+            if root.network != "" : ButtonSurface {
+                width: min(network-label.preferred-width + root.unit, 15 * root.unit);
+                border-radius: 4px;
+                background: self.has-hover ? #ffffff38 : #ffffff16;
+                accessible-name: root.network;
+                clicked => { root.open-network(); }
+                network-label := Text {
+                    x: 0.5 * root.unit;
+                    width: parent.width - root.unit;
+                    text: root.network;
+                    color: white;
+                    font-weight: 600;
+                    font-size: 0.9 * root.unit;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
             }
             Text { text: root.genres; color: #dedede; font-size: 0.95 * root.unit; font-weight: 600; vertical-alignment: center; overflow: elide; }
         }
@@ -176,13 +210,14 @@ export component Billboard inherits Rectangle {
                 width: 9 * root.unit;
                 height: 3 * root.unit;
                 primary: !root.playable;
-                label: @tr("Details");
+                label: root.playable ? @tr("Details") : root.card.media-type == "series" && root.card.video-id == ""
+                    ? @tr("Episodes") : @tr("Watch now");
                 accent-color: white;
                 hover-color: self.primary ? #dddddd : #464648;
                 foreground-color: self.primary ? black : white;
                 surface-color: #303032eb;
                 show-icon: true;
-                icon-source: @image-url("../assets/images/icons/details.svg");
+                icon-source: root.playable ? @image-url("../assets/images/icons/details.svg") : @image-url("../assets/images/icons/play.svg");
                 clicked => { root.details(); }
             }
             if root.can-save : PillButton {
@@ -203,7 +238,7 @@ export component Billboard inherits Rectangle {
     if root.source-name != "" && root.width > 64 * root.unit : ButtonSurface {
         width: min(source-label.preferred-width + 2.2 * root.unit, 19 * root.unit);
         height: 2.75 * root.unit;
-        x: parent.width - self.width - (root.count > 1 ? 12 : 1.5) * root.unit;
+        x: parent.width - self.width - (root.count > 1 ? 15.4 : 1.5) * root.unit;
         y: parent.height - 4.375 * root.unit;
         border-radius: self.height / 2;
         background: self.has-hover || self.has-focus ? #39393c : #151517bd;
@@ -221,7 +256,7 @@ export component Billboard inherits Rectangle {
         }
     }
     if root.count > 1 : HorizontalLayout {
-        width: 10 * root.unit;
+        width: 13.4 * root.unit;
         height: 3 * root.unit;
         x: parent.width - self.width - 1.5 * root.unit;
         y: parent.height - self.height - 1.5 * root.unit;
@@ -235,13 +270,28 @@ export component Billboard inherits Rectangle {
             vertical-alignment: center;
             horizontal-stretch: 1;
         }
+        ButtonSurface {
+            width: 2.75 * root.unit;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: self.has-hover ? #ffffff : #161619db;
+            accessible-name: root.rotating ? @tr("Pause slideshow") : @tr("Start slideshow");
+            clicked => { root.rotating = !root.rotating; }
+            Image {
+                source: root.rotating ? @image-url("../assets/images/icons/pause.svg") : @image-url("../assets/images/icons/play.svg");
+                colorize: parent.has-hover ? black : white;
+                width: 1.25 * root.unit;
+                height: self.width;
+                image-fit: contain;
+            }
+        }
         for step in [-1, 1] : ButtonSurface {
             width: 2.75 * root.unit;
             height: self.width;
             border-radius: self.width / 2;
             background: self.has-hover ? #ffffff : #161619db;
             accessible-name: step < 0 ? @tr("Previous title") : @tr("Next title");
-            clicked => { root.changed-title(mod(root.index + step + root.count, root.count)); }
+            clicked => { root.rotating = false; root.changed-title(mod(root.index + step + root.count, root.count)); }
             Image {
                 source: step < 0 ? @image-url("../assets/images/icons/chevron-back.svg")
                     : @image-url("../assets/images/icons/chevron-forward.svg");

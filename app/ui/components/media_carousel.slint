@@ -86,7 +86,7 @@ export component MediaCatalogRow inherits MetaRow {
         poster-shape: root.poster-shape;
         item: card-item;
         show-close-button: root.show-close-button;
-        show-play-button: root.show-play-button && card-item.can-play;
+        show-play-button: root.show-play-button && (card-item.can-play || root.continue-watching-context-menu);
         show-menu-button: root.show-menu-button;
         enable-lazy-loading: root.enable-lazy-loading;
         library-context-menu: root.library-context-menu;

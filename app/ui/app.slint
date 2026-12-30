@@ -473,6 +473,11 @@ export component MainWindow inherits Window {
     in-out property <string> spotlight-logo-key;
     in-out property <string> feature-id;
     in-out property <string> spotlight-genres;
+    in-out property <string> spotlight-tagline;
+    in-out property <string> spotlight-network;
+    in-out property <string> spotlight-network-url;
+    in-out property <bool> cinema-enabled: true;
+    callback change-cinema-enabled(bool);
     in-out property <string> spotlight-score;
     in-out property <string> spotlight-facts;
     in-out property <string> spotlight-synopsis;
@@ -707,6 +712,8 @@ export component MainWindow inherits Window {
     in-out property <string> detail-year: "";
     in-out property <string> detail-runtime: "";
     in-out property <string> detail-rating: "";
+    in-out property <string> detail-live-score;
+    in-out property <string> detail-live-description;
     in-out property <string> detail-rt-rating: "";
     in-out property <string> detail-metacritic-rating: "";
     in-out property <string> detail-letterboxd-rating: "";
@@ -1151,6 +1158,7 @@ export component MainWindow inherits Window {
     }
     callback navigation-back();
     callback navigation-forward();
+    callback calendar-boundary(bool);
     callback calendar-previous();
     callback calendar-next();
     callback calendar-item-selected(string, string, string);
@@ -1300,13 +1308,40 @@ export component MainWindow inherits Window {
         }
     }
 
+    in-out property <bool> window-focused: true;
     in-out property <bool> scroll-lock: false;
     out property <bool> scrolling-enabled: !root.effective-show-player && !root.show-profile-picker
         && !root.onboarding-dialog-open && !root.update-dialog-open && !root.event-modal-open
         && !root.shortcuts-modal-open && !root.gamepad-modal-open && !root.profile-menu-open
         && !root.hotkey-editor-open && !root.addon-details-open && !root.show-auth-page
-        && (root.effective-show-details || (!root.clips-visible && root.effective-active-tab != 5 && root.effective-active-tab != 10));
+        && !KeyboardScroll.editing;
+    private property <int> end-tab;
+    // A virtual list estimates the total height from the visible rows. Once
+    // the last row has been measured, align to its actual bottom once.
+    end-correction := Timer {
+        interval: 65ms;
+        running: false;
+        triggered => {
+            self.stop();
+            if root.scrolling-enabled && root.end-tab == root.effective-active-tab
+                && root.effective-show-details == KeyboardScroll.details && !root.clips-visible {
+                KeyboardScroll.generation += 1;
+            }
+        }
+    }
     public function scroll-page(command: int) {
+        end-correction.stop();
+        if !root.effective-show-details && root.effective-active-tab == 5 {
+            if command == -3 || command == 3 { root.calendar-boundary(command > 0); }
+            else if command < 0 { root.calendar-previous(); }
+            else { root.calendar-next(); }
+            return;
+        }
+        if command == 3 && !root.clips-visible {
+            root.end-tab = root.effective-active-tab;
+            end-correction.start();
+            end-correction.restart();
+        }
         KeyboardScroll.details = root.effective-show-details;
         KeyboardScroll.command = command;
         KeyboardScroll.generation += 1;
@@ -1314,7 +1349,7 @@ export component MainWindow inherits Window {
     private property <bool> show-lock-state: false;
     changed scroll-lock => {
         root.show-lock-state = true;
-        lock-notice.restart();
+        lock-notice.start(); lock-notice.restart();
     }
     lock-notice := Timer { interval: 1700ms; running: false; triggered => { self.stop(); root.show-lock-state = false; } }
     if root.show-lock-state : Rectangle {
@@ -1964,8 +1999,13 @@ export component MainWindow inherits Window {
                         spotlight-facts: root.spotlight-facts;
                         spotlight-score: root.spotlight-score;
                         spotlight-genres: root.spotlight-genres;
+                        spotlight-tagline: root.spotlight-tagline;
+                        spotlight-network: root.spotlight-network;
+                        open-network => { root.open-external-url(root.spotlight-network-url); }
                         spotlight-synopsis: root.spotlight-synopsis;
                         spotlight-can-save: root.spotlight-can-save;
+                        rotate-allowed: root.scrolling-enabled && !root.effective-show-details && !root.hover-preview-active
+                            && !root.all-visible && root.board-scroll-y >= -1px && root.window-focused;
                         spotlight-index: root.spotlight-index;
                         spotlight-row: root.spotlight-row;
                         next-spotlight-source => { root.next-spotlight-source(); }
@@ -2262,6 +2302,8 @@ export component MainWindow inherits Window {
                         tidb-show-recap: settings-tidb-show-recap;
                         tidb-show-credits: settings-tidb-show-credits;
                         tidb-show-preview: settings-tidb-show-preview;
+                        cinema-enabled: root.cinema-enabled;
+                        change-cinema-enabled(val) => { root.change-cinema-enabled(val); }
                         hide-spoilers: settings-hide-spoilers;
                         gamepad-support: settings-gamepad-support;
                         play-in-background: settings-play-in-background;
@@ -2585,7 +2627,7 @@ export component MainWindow inherits Window {
                     || root.debug-preview-state == "movie-no-streams"
                     || root.debug-preview-state == "movie-filter")
                 ? "Paul Atreides unites with Chani and the Fremen while seeking revenge against the conspirators who destroyed his family."
-                : detail-description;
+                : detail-description != "" ? detail-description : detail-live-description;
             poster: root.debug-preview-enabled && root.debug-preview-page == 7
                 && (root.debug-preview-state == "movie-streams"
                     || root.debug-preview-state == "movie-no-streams"
@@ -2604,7 +2646,8 @@ export component MainWindow inherits Window {
                 && (root.debug-preview-state == "movie-streams"
                     || root.debug-preview-state == "movie-no-streams"
                     || root.debug-preview-state == "movie-filter") ? "166 min" : detail-runtime;
-            rating: root.debug-preview-enabled && root.debug-preview-page == 7 ? "8.5" : detail-rating;
+            rating: root.debug-preview-enabled && root.debug-preview-page == 7 ? "8.5"
+                : detail-rating != "" ? detail-rating : detail-live-score;
             rt-rating: root.debug-preview-enabled && root.debug-preview-page == 7 ? "92%" : detail-rt-rating;
             metacritic-rating: root.debug-preview-enabled && root.debug-preview-page == 7 ? "90" : detail-metacritic-rating;
             letterboxd-rating: root.debug-preview-enabled && root.debug-preview-page == 7 ? "4.5" : detail-letterboxd-rating;
