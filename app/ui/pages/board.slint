@@ -1,3 +1,4 @@
+import { KeyboardScroll } from "../components/keyboard_scroll.slint";
 import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { MediaCardItem } from "../components/media_card.slint";
@@ -84,6 +85,8 @@ export component BoardPage inherits Rectangle {
     in property <[BoardSection]> sections: [];
     in property <image> spotlight-image;
     in property <image> spotlight-logo;
+    in property <string> spotlight-genres;
+    in property <string> spotlight-score;
     in property <string> spotlight-facts;
     in property <string> spotlight-synopsis;
     in property <bool> spotlight-can-save;
@@ -92,6 +95,7 @@ export component BoardPage inherits Rectangle {
     in-out property <length> home-scroll-y;
     in-out property <length> browse-scroll-y;
     callback spotlight-changed(int);
+    callback next-spotlight-source();
     callback spotlight-save(string, string);
     private property <length> inset: min(Theme.narrative-inset, 2 * root.unit);
     in property <bool> loading: false;
@@ -115,7 +119,7 @@ export component BoardPage inherits Rectangle {
     callback open-server-settings;
 
     in property <length> unit: Theme.root-font-size;
-    property <length> card-width: min(17 * root.unit, max(10 * root.unit, (root.width - 2 * root.inset) / 7.4));
+    property <length> card-width: min(16 * root.unit, max(10 * root.unit, (root.width - 2 * root.inset) / (root.width >= 1800px ? 10 : 7.8)));
     property <length> card-height: (root.card-width - 8px) * Theme.poster-shape-ratio + 3 * root.unit;
 
     background: transparent;
@@ -170,6 +174,14 @@ export component BoardPage inherits Rectangle {
     // Board rows are virtualized vertically. This prevents every poster in
     // every off-screen catalogue from becoming part of the active image set.
     if (root.sections.length > 0) : ListView {
+        private property <int> scroll-generation: KeyboardScroll.generation;
+        changed scroll-generation => {
+            if (!KeyboardScroll.details) {
+                self.viewport-y = KeyboardScroll.position(self.viewport-y, self.viewport-height, self.height);
+                if root.browsing { root.browse-scroll-y = self.viewport-y; }
+                else { root.home-scroll-y = self.viewport-y; }
+            }
+        }
         x: root.inset;
         width: max(0px, root.width - 2 * root.inset);
         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
@@ -189,7 +201,7 @@ export component BoardPage inherits Rectangle {
             // Keep the spotlight inside the first virtual row so it scrolls off screen.
             private property <bool> spotlight: idx == 0 && !root.browsing
                 && root.width >= 39 * root.unit;
-            private property <length> hero-height: self.spotlight ? min(35 * root.unit, max(17 * root.unit, root.height * 0.54)) : 0px;
+            private property <length> hero-height: self.spotlight ? min(59 * root.unit, max(19 * root.unit, root.height * 0.61)) : 0px;
             property <string> p-shape: section.poster-shape != "" ? section.poster-shape : "poster";
             property <length> section-card-height: p-shape == "landscape"
                 ? (root.card-width - 8px) * Theme.landscape-shape-ratio + 3 * root.unit
@@ -213,7 +225,7 @@ export component BoardPage inherits Rectangle {
                 y: 0px;
                 x: 4px;
                 width: max(0px, parent.width - 8px);
-                height: parent.hero-height - root.unit;
+                height: parent.hero-height;
                 private property <bool> ready: root.spotlight-row >= 0 && root.spotlight-row < root.sections.length
                     && root.spotlight-index >= 0 && root.spotlight-index < root.sections[root.spotlight-row].items.length;
                 if ready : Billboard {
@@ -221,12 +233,16 @@ export component BoardPage inherits Rectangle {
                     height: parent.height;
                     unit: root.unit;
                     card: root.sections[root.spotlight-row].items[root.spotlight-index];
+                    source-name: root.sections.length > 1 ? root.sections[root.spotlight-row].title : "";
+                    next-source => { root.next-spotlight-source(); }
                     index: root.spotlight-index;
                     count: root.sections[root.spotlight-row].items.length;
                     continuing: root.sections[root.spotlight-row].is-continue-watching;
                     logo: root.spotlight-logo;
                     backdrop: root.spotlight-image;
                     facts: root.spotlight-facts;
+                    genres: root.spotlight-genres;
+                    score: root.spotlight-score;
                     synopsis: root.spotlight-synopsis;
                     can-save: root.spotlight-can-save;
                     changed-title(index) => { root.spotlight-changed(index); }

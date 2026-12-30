@@ -4,7 +4,7 @@ import { ButtonSurface } from "button.slint";
 import { ActionsGroup } from "action_group.slint";
 import { SkeletonBlock } from "feedback.slint";
 import { HorizontalScroll } from "horizontal_scroll.slint";
-import { MetaLinkItem, MetaLinkGroup } from "types.slint";
+import { PersonTile, MetaLinkItem, MetaLinkGroup } from "types.slint";
 
 export component MetaActionButton inherits ButtonSurface {
     in property <length> unit: Theme.root-font-size;
@@ -218,6 +218,12 @@ export component MetaLinks inherits Rectangle {
 // Reusable metadata presentation shared by Discover, Details, and the player
 // drawer. Data normalization and URL policy remain in the Rust/controller layer.
 export component MetaPreview inherits Rectangle {
+    in property <[PersonTile]> people;
+    in property <string> certificate;
+    in property <string> tagline;
+    in property <string> network;
+    in property <string> network-url;
+    callback open-source(string);
     in property <length> unit: Theme.root-font-size;
     in property <bool> compact: false;
     in property <string> name: "";
@@ -286,6 +292,7 @@ export component MetaPreview inherits Rectangle {
 
         VerticalLayout {
             width: parent.width;
+            alignment: start;
             spacing: root.unit;
 
             Rectangle {
@@ -312,6 +319,25 @@ export component MetaPreview inherits Rectangle {
                 }
             }
 
+            if root.tagline != "" : Text {
+                text: root.tagline;
+                color: #efeff1;
+                font-size: 1.18 * root.unit;
+                font-weight: 650;
+                wrap: word-wrap;
+            }
+            if root.network != "" || root.certificate != "" : HorizontalLayout {
+                height: 1.7 * root.unit;
+                alignment: start;
+                spacing: root.unit;
+                if root.certificate != "" : Text { text: root.certificate; color: #dcdce0; font-weight: 700; }
+                if root.network != "" : ButtonSurface {
+                    width: network-label.preferred-width + 10px;
+                    accessible-name: root.network;
+                    clicked => { root.open-source(root.network-url); }
+                    network-label := Text { text: root.network; color: parent.has-hover ? white : #d2d1d4; font-size: root.unit; }
+                }
+            }
             if (root.runtime != "" || root.release-info != "" || root.imdb-label != "") : Rectangle {
                 height: 3 * root.unit;
                 background: transparent;
@@ -553,12 +579,85 @@ export component MetaPreview inherits Rectangle {
             if (root.genres.length > 0) : MetaStringLinks {
                 width: parent.width;
                 unit: root.unit;
-                label: @tr("LINKS_GENRES" => "Genres");
+                label: root.compact ? @tr("LINKS_GENRES" => "Genres") : "";
                 values: root.genres;
                 link-selected(value) => { root.link-selected(value); }
             }
 
-            if (root.cast.length > 0) : MetaStringLinks {
+            if (!root.compact && root.description != "") : VerticalLayout {
+                spacing: 0.5 * root.unit;
+                Text { text: @tr("SUMMARY"); color: #b6b5b8; font-size: 0.83 * root.unit; letter-spacing: 1.3px; font-weight: 700; }
+                Text {
+                    width: parent.width;
+                    text: root.description;
+                    color: #efeff1;
+                    font-size: 1.05 * root.unit;
+                    wrap: word-wrap;
+                }
+            }
+            if (root.people.length > 0) : VerticalLayout {
+                alignment: start;
+                vertical-stretch: 0;
+                spacing: 0.85 * root.unit;
+                Text { text: @tr("CAST & CREW"); font-size: 0.83 * root.unit; color: #b6b5b8; letter-spacing: 1.3px; font-weight: 700; }
+                Rectangle {
+                    private property <int> columns: min(6,max(3,floor(self.width / (8 * root.unit))));
+                    private property <length> tile-width: self.width / self.columns;
+                    private property <length> tile-height: 10.5 * root.unit;
+                    height: ceil(root.people.length / self.columns) * self.tile-height;
+                    for person[i] in root.people : ButtonSurface {
+                        x: mod(i,parent.columns) * parent.tile-width;
+                        y: floor(i / parent.columns) * parent.tile-height;
+                        width: parent.tile-width;
+                        height: parent.tile-height;
+                        border-radius: 9px;
+                        accessible-name: person.name + " " + person.role;
+                        background: self.has-hover || self.has-focus ? #ffffff10 : transparent;
+                        clicked => { root.link-selected(person.name); }
+                        Rectangle {
+                            y: 0.25 * root.unit;
+                            width: 5.1 * root.unit;
+                            height: self.width;
+                            border-radius: self.width / 2;
+                            clip: true;
+                            background: #353236;
+                            if person.photo.width > 0 : Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: person.photo;
+                                image-fit: cover;
+                                vertical-alignment: top;
+                            }
+                            if person.photo.width == 0 : Text {
+                                text: person.initials; color: #eee; font-size: 1.5 * root.unit; font-weight: 700;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                        }
+                        Text {
+                            y: 5.9 * root.unit;
+                            width: parent.width - 6px;
+                            height: 2.35 * root.unit;
+                            text: person.name;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            color: Theme.text-primary;
+                            font-weight: 700;
+                            font-size: 0.92 * root.unit;
+                            wrap: word-wrap; overflow: elide;
+                        }
+                        Text {
+                            y: 8.3 * root.unit;
+                            width: parent.width - 6px;
+                            text: person.role;
+                            horizontal-alignment: center;
+                            color: #b5b2b8;
+                            font-size: 0.85 * root.unit;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+            if (root.people.length == 0 && root.cast.length > 0) : MetaStringLinks {
                 width: parent.width;
                 unit: root.unit;
                 label: @tr("CAST" => "Cast");
@@ -566,7 +665,7 @@ export component MetaPreview inherits Rectangle {
                 link-selected(value) => { root.link-selected(value); }
             }
 
-            if (root.directors.length > 0) : MetaStringLinks {
+            if (root.people.length == 0 && root.directors.length > 0) : MetaStringLinks {
                 width: parent.width;
                 unit: root.unit;
                 label: @tr("LINKS_DIRECTORS" => "Directors");
@@ -574,32 +673,7 @@ export component MetaPreview inherits Rectangle {
                 link-selected(value) => { root.link-selected(value); }
             }
 
-            if (!root.compact && root.description != "") : Rectangle {
-                min-height: 6 * root.unit;
-                background: transparent;
 
-                Text {
-                    x: 0px;
-                    y: 0px;
-                    width: parent.width;
-                    height: 1.2 * root.unit;
-                    text: @tr("SUMMARY" => "Summary");
-                    color: Theme.primary-foreground;
-                    opacity: 0.3;
-                    font-size: 0.95 * root.unit;
-                    font-weight: 700;
-                }
-                Text {
-                    x: 0px;
-                    y: 1.5 * root.unit;
-                    width: parent.width;
-                    min-height: 4.5 * root.unit;
-                    text: root.description;
-                    color: Theme.primary-foreground;
-                    font-size: root.unit;
-                    wrap: word-wrap;
-                }
-            }
         }
     }
 
@@ -621,11 +695,24 @@ export component MetaPreview inherits Rectangle {
                 unit: root.unit;
                 icon-source: @image-url("../assets/images/icons/trailer.svg");
                 label: @tr("Trailer");
-                tooltip: root.compact;
+                tooltip: root.compact || root.width < 37 * root.unit;
                 clicked => { root.trailer-requested(); }
             }
 
-            if (root.show-library-actions) : ActionsGroup {
+            if (root.show-library-actions && !root.compact && root.width >= 52 * root.unit) : MetaActionButton {
+                unit: root.unit;
+                icon-source: root.in-library ? @image-url("../assets/images/icons/remove-from-library.svg") : @image-url("../assets/images/icons/add-to-library.svg");
+                label: root.in-library ? @tr("Remove from Library") : @tr("Add to Library");
+                clicked => { root.library-requested(!root.in-library); }
+            }
+            if (root.show-library-actions && !root.compact && root.width >= 52 * root.unit) : MetaActionButton {
+                unit: root.unit;
+                tooltip: true;
+                icon-source: root.watched ? @image-url("../assets/images/icons/eye-off.svg") : @image-url("../assets/images/icons/eye.svg");
+                label: root.watched ? @tr("Mark as unwatched") : @tr("Mark as watched");
+                clicked => { root.watched-requested(!root.watched); }
+            }
+            if (root.show-library-actions && (root.compact || root.width < 52 * root.unit)) : ActionsGroup {
                 unit: root.unit;
                 compact: root.compact;
                 items: [

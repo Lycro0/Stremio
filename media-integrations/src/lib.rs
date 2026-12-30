@@ -1,3 +1,4 @@
+pub mod cinema;
 use std::{
     collections::HashMap,
     sync::{Arc, LazyLock},

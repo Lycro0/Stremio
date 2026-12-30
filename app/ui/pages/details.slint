@@ -1,3 +1,5 @@
+import { KeyboardScroll } from "../components/keyboard_scroll.slint";
+import { PersonTile } from "../components/types.slint";
 import { ScrollView, ListView } from "std-widgets.slint";
 import { Theme, IconData } from "../theme.slint";
 import { ButtonSurface, ChevronTextButton, IconAction, PillButton } from "../components/button.slint";
@@ -27,6 +29,7 @@ export struct StreamLink {
 
 export struct EpisodeItem {
     source-index: int,
+    overview: string,
     id: string,
     title: string,
     released: string,
@@ -44,6 +47,16 @@ export struct EpisodeItem {
 export component DetailsPage inherits Rectangle {
     width: 1280px;
     height: 720px;
+    in property <[PersonTile]> people;
+    in property <string> certificate;
+    in property <string> tagline;
+    in property <string> network;
+    in property <string> imdb-url;
+    in property <string> reaction;
+    in property <bool> reactions-ready;
+    callback react(string);
+    in property <string> network-url;
+    callback search(string);
     in property <string> item-title: "";
     in property <image> logo;
     in property <string> description: "";
@@ -130,7 +143,7 @@ export component DetailsPage inherits Rectangle {
     callback close;
 
     in property <length> unit: Theme.root-font-size;
-    property <length> drawer-width: min(42 * root.unit, max(30 * root.unit, root.width * 0.36));
+    property <length> drawer-width: min(78 * root.unit, max(31 * root.unit, root.width * (root.is-series && !root.in-stream-view ? 0.392 : 0.35)));
     in-out property <bool> stream-filter-open: false;
     in-out property <bool> ranking-filter-open: false;
     private property <int> first-season: root.available-seasons.length > 0
@@ -149,18 +162,18 @@ export component DetailsPage inherits Rectangle {
         source: root.background-image;
         image-fit: cover;
         horizontal-alignment: right;
-        opacity: 0.72;
+        opacity: 0.62;
     }
 
     Rectangle {
         width: parent.width;
         height: parent.height;
-        background: @linear-gradient(90deg, #000000df 0%, #00000057 55%, #000000ac 100%);
+        background: @linear-gradient(90deg, #080609e6 0%, #09080b9c 38%, #03030552 65%, #030305aa 100%);
     }
     Rectangle {
         width: parent.width;
         height: parent.height;
-        background: @linear-gradient(180deg, #00000010 0%, #00000010 35%, #141414 100%);
+        background: @linear-gradient(180deg, #00000010 0%, #00000010 35%, #060608ef 100%);
     }
 
     // Navigation must remain available while metadata or streams are loading.
@@ -226,9 +239,16 @@ export component DetailsPage inherits Rectangle {
             x: 4 * root.unit;
             y: 5.5 * root.unit;
             width: parent.width - 8 * root.unit;
-            height: parent.height - 7.5 * root.unit;
+            height: parent.height - (root.enrichment-summary != "" ? 10.5 : 7.5) * root.unit;
             unit: root.unit;
             name: root.item-title;
+            people: root.people;
+            certificate: root.certificate;
+            tagline: root.tagline;
+            network: root.network;
+            network-url: root.network-url;
+            open-source(url) => { root.open-attribution(url); }
+            link-selected(value) => { root.search(value); }
             logo: root.logo;
             runtime: root.runtime;
             release-info: root.release-year;
@@ -246,7 +266,12 @@ export component DetailsPage inherits Rectangle {
             show-library-actions: true;
             in-library: root.is-in-library;
             watched: root.is-watched;
-            show-ratings: true;
+            show-ratings: root.reactions-ready || root.reaction != "";
+            ratings-enabled: root.reactions-ready;
+            liked: root.reaction == "like";
+            loved: root.reaction == "love";
+            rating-requested(action, enabled) => { root.react(enabled ? action : ""); }
+            imdb-requested => { if root.imdb-url != "" { root.open-attribution(root.imdb-url); } }
             show-share: true;
             trailer-requested => { root.play-trailer(root.trailer-selection-id); }
             library-requested(_in-library) => { root.toggle-library(); }
@@ -282,12 +307,14 @@ export component DetailsPage inherits Rectangle {
 
     if (!root.loading) : Rectangle {
         x: parent.width - root.drawer-width;
-        y: 1.5 * root.unit;
+        y: 5 * root.unit;
         width: root.drawer-width;
-        height: parent.height - 3 * root.unit;
+        height: parent.height - 6 * root.unit;
         border-top-left-radius: Theme.border-radius;
         border-bottom-left-radius: Theme.border-radius;
-        background: #101010eb;
+        background: #08080bd6;
+        border-width: 1px;
+        border-color: #ffffff1c;
         clip: true;
 
         // Base inset is the web's 1rem, shared by `.videos-container`,
@@ -470,7 +497,7 @@ export component DetailsPage inherits Rectangle {
                     horizontal-stretch: 1;
                     unit: root.unit;
                     text <=> root.episode-search-query;
-                    title: @tr("SEARCH_VIDEOS" => "search videos");
+                    title: root.hide-spoilers ? @tr("Episode number or date") : @tr("Find an episode by name, number or date");
                     edited => { root.episode-search-changed(root.episode-search-query); }
                 }
             }
@@ -523,6 +550,12 @@ export component DetailsPage inherits Rectangle {
                 }
             }
             if (root.is-series && !root.in-stream-view && root.episodes.length > 0) : ListView {
+                private property <int> scroll-generation: KeyboardScroll.generation;
+                changed scroll-generation => {
+                    if (KeyboardScroll.details && !root.share-modal-open && !root.season-menu-open && !root.stream-filter-open && !root.ranking-filter-open && !root.stream-context-open) {
+                        self.viewport-y = KeyboardScroll.position(self.viewport-y, self.viewport-height, self.height);
+                    }
+                }
                 vertical-stretch: 1;
                 horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
                 for episode in root.episodes : Video {
@@ -542,7 +575,9 @@ export component DetailsPage inherits Rectangle {
                     blur-spoiler: root.hide-spoilers && !episode.is-watched;
                     width: parent.width;
                     unit: root.unit;
-                    title: episode.title;
+                    expanded: true;
+                    title: self.blur-spoiler ? @tr("Episode") + " " + episode.episode-num : episode.title;
+                    overview: self.blur-spoiler ? "" : episode.overview;
                     released: episode.released;
                     thumbnail: episode.thumbnail;
                     episode-number: episode.episode-num;
@@ -627,6 +662,12 @@ export component DetailsPage inherits Rectangle {
             }
 
             if ((!root.is-series || root.in-stream-view) && root.streams.length > 0) : ListView {
+                private property <int> scroll-generation: KeyboardScroll.generation;
+                changed scroll-generation => {
+                    if (KeyboardScroll.details && !root.share-modal-open && !root.season-menu-open && !root.stream-filter-open && !root.ranking-filter-open && !root.stream-context-open) {
+                        self.viewport-y = KeyboardScroll.position(self.viewport-y, self.viewport-height, self.height);
+                    }
+                }
                 vertical-stretch: 1;
                 horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
 

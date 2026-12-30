@@ -176,6 +176,10 @@ export component StreamRow inherits Rectangle {
 export component EpisodeRow inherits Rectangle {
     in property <length> unit: 16px;
     in property <string> title;
+    in property <bool> expanded: false;
+    in property <string> overview;
+    private property <length> art-width: root.expanded ? (root.width * 0.38).clamp(10 * root.unit, 23 * root.unit) : 8 * root.unit;
+    private property <length> content-height: root.expanded ? max(7.4 * root.unit, root.art-width * 0.5625) : 5 * root.unit;
     in property <string> released;
     in property <image> thumbnail;
     in property <int> episode-number;
@@ -195,9 +199,7 @@ export component EpisodeRow inherits Rectangle {
     callback toggle-season-watched;
     callback context-requested;
 
-    // 6rem of row plus the web's `margin-bottom: 0.5rem`, so consecutive rows
-    // in a ListView are separated the way `.video-container` is.
-    height: 6.5 * root.unit;
+    height: root.content-height + 1.5 * root.unit;
     background: transparent;
     private property <bool> selection-highlight: false;
 
@@ -224,12 +226,12 @@ export component EpisodeRow inherits Rectangle {
         x: 0px;
         y: 0px;
         width: parent.width;
-        height: 6 * root.unit;
+        height: root.content-height + root.unit;
         enabled: !root.upcoming;
         opacity: root.upcoming ? 0.45 : 1;
         border-radius: Theme.border-radius;
         border-width: 0.15 * root.unit;
-        border-color: root.selection-highlight ? Theme.primary-accent : transparent;
+        border-color: self.has-focus || root.selection-highlight ? Theme.primary-accent : transparent;
         background: self.has-hover || self.has-focus || root.selected-row
             ? Theme.overlay-color
             : transparent;
@@ -244,9 +246,9 @@ export component EpisodeRow inherits Rectangle {
         thumbnail-frame := Rectangle {
             visible: root.has-thumbnail;
             x: 0.5 * root.unit;
-            y: 0.5 * root.unit;
-            width: 8 * root.unit;
-            height: 4.5 * root.unit;
+            y: (parent.height - self.height) / 2;
+            width: root.art-width;
+            height: self.width * 0.5625;
             border-radius: 8px;
             background: Theme.overlay-color;
             clip: true;
@@ -296,10 +298,10 @@ export component EpisodeRow inherits Rectangle {
         }
 
         info := Rectangle {
-            x: root.has-thumbnail ? 10 * root.unit : root.unit;
+            x: root.has-thumbnail ? root.art-width + 1.5 * root.unit : root.unit;
             y: 0.5 * root.unit;
             width: parent.width - self.x - (root.can-play ? 4 * root.unit : 0.5 * root.unit);
-            height: 5 * root.unit;
+            height: root.content-height;
             background: transparent;
 
             Text {
@@ -307,23 +309,35 @@ export component EpisodeRow inherits Rectangle {
                 y: 0px;
                 width: parent.width;
                 height: 2.4 * root.unit;
-                text: (root.episode-number > 0 ? root.episode-number + ". " : "")
+                text: (!root.blur-spoiler && root.episode-number > 0 ? root.episode-number + ". " : "")
                     + root.title;
                 color: Theme.primary-foreground;
                 font-size: root.unit;
-                font-weight: 500;
+                font-weight: 700;
                 wrap: word-wrap;
                 overflow: elide;
             }
 
+            if root.expanded && root.overview != "" : Text {
+                x: 0px;
+                y: 2.65 * root.unit;
+                width: parent.width - 0.25 * root.unit;
+                height: max(0px, parent.height - 4.6 * root.unit);
+                text: root.overview;
+                color: #c2c2c7;
+                font-size: 0.93 * root.unit;
+                wrap: word-wrap;
+                overflow: elide;
+                vertical-alignment: top;
+            }
             Text {
                 x: 0px;
-                y: 3.4 * root.unit;
+                y: parent.height - 1.6 * root.unit;
                 width: max(0px, parent.width - badges.width - 0.5 * root.unit);
                 height: 1.2 * root.unit;
                 text: root.released != "" ? root.released : (root.scheduled ? @tr("TBA" => "TBA") : "");
                 color: Theme.primary-foreground;
-                opacity: 0.44;
+                opacity: 0.68;
                 font-size: 0.8 * root.unit;
                 font-weight: 500;
                 vertical-alignment: center;
@@ -332,7 +346,7 @@ export component EpisodeRow inherits Rectangle {
 
             badges := Rectangle {
                 x: parent.width - self.width;
-                y: 3.2 * root.unit;
+                y: parent.height - 1.8 * root.unit;
                 width: (root.upcoming && !root.watched ? 6.5 * root.unit : 0px)
                     + (root.watched ? 7.5 * root.unit : 0px)
                     + (root.upcoming && root.watched ? 0.5 * root.unit : 0px);
@@ -425,7 +439,7 @@ export component EpisodeRow inherits Rectangle {
     // keyboard navigation remain consistent with the host OS.
     ContextMenuArea {
         width: parent.width;
-        height: 6 * root.unit;
+        height: root.content-height + root.unit;
 
         Menu {
             MenuItem {

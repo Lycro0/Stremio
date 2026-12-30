@@ -84,6 +84,7 @@ mod window_style;
 // Modular sub-files
 mod app_model;
 mod callbacks;
+mod cinema;
 mod discord;
 mod event_loop;
 mod logger;

@@ -531,6 +531,16 @@ pub(crate) fn refresh_cached_media_images(ui: &MainWindow, urls: &[String]) -> u
 
     updated += patch_search_suggestions(&ui.get_search_suggestions(), &images);
     updated += patch_addons(&ui.get_addons_list(), &images);
+    let people = ui.get_detail_people();
+    for index in 0..people.row_count() {
+        if let Some(mut credit) = people.row_data(index)
+            && let Some(photo) = images.get(credit.photo_url.as_str())
+        {
+            credit.photo = photo.clone();
+            people.set_row_data(index, credit);
+            updated += 1;
+        }
+    }
     updated += patch_episode_items(&ui.get_detail_episodes(), &images);
     updated += patch_episode_items(&ui.get_player_episodes(), &images);
 

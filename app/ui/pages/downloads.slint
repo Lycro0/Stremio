@@ -1,3 +1,4 @@
+import { KeyboardScroll } from "../components/keyboard_scroll.slint";
 import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { PillButton } from "../components/button.slint";
@@ -91,6 +92,12 @@ export component DownloadsPage inherits Rectangle {
         }
 
         if (!root.loading && root.items.length > 0) : ListView {
+            private property <int> scroll-generation: KeyboardScroll.generation;
+            changed scroll-generation => {
+                if (!KeyboardScroll.details) {
+                    self.viewport-y = KeyboardScroll.position(self.viewport-y, self.viewport-height, self.height);
+                }
+            }
             vertical-stretch: 1;
             horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
 

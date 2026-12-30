@@ -1,0 +1,15 @@
+// The active page owns its viewport. A generation allows repeating the same
+// command without binding the scrollbar to a permanent target.
+export global KeyboardScroll {
+    in-out property <int> command;
+    in-out property <int> generation;
+    in-out property <bool> details;
+
+    public pure function position(offset: length, content: length, visible: length) -> length {
+        let bottom = min(0px, visible - content);
+        if (self.command == -3) { return 0px; }
+        if (self.command == 3) { return bottom; }
+        let distance = abs(self.command) == 2 ? visible * 0.88 : min(72px, visible / 4);
+        return clamp(offset + (self.command < 0 ? distance : -distance), bottom, 0px);
+    }
+}

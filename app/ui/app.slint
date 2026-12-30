@@ -1,3 +1,5 @@
+import { KeyboardScroll } from "components/keyboard_scroll.slint";
+import { PersonTile } from "components/types.slint";
 import { ClipsPage } from "pages/clips.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Theme, IconData } from "theme.slint";
@@ -93,7 +95,7 @@ component GuideSectionTitle inherits Text {
 }
 
 export { ColorUtils, ParsedColor, CursorSample, SavedGradient }
-export { Theme, IconData, MediaCardItem, StreamLink, EpisodeItem, CastDevice, BoardSection, DiscoverRow, LibraryRow, AddonItem, CalendarRow, CalendarCell, CalendarMediaItem, SearchSuggestion, DownloadItem, HotkeyItem }
+export { PersonTile, Theme, IconData, MediaCardItem, StreamLink, EpisodeItem, CastDevice, BoardSection, DiscoverRow, LibraryRow, AddonItem, CalendarRow, CalendarCell, CalendarMediaItem, SearchSuggestion, DownloadItem, HotkeyItem }
 
 // Windows drives the notification area itself and renders this panel instead of
 // the platform menu; see `tray/windows.rs`.
@@ -469,6 +471,9 @@ export component MainWindow inherits Window {
     in-out property <string> spotlight-key;
     in-out property <image> spotlight-logo;
     in-out property <string> spotlight-logo-key;
+    in-out property <string> feature-id;
+    in-out property <string> spotlight-genres;
+    in-out property <string> spotlight-score;
     in-out property <string> spotlight-facts;
     in-out property <string> spotlight-synopsis;
     in-out property <bool> spotlight-can-save;
@@ -477,6 +482,7 @@ export component MainWindow inherits Window {
     in-out property <length> board-scroll-y;
     in-out property <length> browse-scroll-y;
     callback spotlight-changed(int);
+    callback next-spotlight-source();
     callback spotlight-save(string, string);
     in-out property <[BoardSection]> board-sections: [];
     private property <bool> browse-all: true;
@@ -680,6 +686,18 @@ export component MainWindow inherits Window {
     }
 
     // Detailed view parameters
+    in-out property <string> credit-key;
+    in-out property <string> detail-imdb-url;
+    in-out property <string> reaction;
+    in-out property <string> reaction-profile;
+    in-out property <bool> reactions-ready;
+    callback react(string);
+    in-out property <[PersonTile]> detail-people;
+    in-out property <string> detail-certificate;
+    in-out property <string> detail-tagline;
+    in-out property <string> detail-network;
+    in-out property <string> detail-network-url;
+    callback credit-search(string);
     in-out property <string> detail-title: "";
     in-out property <image> detail-logo;
     in-out property <string> detail-logo-url: "";
@@ -750,6 +768,7 @@ export component MainWindow inherits Window {
     // Total duration in seconds, so OS media-control seek requests (which are
     // absolute) can be converted back to the 0..1 fraction `player-seek` takes.
     in-out property <float> player-duration-seconds: 0.0;
+    in-out property <string> player-clock;
     in-out property <string> player-elapsed-time-str: "00:00";
     in-out property <string> player-total-time-str: "00:00";
     in-out property <[string]> player-subtitles-tracks: [];
@@ -1281,6 +1300,40 @@ export component MainWindow inherits Window {
         }
     }
 
+    in-out property <bool> scroll-lock: false;
+    out property <bool> scrolling-enabled: !root.effective-show-player && !root.show-profile-picker
+        && !root.onboarding-dialog-open && !root.update-dialog-open && !root.event-modal-open
+        && !root.shortcuts-modal-open && !root.gamepad-modal-open && !root.profile-menu-open
+        && !root.hotkey-editor-open && !root.addon-details-open && !root.show-auth-page
+        && (root.effective-show-details || (!root.clips-visible && root.effective-active-tab != 5 && root.effective-active-tab != 10));
+    public function scroll-page(command: int) {
+        KeyboardScroll.details = root.effective-show-details;
+        KeyboardScroll.command = command;
+        KeyboardScroll.generation += 1;
+    }
+    private property <bool> show-lock-state: false;
+    changed scroll-lock => {
+        root.show-lock-state = true;
+        lock-notice.restart();
+    }
+    lock-notice := Timer { interval: 1700ms; running: false; triggered => { self.stop(); root.show-lock-state = false; } }
+    if root.show-lock-state : Rectangle {
+        z: 6000;
+        y: parent.height - self.height - 32px;
+        width: lock-message.preferred-width + 36px;
+        height: 44px;
+        background: #242426f2;
+        border-color: #ffffff2a;
+        border-width: 1px;
+        border-radius: 22px;
+        lock-message := Text {
+            color: white;
+            font-weight: 600;
+            text: root.scroll-lock ? @tr("Scroll Lock on  ·  ↑ ↓ to scroll") : @tr("Scroll Lock off");
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
     app-shortcuts := FocusScope {
         KeyBinding { keys: @keys(Control + "1"); enabled: !root.effective-show-player && !root.show-profile-picker; activated => { root.destination(0); } }
         KeyBinding { keys: @keys(Control + "2"); enabled: !root.effective-show-player && !root.show-profile-picker; activated => { root.destination(1); } }
@@ -1909,10 +1962,13 @@ export component MainWindow inherits Window {
                         spotlight-image: root.spotlight-image;
                         spotlight-logo: root.spotlight-logo;
                         spotlight-facts: root.spotlight-facts;
+                        spotlight-score: root.spotlight-score;
+                        spotlight-genres: root.spotlight-genres;
                         spotlight-synopsis: root.spotlight-synopsis;
                         spotlight-can-save: root.spotlight-can-save;
                         spotlight-index: root.spotlight-index;
                         spotlight-row: root.spotlight-row;
+                        next-spotlight-source => { root.next-spotlight-source(); }
                         spotlight-changed(index) => { root.spotlight-changed(index); }
                         spotlight-save(id, kind) => { root.spotlight-save(id, kind); }
                         home-scroll-y <=> root.board-scroll-y;
@@ -2500,6 +2556,16 @@ export component MainWindow inherits Window {
         }
 
         if (root.effective-show-details) : DetailsPage {
+            people: root.detail-people;
+            certificate: root.detail-certificate;
+            tagline: root.detail-tagline;
+            network: root.detail-network;
+            imdb-url: root.detail-imdb-url;
+            reaction: root.reaction;
+            reactions-ready: root.reactions-ready;
+            react(value) => { root.react(value); }
+            network-url: root.detail-network-url;
+            search(value) => { root.credit-search(value); }
             hide-spoilers: root.settings-hide-spoilers;
             poster-requested(url) => { root.request-poster(url); }
             x: 0px;
@@ -2695,6 +2761,7 @@ export component MainWindow inherits Window {
             muted: player-muted;
             progress: player-progress;
             duration-seconds: player-duration-seconds;
+            clock: player-clock;
             elapsed-time-str: player-elapsed-time-str;
             total-time-str: player-total-time-str;
             subtitles-tracks: player-subtitles-tracks;
@@ -3012,6 +3079,9 @@ export component MainWindow inherits Window {
                         horizontal-stretch: 1;
                         spacing: 0px;
                         GuideSectionTitle { unit: root.ui-unit; text: @tr("SETTINGS_NAV_GENERAL" => "General"); }
+                        GuideRow { unit: root.ui-unit; label: @tr("Scroll one page"); keys: "Page Up / Page Down"; }
+                        GuideRow { unit: root.ui-unit; label: @tr("Top / bottom"); keys: "Home / End"; }
+                        GuideRow { unit: root.ui-unit; label: @tr("Scroll with arrows"); keys: "Scroll Lock + ↑ / ↓"; }
                         GuideRow { unit: root.ui-unit; label: @tr("SETTINGS_SHORTCUT_NAVIGATE_MENUS" => "Navigate menus"); keys: "1 – 6"; }
                         GuideRow { unit: root.ui-unit; label: @tr("SETTINGS_SHORTCUT_GO_TO_SEARCH" => "Go to Search"); keys: "0"; }
                         GuideRow { unit: root.ui-unit; label: @tr("SETTINGS_SHORTCUT_NAVIGATE_HISTORY" => "Navigate history"); keys: "Backspace / Ctrl + Backspace"; }

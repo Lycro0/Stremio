@@ -168,6 +168,7 @@ fileprivate struct HomeMeta {
     var background: URL?
     var logo: URL?
     var year = ""
+    var score = ""
     var synopsis = ""
     var runtime = ""
     var certification = ""
@@ -181,6 +182,9 @@ fileprivate struct HomeMeta {
         }
         synopsis = (meta["description"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         runtime = meta["runtime"] as? String ?? ""
+        if let raw = meta["imdbRating"], let rating = Double(String(describing: raw)), rating > 0, rating <= 10 {
+            score = String(format: "IMDb %.1f", rating)
+        }
         certification = (meta["certification"] ?? meta["ageRating"]) as? String ?? ""
         if let videos = meta["videos"] as? [API.Object] {
             seasonCount = Set(videos.compactMap { $0["season"] as? Int }.filter { $0 > 0 }).count
@@ -1215,6 +1219,7 @@ fileprivate struct HomeHeroCard: View {
         var parts = [String]()
         parts.append(title.type == "series" ? "Series" : "Movie")
         if let meta {
+            if !meta.score.isEmpty { parts.append(meta.score) }
             if !meta.year.isEmpty { parts.append(meta.year) }
             if !meta.certification.isEmpty { parts.append(meta.certification) }
             if meta.seasonCount > 0 { parts.append(meta.seasonCount == 1 ? "1 season" : "\(meta.seasonCount) seasons") }

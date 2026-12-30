@@ -13,16 +13,20 @@ export component Billboard inherits Rectangle {
     in property <bool> can-save;
     in property <image> backdrop;
     in property <image> logo;
+    in property <string> genres;
+    in property <string> score;
     in property <string> facts;
     in property <string> synopsis;
+    in property <string> source-name;
+    callback next-source;
     callback changed-title(int);
     callback details;
     callback resume;
     callback save;
 
     private property <bool> wide: root.backdrop.width >= 640 && root.backdrop.width > root.backdrop.height;
-    private property <length> inset: min(3 * root.unit, root.width * 0.04);
-    private property <bool> short: root.height < 20 * root.unit;
+    private property <length> inset: max(3 * root.unit, root.width * 0.047);
+    private property <bool> short: root.height < 21 * root.unit;
     private property <bool> show-synopsis: !root.short && root.synopsis != "";
     private property <bool> playable: root.continuing && root.card.can-play;
     private property <string> metadata: root.continuing && root.card.description != root.card.media-type
@@ -30,21 +34,22 @@ export component Billboard inherits Rectangle {
         : root.facts;
 
     clip: true;
-    border-radius: Theme.billboard-radius;
-    background: @linear-gradient(110deg, #0c0c0d 0%, #202022 65%, #151516 100%);
+    border-radius: 0px;
+    background: #000;
 
     if root.wide : Image {
-        width: parent.width;
+        x: parent.width * 0.19;
+        width: parent.width * 0.81;
         height: parent.height;
         source: root.backdrop;
         image-fit: cover;
         vertical-alignment: center;
     }
     Rectangle {
-        background: @linear-gradient(90deg, #050505f0 0%, #060606c0 28%, #0000006b 52%, #00000000 78%);
+        background: @linear-gradient(90deg, #000000 0%, #000000 19%, #000000d9 30%, #00000066 48%, #00000000 72%);
     }
     Rectangle {
-        background: @linear-gradient(180deg, #00000000 43%, #00000028 64%, #000000df 100%);
+        background: @linear-gradient(180deg, #00000000 52%, #00000043 75%, #000000 100%);
     }
     if !root.wide && root.card.poster.width > 0 : Rectangle {
         height: parent.height - 2 * root.unit;
@@ -64,10 +69,10 @@ export component Billboard inherits Rectangle {
         x: root.inset;
         y: root.unit;
         height: parent.height - 2 * root.unit;
-        width: min(44 * root.unit, parent.width * 0.52);
+        width: min(42 * root.unit, parent.width * 0.44);
         alignment: center;
-        spacing: root.short ? 0.45 * root.unit : 0.75 * root.unit;
-        HorizontalLayout {
+        spacing: root.short ? 0.36 * root.unit : min(1.15 * root.unit, root.height * 0.026);
+        if root.logo.width < 180 || root.short : HorizontalLayout {
             height: 1.25 * root.unit;
             spacing: 0.6 * root.unit;
             alignment: start;
@@ -88,8 +93,8 @@ export component Billboard inherits Rectangle {
             }
         }
         if root.logo.width >= 180 && !root.short : Image {
-            height: min(6 * root.unit, root.height * 0.22);
-            width: min(parent.width, 23 * root.unit);
+            height: min(10.5 * root.unit, root.height * 0.223);
+            width: min(parent.width, 26 * root.unit);
             horizontal-alignment: left;
             image-fit: contain;
             source: root.logo;
@@ -103,6 +108,25 @@ export component Billboard inherits Rectangle {
             color: #ffffff;
             overflow: elide;
         }
+        if !root.short && (root.score != "" || root.genres != "") : HorizontalLayout {
+            height: 1.55 * root.unit;
+            spacing: 0.7 * root.unit;
+            alignment: start;
+            if root.score != "" : Image {
+                width: 2.45 * root.unit;
+                source: @image-url("../assets/images/icons/imdb.svg");
+                colorize: Theme.imdb;
+                image-fit: contain;
+            }
+            if root.score != "" : Text {
+                text: root.score;
+                font-size: 1.02 * root.unit;
+                color: Theme.imdb;
+                font-weight: 750;
+                vertical-alignment: center;
+            }
+            Text { text: root.genres; color: #dedede; font-size: 0.95 * root.unit; font-weight: 600; vertical-alignment: center; overflow: elide; }
+        }
         if root.metadata != "" : Text {
             text: root.metadata;
             color: #eeeeee;
@@ -112,7 +136,7 @@ export component Billboard inherits Rectangle {
         }
         if root.show-synopsis : Text {
             text: root.synopsis;
-            height: 2.85 * root.unit;
+            height: root.height > 30 * root.unit ? 5.5 * root.unit : 2.8 * root.unit;
             font-size: 1.05 * root.unit;
             color: #eeeeee;
             wrap: word-wrap;
@@ -176,6 +200,26 @@ export component Billboard inherits Rectangle {
         }
     }
 
+    if root.source-name != "" && root.width > 64 * root.unit : ButtonSurface {
+        width: min(source-label.preferred-width + 2.2 * root.unit, 19 * root.unit);
+        height: 2.75 * root.unit;
+        x: parent.width - self.width - (root.count > 1 ? 12 : 1.5) * root.unit;
+        y: parent.height - 4.375 * root.unit;
+        border-radius: self.height / 2;
+        background: self.has-hover || self.has-focus ? #39393c : #151517bd;
+        accessible-name: @tr("Switch featured collection") + " · " + root.source-name;
+        clicked => { root.next-source(); }
+        source-label := Text {
+            x: root.unit;
+            width: parent.width - 2 * root.unit;
+            text: "↻  " + root.source-name;
+            color: #eeeeef;
+            overflow: elide;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            font-size: 0.94 * root.unit;
+        }
+    }
     if root.count > 1 : HorizontalLayout {
         width: 10 * root.unit;
         height: 3 * root.unit;

@@ -66,6 +66,24 @@ pub fn setup(
         }
     });
 
+    // Credits are untrusted add-on text, never deep links.
+    ui.on_credit_search({
+        let runtime = runtime.clone();
+        let ui_weak = ui.as_weak();
+        let navigation = navigation.clone();
+        let pending = Arc::clone(&pending_local_search);
+        move |value| {
+            let query = value.trim();
+            if query.starts_with("magnet:") || query.starts_with("stremio:") {
+                return;
+            }
+            cancel_pending_local_search(&pending);
+            if let Some(ui) = ui_weak.upgrade() {
+                submit_search(&ui, &runtime, &navigation, query);
+            }
+        }
+    });
+
     ui.on_global_search_submitted({
         let runtime = runtime.clone();
         let ui_weak = ui.as_weak();

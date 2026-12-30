@@ -1,3 +1,4 @@
+import { KeyboardScroll } from "../components/keyboard_scroll.slint";
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme, IconData } from "../theme.slint";
 import { ButtonSurface, IconAction, MenuButton, PillButton } from "../components/button.slint";
@@ -496,6 +497,12 @@ export component SettingsPage inherits Rectangle {
         }
 
         scroll := ScrollView {
+            private property <int> scroll-generation: KeyboardScroll.generation;
+            changed scroll-generation => {
+                if (!KeyboardScroll.details) {
+                    self.viewport-y = KeyboardScroll.position(self.viewport-y, self.viewport-height, self.height);
+                }
+            }
             min-width: 0px;
             horizontal-stretch: 1;
             horizontal-scrollbar-policy: ScrollBarPolicy.always-off;

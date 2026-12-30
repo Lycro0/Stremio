@@ -1,3 +1,4 @@
+import { KeyboardScroll } from "../components/keyboard_scroll.slint";
 import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { EmptyState } from "../components/feedback.slint";
@@ -128,6 +129,12 @@ export component SearchPage inherits Rectangle {
     }
 
     if (!root.pending-submit && root.query != "" && root.sections.length > 0) : ListView {
+        private property <int> scroll-generation: KeyboardScroll.generation;
+        changed scroll-generation => {
+            if (!KeyboardScroll.details) {
+                self.viewport-y = KeyboardScroll.position(self.viewport-y, self.viewport-height, self.height);
+            }
+        }
         x: root.unit;
         width: max(0px, root.width - 2 * root.unit);
         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;

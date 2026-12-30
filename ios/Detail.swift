@@ -135,6 +135,7 @@ struct Detail: View {
     var openSources = false
     var episodeID: String? = nil
     var release: LibraryRelease? = nil
+    @State private var people = [CinemaCredit]()
     @State private var reaction = 0
     private var reactionKey: String { "reaction." + title.type + "." + title.id }
     @State private var unavailableEpisode = false
@@ -308,6 +309,7 @@ struct Detail: View {
             }
             .onAppear { reaction = ViewerPrefs.current.integer(forKey: reactionKey) }
             .task { if !metadataReady { await load() } }
+            .task(id: title.catalogIdentity) { await loadPeople() }
             .task(id: request) { if request > 0 { await resolve() } }
             .sheet(isPresented: $showPicker, onDismiss: {
                 if resolving {
@@ -381,8 +383,16 @@ struct Detail: View {
                                     .lineLimit(expandedDescription ? nil : 3)
                             }.accessibilityHint(expandedDescription ? "Collapse description" : "Expand description")
                         }
-                        if !meta.cast.isEmpty { creditLine("Cast", meta.cast) }
-                        if !meta.directors.isEmpty || !meta.writers.isEmpty { creditsView }
+                        if people.isEmpty {
+                            if !meta.cast.isEmpty { creditLine("Cast", meta.cast) }
+                            if !meta.directors.isEmpty || !meta.writers.isEmpty { creditsView }
+                        } else {
+                            portraitRow
+                            if !people.contains(where: { $0.role == "Director" }) && !meta.directors.isEmpty {
+                                creditLine("Director", meta.directors)
+                            }
+                            if !meta.writers.isEmpty { creditLine("Writer", meta.writers) }
+                        }
                         actions
                         tabBar
                     }.padding(.horizontal, 16)
@@ -544,6 +554,43 @@ struct Detail: View {
                         Text("Trailer \(index + 1) · " + title.name).font(.subheadline.bold())
                     }
                 }.accessibilityLabel("Play trailer \(index + 1) for " + title.name)
+            }
+        }
+    }
+
+    @MainActor private func loadPeople() async {
+        people = []
+        #if targetEnvironment(simulator)
+        if DemoCatalog.enabled { return }
+        #endif
+        guard CinemaCredit.supports(title.type, title.id),
+              let manifest = URL(string: "https://cinemeta-live.strem.io/manifest.json"),
+              let item = try? await StremioServices.client.metadata(title, manifest: manifest),
+              !Task.isCancelled else { return }
+        people = CinemaCredit.read(item.raw, kind: title.type, id: title.id)
+    }
+
+    private var portraitRow: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Cast & crew").font(.subheadline.bold())
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 10) {
+                    ForEach(people) { person in
+                        VStack(spacing: 4) {
+                            ZStack {
+                                Circle().fill(.white.opacity(0.12))
+                                Text(person.initials).font(.headline)
+                                if let photo = person.photo {
+                                    CachedArtwork(url: photo, name: "", slot: .poster)
+                                }
+                            }.frame(width: 66, height: 66).clipShape(Circle()).accessibilityHidden(true)
+                            Text(person.name).font(.caption.bold()).lineLimit(2)
+                            if !person.role.isEmpty {
+                                Text(person.role).font(.caption2).foregroundColor(NetflixTheme.secondary).lineLimit(2)
+                            }
+                        }.frame(width: 92).multilineTextAlignment(.center).accessibilityElement(children: .combine)
+                    }
+                }
             }
         }
     }

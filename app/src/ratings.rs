@@ -130,6 +130,7 @@ fn project_if_current(ui_weak: &slint::Weak<MainWindow>, target_id: &str, rating
         return;
     }
 
+    let expected = target_id.to_owned();
     let weak = ui_weak.clone();
     let rt = ratings.rotten_tomatoes.clone().unwrap_or_default();
     let mc = ratings.metacritic.clone().unwrap_or_default();
@@ -138,6 +139,9 @@ fn project_if_current(ui_weak: &slint::Weak<MainWindow>, target_id: &str, rating
     let kit = ratings.kitsu.clone().unwrap_or_default();
 
     let _ = slint::invoke_from_event_loop(move || {
+        if CURRENT_MEDIA_ID.get().and_then(|id| id.lock().ok()).is_none_or(|id| *id != expected) {
+            return;
+        }
         if let Some(ui) = weak.upgrade() {
             ui.set_detail_rt_rating(rt.into());
             ui.set_detail_metacritic_rating(mc.into());

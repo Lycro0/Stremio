@@ -1,5 +1,7 @@
 #!/bin/bash
 set -euo pipefail
+swiftc -swift-version 5 -parse-as-library ios/StremioCore/CinemaCredits.swift ios/tests/CinemaTests.swift -o cinema-tests
+./cinema-tests
 swiftc -swift-version 5 -parse-as-library ios/StremioCore/ArtworkURLResolver.swift ios/StremioCore/ArtworkTransfer.swift ios/tests/ArtworkTests.swift -o artwork-tests
 ./artwork-tests
 app=Payload/StremioOLED.app

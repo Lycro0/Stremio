@@ -445,6 +445,19 @@ fn repeats_while_held(action: HotkeyAction) -> bool {
     )
 }
 
+fn scroll_command(key: &winit::keyboard::Key, locked: bool) -> Option<i32> {
+    use winit::keyboard::{Key, NamedKey};
+    match key {
+        Key::Named(NamedKey::PageUp) => Some(-2),
+        Key::Named(NamedKey::PageDown) => Some(2),
+        Key::Named(NamedKey::Home) => Some(-3),
+        Key::Named(NamedKey::End) => Some(3),
+        Key::Named(NamedKey::ArrowUp) if locked => Some(-1),
+        Key::Named(NamedKey::ArrowDown) if locked => Some(1),
+        _ => None,
+    }
+}
+
 fn normalized_key(key: &winit::keyboard::Key) -> Option<String> {
     use winit::keyboard::{Key, NamedKey};
     match key {
@@ -749,6 +762,21 @@ pub fn install_platform_shortcuts(ui: &MainWindow, media_session: Arc<MediaSessi
                 if dispatcher.ime_editing && !ui.get_show_player() {
                     return EventResult::Propagate;
                 }
+                if dispatcher.modifiers.is_empty()
+                    && event.state == winit::event::ElementState::Pressed
+                    && ui.get_scrolling_enabled()
+                {
+                    if event.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::ScrollLock) {
+                        if !event.repeat {
+                            ui.set_scroll_lock(!ui.get_scroll_lock());
+                        }
+                        return EventResult::PreventDefault;
+                    }
+                    if let Some(command) = scroll_command(&event.logical_key, ui.get_scroll_lock()) {
+                        ui.invoke_scroll_page(command);
+                        return EventResult::PreventDefault;
+                    }
+                }
                 let Some(chord) = dispatcher.chord(&event.logical_key) else {
                     return EventResult::Propagate;
                 };
@@ -969,6 +997,19 @@ fn handle_media_key(ui: &MainWindow, event: &winit::event::KeyEvent) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paging_is_independent_of_lock_and_arrows_are_opt_in() {
+        use winit::keyboard::{Key::Named, NamedKey::*};
+        for locked in [true, false] {
+            for (key, command) in [(Home, -3), (PageUp, -2), (PageDown, 2), (End, 3)] {
+                assert_eq!(scroll_command(&Named(key), locked), Some(command));
+            }
+            assert_eq!(scroll_command(&Named(ArrowUp), locked), locked.then_some(-1));
+            assert_eq!(scroll_command(&Named(ArrowDown), locked), locked.then_some(1));
+            assert_eq!(scroll_command(&Named(ArrowLeft), locked), None);
+        }
+    }
 
     #[test]
     fn typing_f_outside_playback_never_toggles_fullscreen() {

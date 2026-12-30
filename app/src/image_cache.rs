@@ -280,6 +280,7 @@ async fn fetch_worker() {
 /// Keep the slot in that identity, never in a provider's actual HTTP request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArtworkSlot {
+    Portrait,
     Poster,
     Detail,
     Backdrop,
@@ -290,6 +291,7 @@ pub enum ArtworkSlot {
 impl ArtworkSlot {
     fn spec(self) -> &'static str {
         match self {
+            Self::Portrait => "portrait-185",
             Self::Poster => "poster-780x1170",
             Self::Detail => "detail-1280x1920",
             Self::Backdrop => "backdrop-3840x2160",
@@ -300,7 +302,7 @@ impl ArtworkSlot {
 
     fn split(key: &str) -> (Self, &str) {
         if let Some((spec, url)) = key.split_once('|') {
-            for slot in [Self::Poster, Self::Detail, Self::Logo, Self::Backdrop, Self::Episode] {
+            for slot in [Self::Portrait, Self::Poster, Self::Detail, Self::Logo, Self::Backdrop, Self::Episode] {
                 if spec == slot.spec() {
                     return (slot, url);
                 }
@@ -612,6 +614,7 @@ fn decode_image(bytes: &[u8]) -> Result<ImageEntry, String> {
 fn decode_for_slot(bytes: &[u8], slot: ArtworkSlot) -> Result<ImageEntry, String> {
     use image::ImageDecoder as _;
     let (max_width, max_height) = match slot {
+        ArtworkSlot::Portrait => (185, 278),
         ArtworkSlot::Backdrop => (3840, 2160),
         ArtworkSlot::Detail => (1280, 1920),
         ArtworkSlot::Episode => (1280, 1280),

@@ -162,6 +162,8 @@ pub fn setup(
 ) {
     let ui_weak = ui.as_weak();
 
+    crate::cinema::setup(ui);
+
     // Toggle library callback (Add / Remove)
     ui.on_details_toggle_library({
         let runtime = runtime.clone();
@@ -586,6 +588,32 @@ pub(crate) fn adjacent_series_season(seasons: &[i32], current: i32, direction: i
     seasons.get(next_index).copied().unwrap_or(current)
 }
 
+fn episode_matches(query: &str, season: i32, episode: i32, released: &str, text: Option<(&str, &str)>) -> bool {
+    if query.is_empty() { return true; }
+    let number = if let Some((s, e)) = query.strip_prefix('s').and_then(|q| q.split_once('e')) {
+        if s.parse::<i32>() != Ok(season) { return false; }
+        e
+    } else {
+        query.strip_prefix('e').unwrap_or(query)
+    };
+    if number.len() <= 3 && let Ok(n) = number.parse::<i32>() {
+        return n == episode;
+    }
+    released.to_lowercase().contains(query)
+        || text.is_some_and(|(title, synopsis)| title.to_lowercase().contains(query)
+            || synopsis.to_lowercase().contains(query))
+}
+
+#[test]
+fn episode_search_never_matches_concealed_text() {
+    assert!(!episode_matches("1", 1, 11, "Dec 11, 2026", None));
+    assert!(episode_matches("s01e03", 1, 3, "", None));
+    assert!(!episode_matches("s02e03", 1, 3, "", None));
+    assert!(episode_matches("e03", 1, 3, "", None));
+    assert!(!episode_matches("secret", 1, 3, "", None));
+    assert!(episode_matches("secret", 1, 3, "", Some(("Third", "A Secret"))));
+}
+
 fn preferred_series_season(seasons: &[i32], resumed_season: Option<i32>) -> Option<i32> {
     resumed_season
         .filter(|season| *season != 0 && seasons.contains(season))
@@ -766,6 +794,7 @@ pub(crate) fn projection_fingerprint(
                 for video in &meta.videos {
                     fingerprint.str(&video.id);
                     fingerprint.str(&video.title);
+                    fingerprint.optional_str(video.overview.as_deref());
                     fingerprint.optional_str(video.thumbnail.as_deref());
                     if let Some(released) = video.released {
                         fingerprint.bool(true);
@@ -856,6 +885,10 @@ pub fn sync(
         .preview
         .release_info
         .as_deref()
+        .map(|s| match s.split_once(['–', '-']) {
+            Some((first, last)) if first.trim() == last.trim() => first.trim(),
+            _ => s,
+        })
         .map(Cow::Borrowed)
         .or_else(|| {
             meta_item
@@ -1016,6 +1049,9 @@ pub fn sync(
             }
         };
 
+        if id_changed || route_opened {
+            crate::cinema::details(ui, selected_id, &meta_item.preview.r#type);
+        }
         if id_changed {
             crate::metadata_enrichment::request(ui_weak.clone(), selected_id.to_owned());
             let is_anime = selected_id.starts_with("kitsu:")
@@ -1119,20 +1155,17 @@ pub fn sync(
                     .map(|dt| dt.format("%b %d, %Y").to_string())
                     .unwrap_or_default();
 
-                if !search_query.is_empty() {
-                    let matches_title = title.to_lowercase().contains(&search_query);
-                    let matches_num = ep_num.to_string().contains(&search_query);
-                    let matches_released = released_str.to_lowercase().contains(&search_query);
-                    if !matches_title && !matches_num && !matches_released {
-                        continue;
-                    }
-                }
-
                 let is_watched = meta_details
                     .watched
                     .as_ref()
                     .map(|watched| watched.get_video(&video.id))
                     .unwrap_or(false);
+
+                let visible = !ui.get_settings_hide_spoilers() || is_watched;
+                if !episode_matches(&search_query, active_season, ep_num as i32, &released_str,
+                    visible.then_some((title.as_str(), video.overview.as_deref().unwrap_or_default()))) {
+                    continue;
+                }
 
                 let is_scheduled = meta_item.preview.behavior_hints.has_scheduled_videos;
                 let is_upcoming = is_scheduled
@@ -1158,6 +1191,7 @@ pub fn sync(
 
                 episode_fingerprint.str(&video.id);
                 episode_fingerprint.str(&video.title);
+                episode_fingerprint.optional_str(video.overview.as_deref());
                 episode_fingerprint.str(&released_str);
                 episode_fingerprint.optional_str(thumb_url.as_ref().map(url::Url::as_str));
                 episode_fingerprint.u64(active_season as u64);
@@ -1171,6 +1205,7 @@ pub fn sync(
                     source_index: source_index as i32,
                     id: video.id.as_str().into(),
                     title: video.title.as_str().into(),
+                    overview: video.overview.as_deref().unwrap_or_default().trim().into(),
                     released: released_str.into(),
                     thumbnail_url: thumb_key,
                     thumbnail: thumb_img,

@@ -1,3 +1,4 @@
+import { KeyboardScroll } from "../components/keyboard_scroll.slint";
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { IconAction, PillButton } from "../components/button.slint";
@@ -450,6 +451,12 @@ export component AddonsPage inherits Rectangle {
         if (!root.loading
                 && !(root.active-filter == "Stremio Addons" && root.community-loading)
                 && root.visible-addons.length > 0) : addons-scroll := ListView {
+                    private property <int> scroll-generation: KeyboardScroll.generation;
+                    changed scroll-generation => {
+                        if (!KeyboardScroll.details) {
+                            self.viewport-y = KeyboardScroll.position(self.viewport-y, self.viewport-height, self.height);
+                        }
+                    }
             vertical-stretch: 1;
             viewport-y <=> root.scroll-y;
                         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;

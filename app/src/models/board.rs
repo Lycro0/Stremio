@@ -70,6 +70,33 @@ fn project_spotlight(
 ) {
     use crate::image_cache::{ArtworkSlot, slot_image};
     let meta = card.and_then(|card| find_preview(board, &card.id, &card.media_type));
+    ui.set_spotlight_can_save(meta.is_some() && !in_library);
+    if let Some(card) = card {
+        if ui.get_feature_id().as_str() == format!("{}/{}", card.media_type, card.id) {
+            if let Some(meta) = meta {
+                if ui.get_spotlight_key().is_empty() {
+                    let (key, image) = slot_image(meta.background.as_ref(), ArtworkSlot::Backdrop);
+                    ui.set_spotlight_key(key);
+                    ui.set_spotlight_image(image);
+                }
+                if ui.get_spotlight_logo_key().is_empty() {
+                    let (key, image) = slot_image(meta.logo.as_ref(), ArtworkSlot::Logo);
+                    ui.set_spotlight_logo_key(key);
+                    ui.set_spotlight_logo(image);
+                }
+                if ui.get_spotlight_synopsis().is_empty() {
+                    let text = meta.description.as_deref().unwrap_or_default();
+                    ui.set_spotlight_synopsis(text.chars().take(420).collect::<String>().into());
+                }
+            }
+            return;
+        }
+        crate::cinema::spotlight(ui, &card.media_type, &card.id);
+    } else {
+        ui.set_feature_id(Default::default());
+        ui.set_spotlight_score(Default::default());
+        ui.set_spotlight_genres(Default::default());
+    }
     let (key, image) = slot_image(meta.and_then(|m| m.background.as_ref()), ArtworkSlot::Backdrop);
     ui.set_spotlight_key(key);
     ui.set_spotlight_image(image);
@@ -87,7 +114,6 @@ fn project_spotlight(
     ui.set_spotlight_facts(facts.join("  ·  ").into());
     let synopsis = meta.and_then(|m| m.description.as_deref()).unwrap_or_default();
     ui.set_spotlight_synopsis(synopsis.chars().take(420).collect::<String>().into());
-    ui.set_spotlight_can_save(meta.is_some() && !in_library);
 }
 
 pub fn reset(ui: &MainWindow) {
@@ -96,6 +122,8 @@ pub fn reset(ui: &MainWindow) {
     ui.set_board_continue_watching(Default::default());
     ui.set_board_scroll_y(0.0);
     ui.set_browse_scroll_y(0.0);
+    crate::cinema::cancel_spotlight();
+    ui.set_feature_id(Default::default());
     ui.set_spotlight_index(0);
     ui.set_spotlight_row(0);
     ui.set_spotlight_image(Default::default());
@@ -117,6 +145,24 @@ pub fn setup(
 
     ui.on_board_catalog_visible(move |index| {
         queue_visible_catalog(&catalog_loader, index);
+    });
+
+    ui.on_next_spotlight_source({
+        let weak = ui.as_weak();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let rows = ui.get_board_sections();
+            let count = rows.row_count();
+            let current = ui.get_spotlight_row() as usize;
+            for offset in 1..count {
+                let next = (current + offset) % count;
+                if rows.row_data(next).is_some_and(|row| row.items.row_count() > 0) {
+                    ui.set_spotlight_row(next as i32);
+                    ui.invoke_spotlight_changed(0);
+                    break;
+                }
+            }
+        }
     });
 
     ui.on_spotlight_changed({
@@ -500,7 +546,14 @@ pub fn sync(
     let existing = ui.get_board_sections();
     let previous = existing.row_data(ui.get_spotlight_row() as usize)
         .and_then(|row| row.items.row_data(ui.get_spotlight_index() as usize));
-    let row_index = board_sections.iter().position(|row| row.items.row_count() > 0).unwrap_or(0);
+    let row_index = existing.row_data(ui.get_spotlight_row() as usize)
+        .and_then(|old| board_sections.iter().position(|row| {
+            row.addon_base == old.addon_base && row.catalog_id == old.catalog_id
+                && row.r_type == old.r_type && row.is_continue_watching == old.is_continue_watching
+                && row.items.row_count() > 0
+        }))
+        .or_else(|| board_sections.iter().position(|row| row.items.row_count() > 0))
+        .unwrap_or(0);
     let row = board_sections.get(row_index);
     let index = previous.as_ref().and_then(|previous| {
         row?.items.iter().position(|card| card.id == previous.id && card.media_type == previous.media_type)

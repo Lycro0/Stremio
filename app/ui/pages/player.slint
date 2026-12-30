@@ -301,6 +301,7 @@ export component PlayerPage inherits Rectangle {
     in-out property <float> volume: 1.0;
     in property <bool> muted: false;
     in-out property <float> progress: 0.0; // 0.0 to 1.0 representation
+    in property <string> clock;
     in property <string> elapsed-time-str: "00:00";
     in property <string> total-time-str: "00:00";
     in property <float> duration-seconds: 0;
@@ -936,7 +937,7 @@ export component PlayerPage inherits Rectangle {
         HorizontalLayout {
             x: 88px;
             y: 0px;
-            width: max(0px, parent.width - 176px);
+            width: max(0px, parent.width - (parent.width > 720px ? 400px : 176px));
             height: 88px;
             spacing: 12px;
             alignment: start;
@@ -972,6 +973,18 @@ export component PlayerPage inherits Rectangle {
             }
         }
 
+        if parent.width > 720px : Text {
+            x: parent.width - 306px;
+            y: 0px;
+            width: 218px;
+            height: 88px;
+            text: root.clock;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            color: #eeeeee;
+            font-size: 16px;
+            font-weight: 600;
+        }
         PlayerIconButton {
             x: parent.width - 64px;
             y: 20px;

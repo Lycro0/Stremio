@@ -270,11 +270,11 @@ export component MediaCard inherits Rectangle {
             width: min(3.5 * root.unit, parent.width * 0.4);
             height: self.width;
             border-radius: self.width / 2;
-            border-width: root.highlighted ? 0px : 0.15 * root.unit;
-            border-color: Theme.primary-foreground;
+            border-width: 1px;
+            border-color: #ffffff36;
             background: root.highlighted || self.has-focus || self.has-hover
                 ? #ffffff
-                : Theme.background.with-alpha(0.4);
+                : #08080bd9;
             accessible-name: @tr("PLAYER_PLAY" => "Play");
             clicked => { root.play-clicked(); }
 

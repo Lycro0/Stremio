@@ -870,6 +870,7 @@ fn apply_player_episode_selector(
                 source_index: 0,
                 id: episode.id.into(),
                 title: episode.title.into(),
+                overview: Default::default(),
                 released: episode.released.into(),
                 thumbnail_url: thumbnail_url
                     .as_ref()
@@ -954,36 +955,49 @@ impl SkipButtonState {
     }
 }
 
+// Match chapter labels, not arbitrary words in scene titles.
+fn chapter_kind(label: &str, seconds: f64) -> SkipButtonState {
+    use SkipButtonState::*;
+    let lower = label.trim().to_ascii_lowercase();
+    let label = lower.trim_matches(['[', ']', '(', ')', ' ']);
+    let kind = match label {
+        "op" | "op1" | "op2" | "intro" | "opening" | "opening credits"
+        | "opening theme" | "opening sequence" | "opening song" => Intro,
+        "ed" | "ed1" | "ed2" | "ending" | "outro" | "ending theme" | "ending song" => Outro,
+        "credits" | "end credits" | "ending credits" | "closing credits" | "staff roll" => Credits,
+        "recap" | "previously" | "previous episode" | "previously on" => Recap,
+        "preview" | "next episode" | "next episode preview" | "next time" => Preview,
+        _ if label.starts_with("previously on ") => Recap,
+        _ => Hidden,
+    };
+    let max = if kind == Credits { 1200.0 } else { 360.0 };
+    if (1.0..=max).contains(&seconds) { kind } else { Hidden }
+}
+
+#[test]
+fn chapter_labels_are_bounded_and_specific() {
+    use SkipButtonState::*;
+    for (text, kind) in [("[OP]", Intro), ("ED2", Outro), ("Opening Credits", Intro),
+        ("Previously on Tantara", Recap), ("Next Episode Preview", Preview),
+        ("End Credits", Credits), ("Opening night", Hidden), ("The Shop", Hidden),
+        ("An Introduction", Hidden), ("Never Ending Story", Hidden)] {
+        assert_eq!(chapter_kind(text, 90.0), kind, "{text}");
+    }
+    assert_eq!(chapter_kind("intro", 1500.0), Hidden);
+    assert_eq!(chapter_kind("OP", f64::NAN), Hidden);
+}
+
 fn embedded_chapter_skip(state: &PlaybackState) -> Option<(SkipButtonState, f64)> {
-    state
-        .chapters
-        .iter()
-        .find(|chapter| state.time >= chapter.start && state.time < chapter.end)
-        .and_then(|chapter| {
-            let title = chapter.title.to_ascii_lowercase();
-            let kind = crate::config::with_config(|config| {
-                if config.tidb_show_recap
-                    && (title.contains("recap") || title.contains("previously"))
-                {
-                    SkipButtonState::Recap
-                } else if config.tidb_show_intro
-                    && (title.contains("intro") || title.contains("opening"))
-                {
-                    SkipButtonState::Intro
-                } else if config.tidb_show_credits && title.contains("outro") {
-                    SkipButtonState::Outro
-                } else if config.tidb_show_credits
-                    && (title.contains("credit") || title.contains("ending"))
-                {
-                    SkipButtonState::Credits
-                } else if config.tidb_show_preview && title.contains("preview") {
-                    SkipButtonState::Preview
-                } else {
-                    SkipButtonState::Hidden
-                }
-            });
-            kind.is_visible().then_some((kind, chapter.end))
-        })
+    let chapter = state.chapters.iter().find(|c| state.time >= c.start && state.time < c.end)?;
+    let kind = chapter_kind(&chapter.title, chapter.end - chapter.start);
+    let enabled = crate::config::with_config(|config| match kind {
+        SkipButtonState::Intro => config.tidb_show_intro,
+        SkipButtonState::Recap => config.tidb_show_recap,
+        SkipButtonState::Credits | SkipButtonState::Outro => config.tidb_show_credits,
+        SkipButtonState::Preview => config.tidb_show_preview,
+        SkipButtonState::Hidden => false,
+    });
+    enabled.then_some((kind, chapter.end))
 }
 
 struct StatisticsPoll {
@@ -3300,6 +3314,29 @@ fn hdr_mode_index(mode: HdrMode) -> i32 {
     }
 }
 
+fn remaining_wall_seconds(state: &PlaybackState) -> Option<i64> {
+    if state.paused || state.seeking || state.buffering || state.time < 0.0 || state.speed <= 0.0 {
+        return None;
+    }
+    let seconds = (state.duration - state.time) / state.speed;
+    (seconds > 0.0 && seconds <= 86400.0).then(|| seconds.ceil() as i64)
+}
+
+#[test]
+fn finish_time_respects_speed_and_playback_interruptions() {
+    let mut state = PlaybackState { time: 100.0, duration: 160.0, speed: 1.5,
+        paused: false, buffering: false, seeking: false, ..Default::default() };
+    assert_eq!(remaining_wall_seconds(&state), Some(40));
+    state.paused = true;
+    assert_eq!(remaining_wall_seconds(&state), None);
+    state.paused = false;
+    state.speed = 0.0;
+    assert_eq!(remaining_wall_seconds(&state), None);
+    state.speed = 1.0;
+    state.duration = 0.0;
+    assert_eq!(remaining_wall_seconds(&state), None);
+}
+
 fn discord_clock(state: &PlaybackState, now_ms: i64) -> (String, Option<i64>, Option<i64>) {
     let position = state.time.max(0.0);
     let duration = state.duration.max(0.0);
@@ -4137,6 +4174,15 @@ fn apply_state_to_ui(
         ui.set_player_progress(progress);
     }
 
+    let now = chrono::Local::now();
+    let ends = remaining_wall_seconds(&state).map(|s| now + chrono::Duration::seconds(s));
+    let clock = match ends {
+        Some(end) => format!("{}    ·    Ends at {}", now.format("%H:%M"), end.format("%H:%M")),
+        None => now.format("%H:%M").to_string(),
+    };
+    if ui.get_player_clock().as_str() != clock {
+        ui.set_player_clock(clock.into());
+    }
     let elapsed_second = state.time.round().max(0.0) as u64;
     if previous.is_none_or(|previous| previous.time.round().max(0.0) as u64 != elapsed_second) {
         ui.set_player_elapsed_time_str(format_time(state.time).into());
