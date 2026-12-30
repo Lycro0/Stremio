@@ -23,6 +23,17 @@ pub fn cancel_spotlight() {
 // Disable the buttons during a write so two clicks cannot complete out of order.
 pub fn setup(ui: &MainWindow) {
     let weak = ui.as_weak();
+    ui.on_change_cinema_enabled(move |enabled| {
+        let Some(ui) = weak.upgrade() else { return };
+        let mut cfg = crate::config::load_config();
+        cfg.cinema_metadata = enabled;
+        crate::config::save_config(&cfg);
+        ui.set_cinema_enabled(enabled);
+        cancel_spotlight();
+        ui.set_feature_id(Default::default());
+        ui.invoke_spotlight_changed(ui.get_spotlight_index());
+    });
+    let weak = ui.as_weak();
     ui.on_react(move |value| {
         let Some(ui) = weak.upgrade() else { return };
         if !ui.get_reactions_ready() || !matches!(value.as_str(), "" | "like" | "love") {
@@ -83,12 +94,17 @@ pub fn details(ui: &MainWindow, id: &str, kind: &str) {
             });
         });
     }
+    ui.set_detail_live_score(Default::default());
+    ui.set_detail_live_description(Default::default());
     ui.set_detail_people(Default::default());
     ui.set_detail_tagline(Default::default());
     ui.set_detail_certificate(Default::default());
     ui.set_detail_network(Default::default());
     ui.set_detail_network_url(Default::default());
     let weak = ui.as_weak();
+    if !ui.get_cinema_enabled() {
+        return;
+    }
     if kind == "series" {
         let (weak, key, id) = (weak.clone(), key.clone(), id.to_owned());
         tokio::spawn(async move {
@@ -99,12 +115,7 @@ pub fn details(ui: &MainWindow, id: &str, kind: &str) {
                 if ui.get_credit_key().as_str() != key {
                     return;
                 }
-                let mut labels = vec![];
-                if !info.network.is_empty() {
-                    labels.push(info.network)
-                }
-                labels.push(format!("TVmaze {}", info.rating).trim().to_owned());
-                ui.set_detail_network(labels.join("    ·    ").into());
+                ui.set_detail_network(info.label().into());
                 ui.set_detail_network_url(info.href.into());
             });
         });
@@ -140,6 +151,8 @@ pub fn details(ui: &MainWindow, id: &str, kind: &str) {
                 })
                 .collect::<Vec<_>>();
             ui.set_detail_people(slint::ModelRc::new(slint::VecModel::from(people)));
+            ui.set_detail_live_score(meta.score.as_str().into());
+            ui.set_detail_live_description(meta.summary.as_str().into());
             ui.set_detail_tagline(meta.tagline.as_str().into());
             ui.set_detail_certificate(meta.certification.as_str().into());
         });
@@ -151,15 +164,22 @@ pub fn spotlight(ui: &MainWindow, kind: &str, id: &str) {
     ui.set_feature_id(key.clone().into());
     ui.set_spotlight_score(Default::default());
     ui.set_spotlight_genres(Default::default());
-    let (weak, id, kind) = (ui.as_weak(), id.to_owned(), kind.to_owned());
+    ui.set_spotlight_network(Default::default());
+    ui.set_spotlight_network_url(Default::default());
+    ui.set_spotlight_tagline(Default::default());
     cancel_spotlight();
+    if !ui.get_cinema_enabled() {
+        return;
+    }
+    let (weak, id, kind) = (ui.as_weak(), id.to_owned(), kind.to_owned());
     let task = tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(160)).await;
         let Some(meta) = cinema::title(&kind, &id).await else {
             return;
         };
+        let expected = key.clone();
         let _ = weak.upgrade_in_event_loop(move |ui| {
-            if ui.get_feature_id().as_str() != key {
+            if !ui.get_cinema_enabled() || ui.get_feature_id().as_str() != expected {
                 return;
             }
             if ui.get_spotlight_key().is_empty() && meta.backdrop.is_some() {
@@ -180,7 +200,20 @@ pub fn spotlight(ui: &MainWindow, kind: &str, id: &str) {
             }
             ui.set_spotlight_score(meta.score.as_str().into());
             ui.set_spotlight_genres(meta.genres.as_str().into());
+            ui.set_spotlight_tagline(meta.tagline.as_str().into());
         });
+        if kind == "series" {
+            tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+            let Some(info) = cinema::network(&id).await else {
+                return;
+            };
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                if ui.get_cinema_enabled() && ui.get_feature_id().as_str() == key {
+                    ui.set_spotlight_network(info.label().into());
+                    ui.set_spotlight_network_url(info.href.into());
+                }
+            });
+        }
     });
     SPOTLIGHT.set(Some(task));
 }

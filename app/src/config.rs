@@ -32,6 +32,7 @@ pub struct AppConfig {
     pub active_shader_preset: u8,
     #[serde(alias = "thumbfast_enabled")]
     pub thumbnail_previews_enabled: bool,
+    pub cinema_metadata: bool,
     pub hover_trailer_previews_enabled: bool,
     /// How long the pointer must rest on a card before its trailer opens.
     pub hover_trailer_preview_delay_ms: u32,
@@ -171,6 +172,7 @@ impl Default for AppConfig {
             shaders_enabled: true,
             active_shader_preset: 0,
             thumbnail_previews_enabled: true,
+            cinema_metadata: true,
             hover_trailer_previews_enabled: true,
             hover_trailer_preview_delay_ms: DEFAULT_HOVER_PREVIEW_DELAY_MS,
             onboarding_completed: false,

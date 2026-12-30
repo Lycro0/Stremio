@@ -86,10 +86,15 @@ export component BoardPage inherits Rectangle {
     in property <image> spotlight-image;
     in property <image> spotlight-logo;
     in property <string> spotlight-genres;
+    in property <string> spotlight-tagline;
+    in property <string> spotlight-network;
+    callback open-network;
     in property <string> spotlight-score;
     in property <string> spotlight-facts;
     in property <string> spotlight-synopsis;
     in property <bool> spotlight-can-save;
+    in property <bool> rotate-allowed;
+    private property <bool> rotating: false;
     in property <int> spotlight-index;
     in property <int> spotlight-row;
     in-out property <length> home-scroll-y;
@@ -190,7 +195,7 @@ export component BoardPage inherits Rectangle {
         changed viewing-collections => {
             self.viewport-y = root.browsing ? root.browse-scroll-y : root.home-scroll-y;
         }
-        scrolled => {
+        changed viewport-y => {
             if (root.browsing) { root.browse-scroll-y = self.viewport-y; }
             else { root.home-scroll-y = self.viewport-y; }
         }
@@ -233,6 +238,8 @@ export component BoardPage inherits Rectangle {
                     height: parent.height;
                     unit: root.unit;
                     card: root.sections[root.spotlight-row].items[root.spotlight-index];
+                    rotating <=> root.rotating;
+                    rotate-allowed: root.rotate-allowed;
                     source-name: root.sections.length > 1 ? root.sections[root.spotlight-row].title : "";
                     next-source => { root.next-spotlight-source(); }
                     index: root.spotlight-index;
@@ -242,6 +249,9 @@ export component BoardPage inherits Rectangle {
                     backdrop: root.spotlight-image;
                     facts: root.spotlight-facts;
                     genres: root.spotlight-genres;
+                    tagline: root.spotlight-tagline;
+                    network: root.spotlight-network;
+                    open-network => { root.open-network(); }
                     score: root.spotlight-score;
                     synopsis: root.spotlight-synopsis;
                     can-save: root.spotlight-can-save;

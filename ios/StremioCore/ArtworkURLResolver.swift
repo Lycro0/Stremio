@@ -1,7 +1,7 @@
 import Foundation
 
 enum ArtworkSlot: String, Hashable {
-    case poster, billboard, backdrop, logo, episode, ambient, detailPoster
+    case portrait, poster, billboard, backdrop, logo, episode, ambient, detailPoster
 }
 
 struct ArtworkURLResolver: Hashable {
@@ -72,7 +72,7 @@ struct ArtworkURLResolver: Hashable {
             case .backdrop: tier = max(width, (height * 16 + 8) / 9) > 1280 ? "original" : "w1280"
             case .episode: tier = width > 780 ? "w1280" : "w780"
             case .logo: tier = url.pathExtension.lowercased() == "svg" ? "original" : "w500"
-            case .ambient: return [url]
+            case .portrait, .ambient: return [url]
             }
             if tier == "original" || !p[3].hasPrefix("w") ||
                 (Int(p[3].dropFirst()) ?? 0) < (Int(tier.dropFirst()) ?? 0) {

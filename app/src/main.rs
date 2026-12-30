@@ -403,6 +403,7 @@ async fn finish_startup(
     apply_theme(&ui, &config);
     ui.set_settings_hardware_acceleration(config.hardware_acceleration);
     ui.set_settings_thumbnail_previews(config.thumbnail_previews_enabled);
+    ui.set_cinema_enabled(config.cinema_metadata);
     ui.set_settings_tidb_api_key(if secure_settings::has_tidb_api_key() {
         "••••••••••••".into()
     } else {

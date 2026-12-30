@@ -52,6 +52,9 @@ fn field(value: &Value, key: &str, n: usize) -> String {
 fn art(value: &Value, key: &str) -> Option<Url> {
     let url = Url::parse(value[key].as_str()?).ok()?;
     (url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
         && matches!(
             url.host_str()?,
             "live.metahub.space"
@@ -85,7 +88,7 @@ fn parse(meta: &Value, id: &str, kind: &str) -> Option<Cinema> {
                 .as_str()
                 .and_then(|s| s.strip_prefix('/'))
                 .filter(|s| {
-                    s.len() < 128
+                    (5..128).contains(&s.len())
                         && s.ends_with(".jpg")
                         && s[..s.len() - 4]
                             .bytes()
@@ -225,10 +228,25 @@ mod tests {
         assert!(broadcast(&raw, "tt7654321").is_none());
         let info = broadcast(&raw, "tt1234567").unwrap();
         assert_eq!(info.network, "ABC");
+        assert_eq!(info.label(), "ABC  ·  TVmaze 7.1");
         assert_eq!(info.href, "https://www.tvmaze.com/shows/34");
         assert_eq!(info.rating, "7.1");
         assert!(imdb_url("tt1234567/redirect").is_none());
     }
+    #[test]
+    fn partial_and_untrusted_metadata_remains_optional() {
+        let raw = json!({"type":"movie","id":"tt1234567","description":"A   B",
+            "imdbRating":"7.3","background":"https://image.tmdb.org:8080/not-art",
+            "logo":"https://live.metahub.space/logo/medium/tt1234567/img",
+            "credits_cast":[{"name":"Unknown","profile_path":"/.jpg"}]});
+        let meta = parse(&raw, "tt1234567", "movie").unwrap();
+        assert_eq!(meta.score, "7.3");
+        assert_eq!(meta.summary, "A B");
+        assert!(meta.logo.is_some() && meta.backdrop.is_none());
+        assert!(meta.credits[0].photo.is_none());
+        assert!(parse(&raw, "tt1234567", "series").is_none());
+    }
+
     #[test]
     fn credits_and_identity() {
         let m = json!({"type":"series","id":"tt1234567","releaseInfo":"2026–2026","credits_crew":[{"job":"Director","name":"Mel","profile_path":"/valid.jpg"},{"job":"Writer","name":"Ed"}],"credits_cast":[{"name":"Mel"},{"name":"Paz","character":"Al","profile_path":"//bad.example/foo.jpg"}],"videos":[{"season":0},{"season":1},{"season":1},{"season":3}],"imdbRating":"11","logo":"https://127.0.0.1/p.png"});
@@ -248,6 +266,17 @@ pub struct Broadcast {
     pub href: String,
     pub rating: String,
 }
+impl Broadcast {
+    pub fn label(&self) -> String {
+        let source = format!("TVmaze {}", self.rating);
+        if self.network.is_empty() {
+            source.trim().to_owned()
+        } else {
+            format!("{}  ·  {}", self.network, source.trim())
+        }
+    }
+}
+
 fn broadcast(meta: &Value, id: &str) -> Option<Broadcast> {
     if meta["externals"]["imdb"] != id {
         return None;

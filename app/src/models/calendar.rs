@@ -99,6 +99,21 @@ pub fn setup(
 ) {
     let ui_weak = ui.as_weak();
 
+    ui.on_calendar_boundary({
+        let runtime = runtime.clone();
+        let weak = ui_weak.clone();
+        move |end| {
+            let year = runtime.model().ok()
+                .and_then(|model| model.calendar.selected.as_ref().map(|date| date.year));
+            if let Some(year) = year
+                && dispatch_calendar(&runtime, Some(YearMonthDate { year, month: if end { 12 } else { 1 } }))
+                && let Some(ui) = weak.upgrade()
+            {
+                ui.set_calendar_loading(true);
+            }
+        }
+    });
+
     ui.on_calendar_previous({
         let runtime = runtime.clone();
         let ui_weak = ui_weak.clone();

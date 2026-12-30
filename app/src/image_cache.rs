@@ -943,6 +943,13 @@ mod tests {
     }
 
     #[test]
+    fn cast_portraits_do_not_fetch_poster_sizes() {
+        let url = "https://image.tmdb.org/t/p/w185/person.jpg";
+        let key = format!("{}|{url}", super::ArtworkSlot::Portrait.spec());
+        assert_eq!(super::artwork_candidates(&key), vec![url.to_owned()]);
+    }
+
+    #[test]
     fn keep_slot_keys_and_original_fallback_distinct() {
         let url = "https://image.tmdb.org/t/p/w154/title.svg";
         let key = format!("{}|{url}", super::ArtworkSlot::Logo.spec());

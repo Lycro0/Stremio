@@ -21,6 +21,7 @@ struct SettingsView: View {
     @State private var source: Source?
     @State private var query = ""
     @State private var resetBrowsing = false
+    @AppStorage("browse.portraits") private var portraits = true
     @AppStorage("browse.hideSpoilers") private var hideSpoilers = false
     @AppStorage("clips.muted") private var muteClips = true
     @AppStorage("clips.autoplay") private var autoplay = true
@@ -73,6 +74,7 @@ struct SettingsView: View {
                 Button("Reset browsing", role: .destructive) {
                     hideServers = false
                     hideSpoilers = false
+                    portraits = true
                     muteClips = true
                     autoplay = true
                     preload = true
@@ -162,6 +164,7 @@ struct SettingsView: View {
         if matches(GroupName.browsing.rawValue) {
             Section {
                 Toggle("Hide media server icons on Home", isOn: $hideServers)
+                Toggle("Cast portraits from Cinemeta Live and TMDB", isOn: $portraits)
                 Toggle("Hide unwatched episode previews", isOn: $hideSpoilers)
                 Toggle("Autoplay trailers in Clips", isOn: $autoplay)
                 Toggle("Mute trailers in Clips", isOn: $muteClips)

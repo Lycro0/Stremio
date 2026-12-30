@@ -1,3 +1,4 @@
+import { KeyboardScroll } from "keyboard_scroll.slint";
 import { Theme } from "../theme.slint";
 import { ButtonSurface } from "button.slint";
 
@@ -88,6 +89,7 @@ export component NumberInput inherits Rectangle {
             }
 
             editor := TextInput {
+                changed has-focus => { KeyboardScroll.editing = self.has-focus; }
                 x: 0.2 * root.unit;
                 y: root.label == "" ? 0px : 1.25 * root.unit;
                 width: parent.width - 0.4 * root.unit;

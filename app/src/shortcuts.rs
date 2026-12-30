@@ -445,6 +445,14 @@ fn repeats_while_held(action: HotkeyAction) -> bool {
     )
 }
 
+#[cfg(windows)]
+fn system_scroll_lock() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SCROLL};
+    // GetKeyState follows the GUI thread's keyboard messages. Bit zero is the
+    // latched state, including presses made while another window was active.
+    unsafe { GetKeyState(i32::from(VK_SCROLL.0)) & 1 != 0 }
+}
+
 fn scroll_command(key: &winit::keyboard::Key, locked: bool) -> Option<i32> {
     use winit::keyboard::{Key, NamedKey};
     match key {
@@ -721,7 +729,14 @@ pub fn install_platform_shortcuts(ui: &MainWindow, media_session: Arc<MediaSessi
                 dispatcher.ime_editing = false;
                 EventResult::Propagate
             }
+            winit::event::WindowEvent::Focused(true) => {
+                ui.set_window_focused(true);
+                #[cfg(windows)]
+                ui.set_scroll_lock(system_scroll_lock());
+                EventResult::Propagate
+            }
             winit::event::WindowEvent::Focused(false) => {
+                ui.set_window_focused(false);
                 dispatcher.release_all(&ui);
                 dispatcher.modifiers = winit::keyboard::ModifiersState::empty();
                 dispatcher.ime_editing = false;
@@ -768,9 +783,18 @@ pub fn install_platform_shortcuts(ui: &MainWindow, media_session: Arc<MediaSessi
                 {
                     if event.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::ScrollLock) {
                         if !event.repeat {
+                            #[cfg(windows)]
+                            ui.set_scroll_lock(system_scroll_lock());
+                            #[cfg(not(windows))]
                             ui.set_scroll_lock(!ui.get_scroll_lock());
                         }
                         return EventResult::PreventDefault;
+                    }
+                    #[cfg(windows)]
+                    if matches!(event.logical_key, winit::keyboard::Key::Named(
+                        winit::keyboard::NamedKey::ArrowUp | winit::keyboard::NamedKey::ArrowDown
+                    )) {
+                        ui.set_scroll_lock(system_scroll_lock());
                     }
                     if let Some(command) = scroll_command(&event.logical_key, ui.get_scroll_lock()) {
                         ui.invoke_scroll_page(command);

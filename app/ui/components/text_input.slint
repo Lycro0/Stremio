@@ -1,3 +1,4 @@
+import { KeyboardScroll } from "keyboard_scroll.slint";
 import { Theme } from "../theme.slint";
 import { ButtonSurface } from "button.slint";
 
@@ -40,6 +41,7 @@ export component StremioTextInput inherits Rectangle {
     }
 
     editor := TextInput {
+        changed has-focus => { KeyboardScroll.editing = self.has-focus; }
         enabled: root.enabled;
         read-only: root.read-only;
         input-type: root.input-type;
