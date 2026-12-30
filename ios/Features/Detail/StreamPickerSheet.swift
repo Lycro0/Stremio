@@ -24,6 +24,7 @@ struct StreamPickerSheet: View {
     let title: String
     let poster: URL?
     let signedIn: Bool
+    let downloadOnly: Bool
     let resolving: Bool
     let groups: [DetailStreamGroup]
     let providerNames: [String]
@@ -44,7 +45,7 @@ struct StreamPickerSheet: View {
         VStack(spacing: 8) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Sources").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    Text(downloadOnly ? "Download" : "Sources").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                     Text(title).font(.subheadline).foregroundStyle(NetflixTheme.secondary).lineLimit(2)
                 }
                 Spacer()
@@ -65,8 +66,12 @@ struct StreamPickerSheet: View {
                     if !signedIn {
                         Text("Sign in from My stremio to use your stream add-ons.").padding(.vertical)
                     } else {
-                        Toggle("Play the top result automatically", isOn: $autoBest)
-                            .font(.subheadline).tint(NetflixTheme.accent).padding(.vertical, 6)
+                        if downloadOnly {
+                            Text("Choose a file to save on this iPhone.").font(.subheadline)
+                        } else {
+                            Toggle("Play the top result automatically", isOn: $autoBest)
+                                .font(.subheadline).tint(NetflixTheme.accent).padding(.vertical, 6)
+                        }
                         providerStatus
                         if !groups.isEmpty { results }
                     }
@@ -97,6 +102,7 @@ struct StreamPickerSheet: View {
 
     @ViewBuilder private var results: some View {
         let visible = groups.filter { addonFilter == nil || $0.order == addonFilter }
+        let noFiles = downloadOnly && !visible.contains { $0.cards.contains { $0.source.url.scheme == "https" } }
         HStack {
             Menu {
                 Picker("Resolution", selection: $quality) {
@@ -118,15 +124,15 @@ struct StreamPickerSheet: View {
         .font(.subheadline.weight(.semibold))
         if groups.count > 1 { addonChips }
         if !resolving && !visible.contains(where: { group in
-            group.cards.contains { quality.accepts($0.resolution) }
+            group.cards.contains { quality.accepts($0.resolution) && (!downloadOnly || $0.source.url.scheme == "https") }
         }) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("No sources match this resolution.").foregroundStyle(NetflixTheme.secondary)
-                Button("Show all qualities") { quality = .all }.frame(minHeight: 44)
+                Text(noFiles ? "No HTTPS downloads from these providers." : "No sources match this resolution.").foregroundStyle(NetflixTheme.secondary)
+                if !noFiles { Button("Show all qualities") { quality = .all }.frame(minHeight: 44) }
             }
         }
         ForEach(visible) { group in
-            let cards = SourceCard.select(group.cards, order: order, quality: quality)
+            let cards = SourceCard.select(group.cards, order: order, quality: quality).filter { !downloadOnly || $0.source.url.scheme == "https" }
             if !cards.isEmpty {
                 HStack {
                     Text(group.addon).font(.headline).lineLimit(2)
@@ -194,16 +200,20 @@ struct StreamPickerSheet: View {
         let isOpen = expanded == card.id
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 2) {
-                Button { choose(card.source) } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "play.fill").font(.subheadline)
-                        Text(card.heading).font(.headline).multilineTextAlignment(.leading)
+                if downloadOnly {
+                    Text(card.heading).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Button { choose(card.source) } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "play.fill").font(.subheadline)
+                            Text(card.heading).font(.headline).multilineTextAlignment(.leading)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
+                    .accessibilityLabel("Play \(card.heading) from \(addon)")
+                    .accessibilityValue(card.traits.joined(separator: ", "))
                 }
-                .accessibilityLabel("Play \(card.heading) from \(addon)")
-                .accessibilityValue(card.traits.joined(separator: ", "))
                 if card.source.url.scheme == "https" { downloadButton(card.source) }
                 Button { expanded = isOpen ? nil : card.id } label: {
                     Image(systemName: isOpen ? "chevron.up" : "info.circle")

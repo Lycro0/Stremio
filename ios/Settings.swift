@@ -65,7 +65,7 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(Color.black.ignoresSafeArea())
             .navigationTitle("Settings")
-            .sheet(isPresented: $choosingViewer) { ViewerPicker() }
+            .sheet(isPresented: $choosingViewer) { ViewerPicker(showSettings: false) }
             .confirmationDialog("Log out of stremio on this profile?", isPresented: $signingOut, titleVisibility: .visible) {
                 Button("Log out", role: .destructive) { profile.logout() }
             }
@@ -92,7 +92,7 @@ struct SettingsView: View {
         case downloads = "downloads offline storage files"
         case sources = "sources add-ons addons media servers jellyfin emby files network shares"
         case library = "library collections playlists parental controls family pin"
-        case browsing = "browsing appearance home hide media server icons episode spoilers clips mute sound autoplay preload accessibility reset"
+        case browsing = "browsing ratings imdb tvmaze mdblist omdb rotten tomatoes letterboxd metacritic trakt tmdb api key appearance home hide media server icons episode spoilers clips mute sound autoplay preload accessibility reset"
         case privacy = "privacy remember search history recent"
         case integrations = "integrations discord rich presence sharing"
         case direct = "advanced open a video https hls link"
@@ -163,6 +163,7 @@ struct SettingsView: View {
     @ViewBuilder private var browsingSections: some View {
         if matches(GroupName.browsing.rawValue) {
             Section {
+                NavigationLink("Title ratings") { RatingSettings() }
                 Toggle("Hide media server icons on Home", isOn: $hideServers)
                 Toggle("Cast portraits from Cinemeta Live and TMDB", isOn: $portraits)
                 Toggle("Hide unwatched episode previews", isOn: $hideSpoilers)
@@ -199,6 +200,7 @@ struct SettingsView: View {
         if matches(GroupName.about.rawValue) {
             Section("About stremio") {
                 LabeledContent("Version", value: version)
+                Link("Profile artwork · DreamWorks Animation", destination: URL(string: "https://www.dreamworks.com/movies/how-to-train-your-dragon")!)
                 Link("Source code (GPL-3.0)", destination: URL(string: "https://github.com/Lycro0/Stremio")!)
                 Link("Terms of Service", destination: URL(string: "https://www.stremio.com/tos")!)
                 Link("Privacy Policy", destination: URL(string: "https://www.stremio.com/privacy")!)

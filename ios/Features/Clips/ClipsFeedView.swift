@@ -3,7 +3,7 @@ import AVFoundation
 import Combine
 import WebKit
 
-private struct ClipPreview {
+struct ClipPreview {
     var background: URL?
     var poster: URL?
     var direct: URL?
@@ -97,7 +97,7 @@ private struct ClipLayer: UIViewRepresentable {
 }
 
 // Use the embed player for YouTube IDs. Never pass a watch-page URL to AVPlayer.
-private struct ClipEmbed: UIViewRepresentable {
+struct ClipEmbed: UIViewRepresentable {
     let id: String
     let muted: Bool
     let playing: Bool
@@ -168,11 +168,9 @@ private struct ClipArtwork: View {
     var body: some View {
         Group {
             if let background, !backdropFailed {
-                CachedArtwork(url: background, name: "", slot: .backdrop, fit: true, onFailure: { backdropFailed = true })
-                    .aspectRatio(16.0 / 9, contentMode: .fit)
+                CachedArtwork(url: background, name: "", slot: .backdrop, onFailure: { backdropFailed = true })
             } else if let poster, !posterFailed {
-                CachedArtwork(url: poster, name: "", slot: .detailPoster, fit: true, onFailure: { posterFailed = true })
-                    .aspectRatio(2.0 / 3, contentMode: .fit)
+                CachedArtwork(url: poster, name: "", slot: .detailPoster, onFailure: { posterFailed = true })
             } else {
                 Image(systemName: "film").font(.largeTitle).foregroundStyle(.secondary)
             }
@@ -231,17 +229,7 @@ private struct ClipArtwork: View {
                         Button("Try Again") { attempt += 1 }.buttonStyle(.bordered)
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    // The shell reserves the capsule outside this pager.
-                    // Only the canvas extends beneath it, never the pager or buttons.
-                    VStack(spacing: 8) {
-                        header
-                        GeometryReader { viewport in
-                            pager(viewport.size)
-                        }.clipped()
-                    }
-                    .padding(.top, bounds.safeAreaInsets.top + 10)
-                    .padding(.bottom, bounds.safeAreaInsets.bottom + 14)
-                    .padding(.horizontal, 16)
+                    pager(bounds.size).clipped()
                     .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                     .background { ambient }
                 }
@@ -288,35 +276,34 @@ private struct ClipArtwork: View {
         }
     }
 
-    @ViewBuilder private var header: some View {
-        HStack(spacing: 9) {
-            if hasTrailer {
-                Button {
-                    if finished, let url = direct(index) { playback.players[url]?.seek(to: .zero); finished = false }
-                    started = current?.catalogIdentity
-                    paused.toggle()
-                    sync()
-                } label: {
-                    Label("Trailer", systemImage: paused ? "play.fill" : "pause.fill")
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(.white, in: Capsule()).foregroundColor(.black)
-                }.accessibilityLabel(paused ? "Play trailer" : "Pause trailer")
-            }
-            if let current, preview?.restricted == false {
-                TitleLink(title: current, openSources: false, onPresentation: { presentingDetail = $0 }) {
-                    Label("Details", systemImage: "info.circle")
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(.ultraThinMaterial, in: Capsule())
-                }
-            }
-            if hasTrailer {
+    private func togglePreview() {
+        if finished, let url = direct(index) { playback.players[url]?.seek(to: .zero); finished = false }
+        started = current?.catalogIdentity
+        paused.toggle()
+        sync()
+    }
+
+    private func controls(_ title: Title, selected: Bool) -> some View {
+        VStack(spacing: 12) {
+            if selected && hasTrailer {
                 Button { muted.toggle(); sync() } label: {
                     Image(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                         .frame(width: 44, height: 44).background(.ultraThinMaterial, in: Circle())
                 }.accessibilityLabel(muted ? "Unmute trailer" : "Mute trailer")
             }
-        }.frame(maxWidth: 440, minHeight: 44)
-            .buttonStyle(.plain).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.65)
+            if profile.viewerLibrary != nil { ClipLibraryButton(title: title) }
+            if let url = URL(string: "https://web.stremio.com/#/detail/" + title.type + "/" + title.id) {
+                ShareLink(item: url) {
+                    Image(systemName: "paperplane").frame(width: 44, height: 44)
+                        .background(.ultraThinMaterial, in: Circle())
+                }.accessibilityLabel("Share " + title.name)
+            }
+            TitleLink(title: title, onPresentation: { presentingDetail = $0 }) {
+                CachedArtwork(url: title.poster, name: title.name, slot: .portrait)
+                    .frame(width: 58, height: 58).clipShape(Circle())
+                    .overlay(Circle().stroke(.white.opacity(0.6)))
+            }.accessibilityLabel("Details for " + title.name)
+        }.buttonStyle(.plain).font(.title3)
     }
 
     @ViewBuilder private func pager(_ size: CGSize) -> some View {
@@ -344,34 +331,33 @@ private struct ClipArtwork: View {
             if info.restricted {
                 Label("Preview restricted", systemImage: "lock.fill")
             } else {
-                let layout = compact ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(spacing: 16))
-                layout {
+                ZStack(alignment: .bottom) {
                     media(title, info: info, selected: offset == index)
-                    VStack(alignment: .leading, spacing: compact ? 4 : 8) {
-                        Text(title.name).font(compact ? .headline : .title.bold())
-                            .lineLimit(compact ? 1 : 2).minimumScaleFactor(0.7)
-                            .accessibilityAddTraits(.isHeader)
-                        if !info.tags.isEmpty {
-                            Text(info.tags).font(.caption.weight(.semibold)).lineLimit(1)
-                        }
-                        if !info.caption.isEmpty {
-                            Text(info.caption).font(.subheadline).foregroundColor(NetflixTheme.synopsis).lineLimit(2)
-                        }
-                        HStack(spacing: 12) {
-                            TitleLink(title: title, openSources: true, onPresentation: { presentingDetail = $0 }) {
-                                Label("Play", systemImage: "play.fill")
-                                    .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44)
-                                    .background(.white, in: Capsule()).foregroundColor(.black)
-                            }.accessibilityHint("Choose a stream for " + title.name)
-                            if profile.viewerLibrary != nil { ClipLibraryButton(title: title) }
-                            if let url = URL(string: "https://web.stremio.com/#/detail/" + title.type + "/" + title.id) {
-                                ShareLink(item: url) {
-                                    Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44)
-                                        .background(.ultraThinMaterial, in: Circle())
-                                }.accessibilityLabel("Share " + title.name)
+                    LinearGradient(colors: [.clear, .clear, .black.opacity(0.95)],
+                                   startPoint: .top, endPoint: .bottom).allowsHitTesting(false)
+                    HStack(alignment: .bottom, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if offset == index && hasTrailer {
+                                Button(action: togglePreview) {
+                                    Image(systemName: paused ? "play.fill" : "pause.fill")
+                                        .frame(width: 44, height: 44).background(.ultraThinMaterial, in: Circle())
+                                }.accessibilityLabel(paused ? "Play trailer" : "Pause trailer")
                             }
-                        }.buttonStyle(.plain)
-                    }.frame(maxWidth: .infinity, alignment: .leading).layoutPriority(compact ? 0 : 1)
+                            TitleLink(title: title, openSources: true, onPresentation: { presentingDetail = $0 }) {
+                                Label(title.name, systemImage: "play.fill")
+                                    .font(.headline.bold()).lineLimit(2).multilineTextAlignment(.leading)
+                                    .frame(minHeight: 44)
+                            }.accessibilityLabel("Play " + title.name)
+                            if !compact {
+                                Text(info.tags).font(.caption.bold()).lineLimit(1)
+                                Text(info.caption).font(.subheadline).lineLimit(3)
+                                if offset == index, let url = direct(index), let player = playback.players[url] {
+                                    ClipPosition(player: player).id(url)
+                                }
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                        controls(title, selected: offset == index)
+                    }.buttonStyle(.plain).padding(14)
                 }
             }
         } else {
@@ -488,6 +474,28 @@ private struct ClipLibraryButton: View {
         .accessibilityLabel(saved ? "Remove from library" : "Add to library")
         .alert("Couldn’t update your library. Try again.", isPresented: $failed) {
             Button("OK", role: .cancel) {}
+        }
+    }
+}
+
+private struct ClipPosition: View {
+    let player: AVPlayer
+    @State private var fraction = 0.0
+    @State private var scrubbing = false
+    @State private var duration = 0.0
+    var body: some View {
+        Slider(value: $fraction, in: 0...1, onEditingChanged: { editing in
+            scrubbing = editing
+            if !editing && duration > 0 {
+                player.seek(to: CMTime(seconds: duration * fraction, preferredTimescale: 600))
+            }
+        })
+        .tint(.white).accessibilityLabel("Trailer position").opacity(duration > 0 ? 1 : 0)
+        .onReceive(Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()) { _ in
+            guard !scrubbing, let length = player.currentItem?.duration.seconds, length.isFinite, length > 0 else { return }
+            duration = length
+            let position = player.currentTime().seconds
+            if position.isFinite { fraction = min(1, max(0, position / length)) }
         }
     }
 }

@@ -81,6 +81,7 @@ extension ViewerPrefs {
               !DownloadManager.shared.hasPersonalDownloads(viewer.id) else { return }
         if let key = viewer.pinReference { Self.pins.set(nil, key.uuidString) }
         ViewerPrefs.session(viewer.id).clear()
+        for key in RatingKeys.allCases { _ = key.save("", for: viewer.id) }
         UserDefaults.standard.removePersistentDomain(forName: ViewerPrefs.suite(viewer.id))
         CollectionStore.removeViewerFile(viewer.id)
         people.removeAll { $0.id == viewer.id }
@@ -113,7 +114,7 @@ struct ViewerAvatar: View {
         }
         .foregroundStyle(.white)
         .frame(width: size, height: size)
-        .clipShape(Circle())
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.14, style: .continuous))
         .accessibilityHidden(true)
     }
 }
@@ -122,8 +123,16 @@ struct ViewerPicker: View {
     @EnvironmentObject private var viewers: ViewerDirectory
     @Environment(\.dismiss) private var dismiss
     let didSelect: (() -> Void)?
-    init(didSelect: (() -> Void)? = nil) { self.didSelect = didSelect }
+    let showSettings: Bool
+    init(didSelect: (() -> Void)? = nil, showSettings: Bool = true) {
+        self.didSelect = didSelect
+        self.showSettings = showSettings
+    }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    // Fixed title from the studio, independent of all viewers and their watch history.
+    private static let studio = "https://www.dreamworks.com/storage/movies/how-to-train-your-dragon/how-to-train-your-dragon-"
+    @State private var posterVisible = false
+    @State private var logoVisible = false
     @State private var selected: String?
     @State private var edit = false
     @State private var draft: Viewer?
@@ -160,80 +169,185 @@ struct ViewerPicker: View {
             selected = viewer.id
         }
         Task { @MainActor in
-            if !reduceMotion { try? await Task.sleep(nanoseconds: 220_000_000) }
+            if !reduceMotion { try? await Task.sleep(nanoseconds: 460_000_000) }
             viewers.select(viewer)
             if let didSelect { didSelect() } else { dismiss() }
         }
     }
 
-    private var grid: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 124, maximum: 160), spacing: 16)], spacing: 28) {
-            ForEach(viewers.people) { viewer in
-                Button { choose(viewer) } label: {
-                    VStack(spacing: 12) {
-                        ViewerAvatar(viewer: viewer, size: 108)
-                            .padding(4)
-                            .overlay(Circle()
-                                .stroke(viewer.id == viewers.active.id ? profileRed : .clear, lineWidth: 2))
-                            .overlay(alignment: .bottomTrailing) {
-                                if edit || viewer.pinReference != nil {
-                                    Image(systemName: edit ? "pencil" : "lock.fill")
-                                        .frame(width: 32, height: 32).background(NetflixTheme.card, in: Circle())
-                                        .overlay(Circle().stroke(.black, lineWidth: 2))
+    private func control(_ label: String, icon: String, size: CGFloat, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 7) {
+                Image(systemName: icon).font(.title2)
+                    .frame(width: size, height: size)
+                    .background(.white.opacity(0.15), in: RoundedRectangle(cornerRadius: size * 0.14))
+                Text(label)
+            }
+        }
+    }
+
+    private func grid(width: CGFloat) -> some View {
+        let size = min(80, max(54, width * 0.165))
+        let count = min(viewers.people.count, width < 370 ? 3 : 4)
+        let gap = min(24, width * 0.045)
+        let columns = Array(repeating: GridItem(.fixed(size + 14), spacing: gap, alignment: .top), count: max(1, count))
+        return VStack(spacing: 14) {
+            Text(edit ? "Edit profiles" : "Choose your profile")
+                .foregroundStyle(.white.opacity(0.8)).accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: columns, spacing: 14) {
+                ForEach(viewers.people) { viewer in
+                    Button { choose(viewer) } label: {
+                        VStack(spacing: 7) {
+                            ViewerAvatar(viewer: viewer, size: size)
+                                .overlay(alignment: .bottomTrailing) {
+                                    if edit || viewer.pinReference != nil {
+                                        Image(systemName: edit ? "pencil" : "lock.fill")
+                                            .frame(width: 24, height: 24).background(NetflixTheme.card, in: Circle())
+                                    }
+                                }
+                            Text(viewer.name).lineLimit(2).minimumScaleFactor(0.78)
+                        }
+                    }
+                    .accessibilityLabel(viewer.name + (viewer.pinReference == nil ? "" : ", PIN protected"))
+                    .accessibilityHint(edit ? "Edit profile" : "Open profile")
+                    .accessibilityAddTraits(viewer.id == viewers.active.id ? .isSelected : [])
+                }
+            }
+            HStack(spacing: gap + 14) {
+                control("Add", icon: "plus", size: size) { manage(new: true) }
+                control(edit ? "Done" : "Edit", icon: edit ? "checkmark" : "pencil", size: size) { manage(new: false) }
+            }
+            if edit {
+                Text("Profiles have separate settings, favourites and sign-in. Device-only libraries stay on this phone. Cloud profiles on the same account share history and add-ons. Older downloads, servers and parental controls are shared.")
+                    .foregroundStyle(.secondary).padding(.horizontal)
+            }
+        }.buttonStyle(.plain).multilineTextAlignment(.center).font(.footnote.weight(.medium))
+    }
+
+    @State private var settings = false
+
+    private var switcher: some View {
+        ScrollView {
+            VStack(spacing: 20) {
+                Button { choose(viewers.active) } label: {
+                    VStack(spacing: 10) {
+                        ViewerAvatar(viewer: viewers.active, size: 92)
+                        Text(viewers.active.name).font(.title2.bold())
+                        if viewers.active.pinReference != nil {
+                            Label("PIN protected", systemImage: "lock.fill").font(.caption)
+                        }
+                    }.frame(maxWidth: .infinity).padding(16)
+                        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+                        .overlay(alignment: .topTrailing) {
+                            if edit { Image(systemName: "pencil").padding() }
+                        }
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 18) {
+                        ForEach(viewers.people.filter { $0.id != viewers.active.id }) { viewer in
+                            Button { choose(viewer) } label: {
+                                VStack(spacing: 7) {
+                                    ViewerAvatar(viewer: viewer, size: 64)
+                                        .overlay(alignment: .bottomTrailing) {
+                                            if edit || viewer.pinReference != nil {
+                                                Image(systemName: edit ? "pencil" : "lock.fill").padding(4)
+                                                    .background(Color.black, in: Circle())
+                                            }
+                                        }
+                                    Text(viewer.name).lineLimit(2).frame(width: 78)
                                 }
                             }
-                        Text(viewer.name).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.75)
+                        }
+                        control("Add Profile", icon: "plus", size: 64) { manage(new: true) }
+                    }.font(.footnote).frame(minWidth: 0).padding(.horizontal, 4)
+                }.fixedSize(horizontal: viewers.people.count < 3, vertical: true)
+                Button(edit ? "Done" : "Manage Profiles") { manage(new: false) }
+                    .font(.subheadline.bold()).padding(.horizontal, 16).frame(minHeight: 44)
+                    .background(.white.opacity(0.1), in: Capsule())
+                if showSettings {
+                    Button { settings = true } label: {
+                        HStack {
+                            Label("App Settings", systemImage: "gearshape")
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                        }.padding().background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
                     }
                 }
-                .accessibilityLabel(viewer.name + (viewer.pinReference == nil ? "" : ", PIN protected"))
-                .accessibilityHint(edit ? "Edit profile" : "Open profile")
-                .scaleEffect(selected == viewer.id && !reduceMotion ? 1.12 : 1)
-                .opacity(selected == nil || selected == viewer.id ? 1 : 0)
-                .accessibilityAddTraits(viewer.id == viewers.active.id ? .isSelected : [])
-            }
-            Button { manage(new: true) } label: {
-                VStack(spacing: 12) {
-                    Image(systemName: "plus").font(.largeTitle)
-                        .frame(width: 116, height: 116)
-                        .overlay(Circle()
-                            .stroke(.white.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
-                    Text("Add Profile")
-                }
-            }.opacity(selected == nil ? 1 : 0)
-        }.buttonStyle(.plain).font(.subheadline.weight(.semibold))
-            .frame(maxWidth: 440)
+            }.padding(16).buttonStyle(.plain)
+        }
+        .background(Color(white: 0.105).ignoresSafeArea())
+        .sheet(isPresented: $settings) { SettingsView() }
     }
 
     var body: some View {
         NavigationStack {
             GeometryReader { bounds in
-                ScrollView {
-                    VStack(spacing: 28) {
-                        Text(edit ? "Edit profiles" : "Who’s watching?")
-                            .font(.largeTitle.bold()).tracking(-0.6)
-                            .multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
-                        grid
-                        if edit {
-                            Text("Each profile has separate settings, favourites and sign-in. Device-only libraries keep My List and progress on this phone. Cloud profiles on the same account share history and add-ons. New downloads belong to this profile. Older downloads, servers and parental controls are shared on this device.")
-                                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                                .frame(maxWidth: 440)
+                Group {
+                    if didSelect == nil {
+                        switcher
+                    } else {
+                        ScrollView(showsIndicators: false) {
+                            VStack(spacing: 0) {
+                                Spacer(minLength: max(16, bounds.size.height * (edit ? 0.12 : 0.34)))
+                                if !edit {
+                                    ZStack {
+                                        if !posterVisible || !logoVisible {
+                                            StremioMark().frame(height: 52).foregroundStyle(.white)
+                                        }
+                                        CachedArtwork(url: URL(string: Self.studio + "logo.png"),
+                                                      name: "", slot: .logo, fit: true, onLoaded: { logoVisible = true })
+                                            .opacity(posterVisible && logoVisible ? 1 : 0)
+                                    }
+                                    .frame(width: min(236, bounds.size.width * 0.5), height: 72)
+                                    .accessibilityElement(children: .ignore)
+                                    .accessibilityLabel(posterVisible && logoVisible ? "How to Train Your Dragon" : "Stremio")
+                                    Text(posterVisible && logoVisible ? "DreamWorks Animation  ·  2010" : "B Y   L Y C R O")
+                                        .font(.caption2.weight(.medium)).padding(.top, 8).padding(.bottom, 28)
+                                }
+                                grid(width: bounds.size.width)
+                            }.padding(.bottom, 6).frame(maxWidth: .infinity, minHeight: bounds.size.height)
                         }
-                    }.padding(20).frame(maxWidth: .infinity, minHeight: bounds.size.height)
+                        .background {
+                            GeometryReader { geo in
+                                ZStack(alignment: .top) {
+                                    Color.black
+                                    CachedArtwork(url: URL(string: Self.studio + "hero-image-mobile.jpg"),
+                                                  name: "", slot: .billboard, onLoaded: { posterVisible = true })
+                                        .frame(width: geo.size.width, height: geo.size.height * 0.77).clipped()
+                                        .mask(LinearGradient(stops: [
+                                            .init(color: .white, location: 0.59),
+                                            .init(color: .clear, location: 1)
+                                        ], startPoint: .top, endPoint: .bottom))
+                                    if posterVisible {
+                                        LinearGradient(stops: [
+                                            .init(color: .black.opacity(0.32), location: 0),
+                                            .init(color: .clear, location: 0.16),
+                                            .init(color: .clear, location: 0.66),
+                                            .init(color: Color(red: 0.18, green: 0.30, blue: 0.44), location: 1)
+                                        ], startPoint: .top, endPoint: .bottom)
+                                    }
+                                    if edit { Color.black.opacity(0.68) }
+                                }.accessibilityHidden(true)
+                            }.ignoresSafeArea()
+                        }
+                    }
+                }
+                .overlay {
+                    if let viewer = viewers.people.first(where: { $0.id == selected }) {
+                        Color.black.ignoresSafeArea()
+                        ViewerAvatar(viewer: viewer, size: 84).transition(.scale.combined(with: .opacity))
+                    }
                 }
             }
-            .background(Color.black.ignoresSafeArea())
+            .navigationTitle(didSelect == nil ? "Profiles" : "")
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar(didSelect == nil ? .visible : .hidden, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Text("STREMIO").font(.system(size: 21, weight: .black)).tracking(1).foregroundColor(profileRed)
-                }
                 if didSelect == nil {
-                    ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.tint(.white) }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button { manage(new: false) } label: {
-                        Label(edit ? "Done" : "Edit profiles", systemImage: edit ? "checkmark" : "pencil")
-                    }.tint(.white)
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button { dismiss() } label: { Image(systemName: "xmark") }.tint(.white).accessibilityLabel("Close")
+                    }
                 }
             }
             .disabled(selected != nil)
@@ -318,13 +432,17 @@ private struct ViewerEditor: View {
             Form {
                 Section {
                     VStack(spacing: 16) {
-                        ViewerAvatar(viewer: draft, size: 120)
                         PhotosPicker(selection: $selection, matching: .images) {
-                            Label(loading ? "Loading…" : "Choose photo", systemImage: "photo")
-                        }.buttonStyle(.bordered)
+                            ViewerAvatar(viewer: draft, size: 92)
+                                .overlay(alignment: .bottomTrailing) {
+                                    Image(systemName: "pencil").font(.headline).frame(width: 30, height: 30)
+                                        .foregroundStyle(.black).background(.white, in: Circle()).offset(x: 6, y: 6)
+                                }
+                        }.buttonStyle(.plain).accessibilityLabel("Choose profile photo")
+                        if loading { ProgressView() }
                         if failed { Text("Couldn’t read this photo. Try another.").font(.footnote) }
                     }.frame(maxWidth: .infinity).padding(.vertical, 8)
-                }.listRowBackground(Color.black)
+                }.listRowBackground(Color.clear)
                 Section("Name") {
                     TextField("Profile name", text: $draft.name)
                         .onChange(of: draft.name) { value in
@@ -355,7 +473,7 @@ private struct ViewerEditor: View {
                                 failed = false
                             } label: {
                                 ViewerAvatar(viewer: Viewer(name: clean.isEmpty ? "A" : clean, icon: i), size: 62)
-                                    .overlay(Circle()
+                                    .overlay(RoundedRectangle(cornerRadius: 9)
                                         .stroke(draft.picture == nil && draft.icon == i ? profileRed : .clear, lineWidth: 2))
                             }.buttonStyle(.plain).accessibilityLabel(Text(Viewer.iconLabels[i]))
                         }
@@ -370,7 +488,7 @@ private struct ViewerEditor: View {
                     }
                 }
             }
-            .scrollContentBackground(.hidden).background(Color.black.ignoresSafeArea())
+            .scrollContentBackground(.hidden).background(Color(white: 0.085).ignoresSafeArea())
             .navigationTitle(isNew ? "Add profile" : "Edit profile")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -292,7 +292,21 @@ private struct Playing: Identifiable {
     let showName: String?
 }
 
+struct DownloadsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            DownloadsView().toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Close downloads")
+                }
+            }
+        }.tint(.white)
+    }
+}
+
 struct DownloadsView: View {
+    @State private var browse = false
     @ObservedObject private var manager = DownloadManager.shared
     @State private var playing: Playing?
     @State private var query = ""
@@ -330,11 +344,16 @@ struct DownloadsView: View {
             }
             if shown.isEmpty {
                 VStack(spacing: 12) {
-                    Image(systemName: "arrow.down.circle").font(.system(size: 44)).foregroundColor(accent)
-                    Text(manager.items.isEmpty ? "No downloads" : "No matching downloads").font(.headline)
+                    Image(systemName: "arrow.down.to.line").font(.system(size: 76, weight: .medium))
+                        .foregroundColor(.white.opacity(0.22)).frame(width: 148, height: 148)
+                        .background(Color(white: 0.09), in: Circle()).padding(.bottom, 16)
+                    Text(manager.items.isEmpty ? "Watch offline" : "No matching downloads").font(.headline)
                     if manager.items.isEmpty {
-                        Text("Choose a stream to download it for offline playback.")
+                        Text("Open a film or series and choose Download to save an available file on this iPhone.")
                             .font(.subheadline).foregroundColor(NetflixTheme.secondary)
+                        Button("Find something to watch") { browse = true }
+                            .font(.subheadline.bold()).padding(12).foregroundStyle(.black).background(.white)
+                            .buttonStyle(.plain).padding(.top, 16)
                     } else {
                         Button("Clear filters") { query = ""; offlineOnly = false }
                     }
@@ -357,7 +376,8 @@ struct DownloadsView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Color.black.ignoresSafeArea())
-        .navigationTitle("Downloads")
+        .navigationTitle("Downloads").navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $browse) { DiscoverView() }
         .searchable(text: $query, prompt: "Title or series")
         .task(id: manager.storageUsed) { availableSpace = manager.freeSpace }
         .confirmationDialog("Delete this download?", isPresented: Binding(

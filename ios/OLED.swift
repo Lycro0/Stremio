@@ -82,8 +82,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                 if launching {
                     OpeningCard()
                         .transition(.opacity)
-                        .allowsHitTesting(false)
-                        .onAppear(perform: finishOpening)
+                        .onTapGesture(perform: finishOpening)
+                        .accessibilityAction { finishOpening() }
+                        .task {
+                            if !reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled {
+                                try? await Task.sleep(nanoseconds: 1_950_000_000)
+                            }
+                            if !Task.isCancelled { finishOpening() }
+                        }
                 }
             }
             .onChange(of: viewers.active.id) { _ in discord.sharingChanged() }
@@ -116,30 +122,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
 private struct OpeningCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var revealed = false
+    @State private var start = Date()
 
     var body: some View {
         GeometryReader { bounds in
-            let width = bounds.size.width
-            ZStack {
-                Color.black
-                Text("STREMIO")
-                    .font(.system(size: min(82, width * 0.129), weight: .black))
-                    .tracking(revealed ? 3 : 0)
-                    .foregroundColor(NetflixTheme.deepRed)
-                    .scaleEffect(revealed ? 1 : 0.93)
-                VStack {
-                    Spacer()
-                    Text("L Y C R O").font(.system(size: 12, weight: .semibold))
-                        .tracking(4).foregroundColor(.white).padding(.bottom, 51)
-                }
+            TimelineView(.animation) { tick in
+                StremioMark(elapsed: reduceMotion ? 2 : tick.date.timeIntervalSince(start))
+                    .frame(width: min(426, bounds.size.width * 0.665))
+                    .foregroundStyle(NetflixTheme.accent)
+                    .frame(width: bounds.size.width, height: bounds.size.height)
             }
-            .frame(width: width, height: bounds.size.height)
-            .onAppear {
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { revealed = true }
-            }
-        }
-        .ignoresSafeArea()
-        .accessibilityElement(children: .combine)
+        }.background(Color.black).ignoresSafeArea()
+            .contentShape(Rectangle()).accessibilityElement(children: .ignore)
+            .accessibilityLabel("Stremio").accessibilityHint("Skip introduction")
     }
 }

@@ -36,13 +36,22 @@ capture() {
   local label=$1
   shift
   xcrun simctl launch --terminate-running-process "$device" "$bundle" "$@"
-  sleep 6
+  sleep 9
   xcrun simctl io "$device" screenshot "smoke/$label.png"
   xcrun simctl terminate "$device" "$bundle"
 }
-capture profiles
+xcrun simctl launch "$device" "$bundle"
+sleep 1.75
+xcrun simctl io "$device" screenshot smoke/intro.png
+sleep 4
+xcrun simctl io "$device" screenshot smoke/profiles.png
+xcrun simctl terminate "$device" "$bundle"
+capture plain -StremioPendingArtwork
 capture pending -StremioHome -StremioPendingArtwork
 capture home -StremioHome
+capture detail -StremioHome -StremioDetails
+capture switcher -StremioHome -StremioSwitcher
+capture series -StremioHome -StremioSeries
 capture offline -StremioHome -StremioFixtures
 capture search -StremioSearch
 capture clips -StremioClips -StremioFixtures

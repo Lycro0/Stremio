@@ -39,23 +39,40 @@ struct SearchView: View {
     @State private var recents = SearchRecents.load()
     @State private var feeds: [SearchFeed] = []
     @State private var rows: [SearchRowResult] = []
+    @State private var downloads = false
+    @State private var notifications = false
     @State private var suggestions = [Title]()
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                searchField
+                HStack {
+                    Text("Search").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button { discover = true } label: {
+                        Image(systemName: "safari").frame(width: 44, height: 44)
+                    }.accessibilityLabel("Discover")
+                    Button { downloads = true } label: {
+                        Image(systemName: "arrow.down.to.line").frame(width: 44, height: 44)
+                    }.accessibilityLabel("Downloads")
+                    Button { notifications = true } label: {
+                        Image(systemName: "bell").frame(width: 44, height: 44)
+                    }.accessibilityLabel("Notifications")
+                }.buttonStyle(.plain).font(.title3).padding(.horizontal, 14)
+                HStack(spacing: 0) {
+                    searchField
+                    if fieldFocused {
+                        Button("Cancel") { query = ""; fieldFocused = false }
+                            .font(.subheadline).padding(.trailing, 12).buttonStyle(.plain)
+                    }
+                }
                 content
             }
             .background(Color.black.ignoresSafeArea())
-            .navigationTitle("Search")
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button { discover = true } label: { Label("Discover", systemImage: "safari") }
-                }
-            }
+            .toolbar(.hidden, for: .navigationBar)
+            .sheet(isPresented: $notifications) { NotificationsCalendarView() }
+            .sheet(isPresented: $downloads) { DownloadsSheet() }
             .sheet(isPresented: $discover) { DiscoverView().presentationDragIndicator(.visible) }
             .onChange(of: shell.focusSearch) { _ in fieldFocused = true }
             .onChange(of: keepHistory) { enabled in
@@ -195,20 +212,22 @@ struct SearchView: View {
                     }
                 }
                 if !suggestions.isEmpty {
-                    Section("Popular now") {
+                    Section("Recommended series & films") {
                         ForEach(suggestions) { title in
-                            TitleLink(title: title) {
-                                HStack(spacing: 14) {
-                                    CachedArtwork(url: title.poster, name: title.name, slot: .poster, mediaID: title.id, fit: true)
-                                    .frame(width: 52, height: 74)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(title.name).font(.headline).foregroundColor(.white).lineLimit(2)
-                                        Text(title.type == "series" ? "Series" : "Movie")
-                                            .font(.caption).foregroundStyle(.secondary)
+                            HStack(spacing: 10) {
+                                TitleLink(title: title) {
+                                    HStack(spacing: 12) {
+                                        CachedArtwork(url: title.landscapeArtwork, name: title.name, slot: .backdrop, mediaID: title.id)
+                                            .frame(width: 114, height: 65).clipShape(RoundedRectangle(cornerRadius: 6))
+                                        Text(title.name).font(.subheadline.weight(.medium)).foregroundColor(.white).lineLimit(2)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
                                     }
                                 }
-                            }.listRowBackground(Color.black)
+                                TitleLink(title: title, openSources: true) {
+                                    Image(systemName: "play.circle").font(.title).frame(width: 44, height: 44)
+                                }.accessibilityLabel("Play " + title.name)
+                            }.listRowBackground(Color.black).listRowSeparator(.hidden)
+                                .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12))
                         }
                     }
                 }

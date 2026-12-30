@@ -2,10 +2,10 @@ import SwiftUI
 
 enum CinemaType {
     static let wordmark = Font.system(size: 36, weight: .black).width(.condensed)
-    static let shelf = Font.title3.bold()
+    static let shelf = Font.headline.bold()
     static let metadata = Font.footnote.weight(.semibold).monospacedDigit()
     static let synopsis = Font.subheadline
-    static let chip = Font.system(.subheadline, weight: .semibold)
+    static let chip = Font.system(.footnote, weight: .semibold)
 }
 
 struct FormatBadge: View {

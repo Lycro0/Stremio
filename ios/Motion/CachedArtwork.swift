@@ -226,6 +226,7 @@ struct CachedArtwork: View {
     var slot: ArtworkSlot = .poster
     var mediaID: String? = nil
     var fit = false
+    var onLoaded: (() -> Void)? = nil
     var onFailure: (() -> Void)? = nil
     @Environment(\.displayScale) private var scale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -246,6 +247,7 @@ struct CachedArtwork: View {
                         .frame(maxWidth: CGFloat(cover.width) / scale * 1.3, maxHeight: CGFloat(cover.height) / scale * 1.3)
                         .frame(width: geo.size.width, height: geo.size.height)
                         .transition(.opacity)
+                        .onAppear { onLoaded?() }
                 } else if slot == .logo && !name.isEmpty {
                     // The featured action can become usable before its logo arrives.
                     Text(name).font(CinemaType.wordmark).tracking(-0.5)

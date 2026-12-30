@@ -11,7 +11,7 @@ private struct DetailMeta {
     var description = ""
     var releaseInfo = ""
     var runtime = ""
-    var rating = ""
+    var ratings = TitleRatings()
     var genres = [String]()
     var cast = [String]()
     /// Character names keyed by actor, when the add-on provides them (e.g. TMDB `credits_cast`).
@@ -43,8 +43,7 @@ private struct DetailMeta {
         releaseInfo = text("releaseInfo")
         if releaseInfo.isEmpty, let year = meta["year"] { releaseInfo = "\(year)" }
         runtime = text("runtime")
-        let score = text("imdbRating").trimmingCharacters(in: .whitespacesAndNewlines)
-        if let value = Double(score), value > 0, value <= 10 { rating = score }
+        ratings = TitleRatings.addon(meta)
         genres = meta["genres"] as? [String] ?? meta["genre"] as? [String] ?? []
         cast = meta["cast"] as? [String] ?? []
         let links = meta["links"] as? [API.Object] ?? []
@@ -275,10 +274,16 @@ struct Detail: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSize
     @Environment(\.dynamicTypeSize) private var textSize
     @AppStorage("player.autoBest") private var autoBest = false
     @Namespace private var selectionBar
     @State private var showPicker = false
+    @State private var downloading = false
+    @State private var previewing = false
+    @State private var previewMuted = true
+    @State private var previewFailed = false
+    @Environment(\.scenePhase) private var scenePhase
     @State private var pendingSource: Source?
     @State private var automatic = false
     @State private var request = 0
@@ -290,7 +295,7 @@ struct Detail: View {
     @State private var metadataReady = false
 
     private enum DetailTab: String, CaseIterable {
-        case episodes = "Episodes", similar = "More Like This", trailers = "Trailers & More"
+        case episodes = "Episodes", collection = "Collection", similar = "More Like This", trailers = "Trailers & More"
     }
     private var activeTab: DetailTab { tab ?? (isSeries ? .episodes : .similar) }
 
@@ -304,10 +309,11 @@ struct Detail: View {
                 }.buttonStyle(.plain).accessibilityLabel("Close details").padding(8)
             }
             .foregroundColor(.white)
-            .background(NetflixTheme.surface.ignoresSafeArea())
+            .background(Color.black.ignoresSafeArea())
             .alert("This episode isn’t available from your metadata add-ons.", isPresented: $unavailableEpisode) {
                 Button("OK") {}
             }
+            .onDisappear { previewing = false }
             .onAppear { reaction = ViewerPrefs.current.integer(forKey: reactionKey) }
             .task { if !metadataReady { await load() } }
             .task(id: title.catalogIdentity + String(portraits)) { await loadPeople() }
@@ -321,7 +327,7 @@ struct Detail: View {
             }) {
                 if let selected {
                     StreamPickerSheet(videoID: selected.id, parentID: title.id, mediaType: title.type, showName: title.name, title: presenceTitle, poster: meta.poster ?? title.poster,
-                        signedIn: profile.signedIn && !DemoCatalog.enabled, resolving: resolving,
+                        signedIn: profile.signedIn && !DemoCatalog.enabled, downloadOnly: downloading, resolving: resolving,
                         groups: groups, providerNames: providers.map(\.name), outcomes: outcomes,
                         retry: { retryFailed() }, choose: { source in
                             pendingSource = source
@@ -359,48 +365,80 @@ struct Detail: View {
                 Text("Restricted by parental controls")
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    hero
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text(title.name).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        facts
-                        if let episode = suggested {
-                            if let air = episode.releaseDate, !episode.isAvailable {
-                                Text("S\(episode.season) E\(episode.number) · \(air.formatted())")
-                            } else { primaryActions(episode) }
-                        }
-                        else if loading { ProgressView().tint(detailAccent).frame(maxWidth: .infinity) }
-                        else if failed || episodes.isEmpty {
-                            Button("No episodes available. Retry") { Task { await load() } }
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        if !meta.description.isEmpty {
-                            Button {
-                                withAnimation(reduceMotion ? nil : .easeInOut) { expandedDescription.toggle() }
-                            } label: {
-                                Text(meta.description).font(CinemaType.synopsis).lineSpacing(4)
-                                    .foregroundColor(NetflixTheme.synopsis).multilineTextAlignment(.leading)
-                                    .lineLimit(expandedDescription ? nil : 3)
-                            }.accessibilityHint(expandedDescription ? "Collapse description" : "Expand description")
-                        }
-                        if people.isEmpty {
-                            if !meta.cast.isEmpty { creditLine("Cast", meta.cast) }
-                            if !meta.directors.isEmpty || !meta.writers.isEmpty { creditsView }
-                        } else {
-                            portraitRow
-                            if !people.contains(where: { $0.role == "Director" }) && !meta.directors.isEmpty {
-                                creditLine("Director", meta.directors)
+            VStack(spacing: 0) {
+                if !textSize.isAccessibilitySize && verticalSize != .compact { preview }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        if textSize.isAccessibilitySize || verticalSize == .compact { preview }
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(title.name).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                            facts
+                            if let episode = suggested {
+                                if let air = episode.releaseDate, !episode.isAvailable {
+                                    Text("S\(episode.season) E\(episode.number) · \(air.formatted())")
+                                } else { primaryActions(episode) }
                             }
-                            if !meta.writers.isEmpty { creditLine("Writer", meta.writers) }
-                        }
-                        actions
-                        tabBar
-                    }.padding(.horizontal, 16)
-                    tabContent.padding(.horizontal, 16)
-                }.padding(.bottom, 32)
+                            else if loading { ProgressView().tint(detailAccent).frame(maxWidth: .infinity) }
+                            else if failed || episodes.isEmpty {
+                                Button("No episodes available. Retry") { Task { await load() } }
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            if !meta.description.isEmpty {
+                                Button {
+                                    withAnimation(reduceMotion ? nil : .easeInOut) { expandedDescription.toggle() }
+                                } label: {
+                                    Text(meta.description).font(CinemaType.synopsis).lineSpacing(4)
+                                        .foregroundColor(NetflixTheme.synopsis).multilineTextAlignment(.leading)
+                                        .lineLimit(expandedDescription ? nil : 3)
+                                }.accessibilityHint(expandedDescription ? "Collapse description" : "Expand description")
+                            }
+                            if people.isEmpty {
+                                if !meta.cast.isEmpty { creditLine("Cast", meta.cast) }
+                                if !meta.directors.isEmpty || !meta.writers.isEmpty { creditsView }
+                            } else {
+                                portraitRow
+                                if !people.contains(where: { $0.role == "Director" }) && !meta.directors.isEmpty {
+                                    creditLine("Director", meta.directors)
+                                }
+                                if !meta.writers.isEmpty { creditLine("Writer", meta.writers) }
+                            }
+                            actions
+                            tabBar
+                        }.padding(.horizontal, 10).padding(.top, 10)
+                        tabContent.padding(.horizontal, 10)
+                    }.padding(.bottom, 32)
+                }
             }.buttonStyle(.plain)
         }
+    }
+
+    private var preview: some View {
+        let trailer = meta.trailerID
+        return hero
+            .overlay {
+                if let id = trailer, !previewFailed {
+                    if previewing {
+                        ClipEmbed(id: id, muted: previewMuted,
+                                  playing: scenePhase == .active && !showPicker && playing == nil && trailerItem == nil) {
+                            previewing = false
+                            previewFailed = true
+                        }.id(id)
+                    } else {
+                        Button { previewing = true } label: {
+                            Image(systemName: "play.circle").font(.system(size: 46)).shadow(radius: 3)
+                        }.accessibilityLabel("Preview trailer")
+                    }
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if previewing {
+                    Button { previewMuted.toggle() } label: {
+                        Image(systemName: previewMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .font(.footnote).frame(width: 32, height: 32)
+                            .background(NetflixTheme.glass, in: Circle()).frame(width: 44, height: 44)
+                    }.accessibilityLabel(previewMuted ? "Unmute trailer" : "Mute trailer")
+                }
+            }
     }
 
     private var hero: some View {
@@ -427,7 +465,6 @@ struct Detail: View {
         VStack(alignment: .leading, spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
-                    if !meta.rating.isEmpty { Text("IMDb " + meta.rating).foregroundColor(.white) }
                     if !meta.releaseInfo.isEmpty { Text(meta.releaseInfo) }
                     if !meta.certification.isEmpty { FormatBadge(text: meta.certification) }
                     let count = seasons.filter { $0 > 0 }.count
@@ -435,6 +472,7 @@ struct Detail: View {
                     if !meta.runtime.isEmpty { Text(meta.runtime) }
                 }.font(.subheadline.weight(.semibold)).monospacedDigit()
             }
+            if metadataReady && !blocked { RatingStrip(addon: meta.ratings, title: title) }
             if !meta.genres.isEmpty { Text(meta.genres.prefix(5).joined(separator: " • ")).font(.footnote) }
         }.foregroundColor(NetflixTheme.secondary)
     }
@@ -443,24 +481,36 @@ struct Detail: View {
         let progress = DetailProgress.watched(episode.id) ? nil : DetailProgress.fraction(episode.id)
         let play = (progress == nil ? "Play" : "Resume") + (isSeries ? " S\(episode.season):E\(episode.number)" : "")
         return VStack(spacing: 8) {
+            if let progress {
+                ProgressView(value: progress).tint(detailAccent)
+                    .accessibilityLabel("Watch progress")
+            }
             Button { begin(episode, play: true) } label: {
                 Label(automatic && resolving ? "Finding streams…" : play, systemImage: "play.fill")
-                    .frame(maxWidth: .infinity, minHeight: 46).foregroundColor(.black)
-                    .background(.white)
-                    .overlay(alignment: .bottomLeading) {
-                        if let progress {
-                            GeometryReader { geo in
-                                detailAccent.frame(width: geo.size.width * CGFloat(progress))
-                            }.frame(height: 3)
-                        }
-                    }.clipShape(RoundedRectangle(cornerRadius: CinemaLayout.action))
+                    .frame(maxWidth: .infinity, minHeight: 44).foregroundColor(.black)
+                    .background(.white, in: Capsule())
             }.disabled(automatic && resolving)
-            Button { begin(episode) } label: {
-                Label("Sources", systemImage: "rectangle.stack")
-                    .frame(maxWidth: .infinity, minHeight: 46)
-                    .background(NetflixTheme.input, in: RoundedRectangle(cornerRadius: CinemaLayout.action))
-            }
+            downloadControl(episode, compact: false)
         }.font(.headline)
+    }
+
+    private func downloadControl(_ episode: Episode, compact: Bool) -> some View {
+        let state = downloads.state(for: episode.id)
+        let text = state == .done ? "Downloaded" : "Download" + (isSeries ? " S\(episode.season):E\(episode.number)" : "")
+        return Button { begin(episode, download: true) } label: {
+            HStack(spacing: 8) {
+                if case .downloading(let fraction) = state {
+                    ProgressView(value: fraction).progressViewStyle(.circular).tint(.white)
+                    if !compact { Text(fraction, format: .percent.precision(.fractionLength(0))) }
+                } else {
+                    Image(systemName: state == .done ? "checkmark.circle" : "arrow.down.to.line")
+                    if !compact { Text(text) }
+                }
+            }
+            .frame(minWidth: 44, maxWidth: compact ? 44 : .infinity, minHeight: 44)
+            .background(compact ? Color.clear : NetflixTheme.input, in: Capsule())
+        }.disabled(!episode.isAvailable || (state != .none && state != .failed))
+            .accessibilityLabel(text).accessibilityHint("Choose a downloadable source")
     }
 
     private func quick(_ text: String, _ icon: String) -> some View {
@@ -478,7 +528,6 @@ struct Detail: View {
                 .alert(profile.viewerLibrary == nil ? "Sign in to save titles" : "Couldn’t update My List", isPresented: $listError) {
                     Button("OK") {}
                 }
-            ShareLink(item: shareURL, subject: Text(title.name)) { quick("Share", "square.and.arrow.up") }
             Menu {
                 Button("Like") { rate(1) }
                 Button("Dislike") { rate(-1) }
@@ -487,6 +536,7 @@ struct Detail: View {
                 quick(reaction == 0 ? "Rate" : (reaction > 0 ? "Liked" : "Disliked"),
                       reaction == 0 ? "hand.thumbsup" : (reaction > 0 ? "hand.thumbsup.fill" : "hand.thumbsdown.fill"))
             }.accessibilityHint("Only saved for this profile on this device")
+            ShareLink(item: shareURL, subject: Text(title.name)) { quick("Share", "square.and.arrow.up") }
             if let episode = suggested {
                 Button { begin(episode) } label: { quick("Sources", "rectangle.stack") }
             }
@@ -495,6 +545,7 @@ struct Detail: View {
 
     private func rate(_ value: Int) {
         reaction = value
+        LikedTitles.update(title, liked: value == 1)
         ViewerPrefs.current.set(value, forKey: reactionKey)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
@@ -528,6 +579,8 @@ struct Detail: View {
                 seasonBar
                 episodeList
             }
+        case .collection:
+            TitleCollections(title: title)
         case .similar:
             VStack {
                 if findingRelated || !metadataReady { ProgressView().tint(detailAccent).padding() }
@@ -649,7 +702,7 @@ struct Detail: View {
                 }
                 .foregroundColor(.white)
                 .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(Color(white: 0.12), in: Capsule())
+                .background(Color(white: 0.15), in: RoundedRectangle(cornerRadius: 7))
             }
             Spacer()
             let inSeason = episodes.filter { $0.season == season }
@@ -695,45 +748,48 @@ struct Detail: View {
         let generic = episode.season == 0 ? "Special \(episode.number)" : "Episode \(episode.number)"
         let heading = hidden ? generic : (episodeTitle(episode) ?? generic)
         let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 12))
-        return Button { begin(episode, play: true) } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                layout {
-                    let urls = hidden ? [meta.background, meta.poster, title.poster].compactMap { $0 } : thumbnailURLs(episode)
-                    FallbackImage(urls: urls).id(urls)
-                        .frame(width: 128, height: 72)
-                        .overlay {
-                            Image(systemName: watched ? "checkmark.circle.fill" : "play.circle")
-                                .font(.title).foregroundColor(.white).shadow(radius: 3)
-                        }
-                        .overlay(alignment: .bottomLeading) {
-                            if let fraction, !watched {
-                                GeometryReader { geo in
-                                    detailAccent.frame(width: geo.size.width * CGFloat(fraction))
-                                }.frame(height: 3).background(NetflixTheme.track)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Button { begin(episode, play: true) } label: {
+                    layout {
+                        let urls = hidden ? [meta.background, meta.poster, title.poster].compactMap { $0 } : thumbnailURLs(episode)
+                        FallbackImage(urls: urls).id(urls)
+                            .frame(width: 116, height: 65)
+                            .overlay {
+                                Image(systemName: watched ? "checkmark.circle.fill" : "play.circle")
+                                    .font(.title).foregroundColor(.white).shadow(radius: 3)
                             }
-                        }.clipShape(RoundedRectangle(cornerRadius: 6))
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(heading == generic ? heading : "\(episode.number). " + heading).font(.subheadline.bold()).lineLimit(3)
-                        if !episode.isAvailable {
-                            Label("Coming soon", systemImage: "calendar").font(.caption)
-                        } else if downloads.state(for: episode.id) == .done {
-                            Label("Downloaded", systemImage: "checkmark.circle.fill").font(.caption)
-                        } else if episode.id == (selected?.id ?? suggestedInSeries?.id) && !watched {
-                            Label(fraction == nil ? "Up next" : "Continue watching", systemImage: "play.fill").font(.caption)
+                            .overlay(alignment: .bottomLeading) {
+                                if let fraction, !watched {
+                                    GeometryReader { geo in
+                                        detailAccent.frame(width: geo.size.width * CGFloat(fraction))
+                                    }.frame(height: 3).background(NetflixTheme.track)
+                                }
+                            }.clipShape(RoundedRectangle(cornerRadius: 6))
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(heading == generic ? heading : "\(episode.number). " + heading).font(.subheadline.bold()).lineLimit(3)
+                            if !episode.isAvailable {
+                                Label("Coming soon", systemImage: "calendar").font(.caption)
+                            } else if downloads.state(for: episode.id) == .done {
+                                Label("Downloaded", systemImage: "checkmark.circle.fill").font(.caption)
+                            } else if episode.id == (selected?.id ?? suggestedInSeries?.id) && !watched {
+                                Label(fraction == nil ? "Up next" : "Continue watching", systemImage: "play.fill").font(.caption)
+                            }
+                            if let runtime = info?.runtime, !runtime.isEmpty { Text(runtime).font(.caption) }
+                            if let date = info?.released, !date.isEmpty {
+                                Text(date).font(.caption.monospacedDigit()).foregroundColor(NetflixTheme.secondary)
+                            }
                         }
-                        if let runtime = info?.runtime, !runtime.isEmpty { Text(runtime).font(.caption) }
-                        if let date = info?.released, !date.isEmpty {
-                            Text(date).font(.caption.monospacedDigit()).foregroundColor(NetflixTheme.secondary)
-                        }
-                    }
-                }
-                if !hidden, let synopsis = info?.overview, !synopsis.isEmpty {
-                    Text(synopsis).font(.footnote).foregroundColor(NetflixTheme.secondary).lineLimit(3)
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                .multilineTextAlignment(.leading)
-        }.accessibilityLabel(number + ", " + heading + (watched ? ", watched" : ""))
-        .accessibilityValue(episode.isAvailable ? (downloads.state(for: episode.id) == .done ? "Downloaded" : "") : "Coming soon")
+                    }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                        .multilineTextAlignment(.leading)
+                }.accessibilityLabel(number + ", " + heading + (watched ? ", watched" : ""))
+                    .accessibilityValue(episode.isAvailable ? (downloads.state(for: episode.id) == .done ? "Downloaded" : "") : "Coming soon")
+                if episode.isAvailable { downloadControl(episode, compact: true) }
+            }
+            if !hidden, let synopsis = info?.overview, !synopsis.isEmpty {
+                Text(synopsis).font(.footnote).foregroundColor(NetflixTheme.secondary).lineLimit(3)
+            }
+        }
         .contextMenu {
             Button {
                 DetailProgress.setWatched(episode.id, !watched)
@@ -745,10 +801,12 @@ struct Detail: View {
         }
     }
 
-    private func begin(_ episode: Episode, play: Bool = false, matching source: Source? = nil) {
+    private func begin(_ episode: Episode, play: Bool = false, download: Bool = false, matching source: Source? = nil) {
         guard !blocked else { return }
         guard episode.isAvailable else { unavailableEpisode = true; return }
         if isSeries { season = episode.season }
+        previewing = false
+        downloading = download
         selected = episode
         preferred = source
         groups = []
@@ -833,7 +891,7 @@ struct Detail: View {
         #endif
         if !isSeries && !Parental.enabled {
             episodes = [Episode(id: title.id, name: title.name, season: 0, number: 0)]
-            if openSources, let movie = episodes.first { begin(movie) }
+            if openSources, let movie = episodes.first { begin(movie, play: true) }
         }
         var haveInfo = false
         for manifest in providers {
@@ -860,7 +918,7 @@ struct Detail: View {
         if !isSeries {
             if episodes.isEmpty {
                 episodes = [Episode(id: title.id, name: title.name, season: 0, number: 0)]
-                if openSources, let movie = episodes.first { begin(movie) }
+                if openSources, let movie = episodes.first { begin(movie, play: true) }
             }
             return
         }
@@ -871,9 +929,9 @@ struct Detail: View {
         season = target?.season ?? suggested?.season ?? seasons.first ?? 1
         if openSources {
             if episodeID != nil {
-                if let target { begin(target) }
+                if let target { begin(target, play: true) }
                 else if !failed { unavailableEpisode = true }
-            } else if let target = suggested { begin(target) }
+            } else if let target = suggested { begin(target, play: true) }
         }
     }
 
@@ -906,6 +964,37 @@ struct Detail: View {
             guard !Task.isCancelled else { return }
             let matches = titles.filter { $0.id != title.id && $0.type == title.type }
             if !matches.isEmpty { related = Array(matches.prefix(18)); return }
+        }
+    }
+}
+
+private struct TitleCollections: View {
+    let title: Title
+    @ObservedObject private var store = CollectionStore.shared
+    @State private var viewing: MediaCollection?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            AddToCollectionMenu(title: title).frame(minHeight: 44)
+            ForEach(store.collections.filter { store.contains(title, in: $0.id) }) { collection in
+                Button { viewing = collection } label: {
+                    HStack {
+                        Text(collection.name).font(.headline)
+                        Image(systemName: "chevron.right").font(.caption)
+                    }.frame(minHeight: 44)
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 8) {
+                        ForEach(collection.items.compactMap(\.title).filter { $0.catalogIdentity != title.catalogIdentity }) { item in
+                            TitleLink(title: item) { PosterTile(url: item.poster, name: item.name).frame(width: 108) }
+                        }
+                    }
+                }
+            }
+        }
+        .newCollectionPrompt()
+        .sheet(item: $viewing) { collection in
+            NavigationStack { CollectionDetailView(collectionId: collection.id) }.presentationDragIndicator(.visible)
         }
     }
 }

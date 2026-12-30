@@ -31,9 +31,9 @@ struct AppShell: View {
         VStack(spacing: 0) {
             tabs
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if shell.tab != 1 { capsule }
+                    if shell.tab != 1 && shell.detailDepth == 0 { capsule }
                 }
-            if shell.tab == 1 { capsule }
+            if shell.tab == 1 && shell.detailDepth == 0 { capsule }
         }
         .environmentObject(shell)
         .environmentObject(tracker)
@@ -78,7 +78,7 @@ struct AppShell: View {
                 ForEach(labels.indices, id: \.self) { tab in item(tab) }
             }
             .padding(4)
-            .frame(maxWidth: 420)
+            .frame(maxWidth: 312)
             .modifier(NavigationSurface(opaque: opaque))
             .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.75))
             .padding(.horizontal, 16).padding(.vertical, 4)
@@ -96,7 +96,7 @@ struct AppShell: View {
         } label: {
             VStack(spacing: 4) {
                 if index == 3 {
-                    ViewerAvatar(viewer: viewers.active, size: 22)
+                    ViewerAvatar(viewer: viewers.active, size: 22).clipShape(Circle())
                         .overlay(Circle().strokeBorder(active ? .white : .clear))
                 } else {
                     Image(systemName: symbols[index] + (active && index < 2 ? ".fill" : ""))
@@ -111,10 +111,7 @@ struct AppShell: View {
             .frame(maxWidth: .infinity, minHeight: 50)
             .background {
                 if active {
-                    Capsule().fill(.white.opacity(0.1))
-                        .overlay(alignment: .bottom) {
-                            Capsule().fill(NetflixTheme.accent).frame(width: 20, height: 3)
-                        }
+                    Capsule().fill(.white.opacity(0.16))
                         .matchedGeometryEffect(id: "current", in: navigation)
                 }
             }
@@ -128,49 +125,121 @@ struct AppShell: View {
 private struct MyStremio: View {
     @EnvironmentObject private var viewers: ViewerDirectory
     @State private var profiles = false
-    @State private var settings = false
     @State private var discover = false
     @State private var downloads = false
     @State private var calendar = false
 
+    @EnvironmentObject private var profile: Profile
+    @ObservedObject private var manager = DownloadManager.shared
+    @State private var settings = false
+    @State private var library = false
+    @State private var liked = [Title]()
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Button { discover = true } label: {
-                    Image(systemName: "safari").frame(width: 44, height: 44)
-                }.accessibilityLabel("Discover")
-                Button { calendar = true } label: {
-                    Image(systemName: "calendar").frame(width: 44, height: 44)
-                }.accessibilityLabel("Release calendar")
-                Spacer(minLength: 0)
+            HStack(spacing: 4) {
                 Button { profiles = true } label: {
-                    HStack(spacing: 8) {
-                        ViewerAvatar(viewer: viewers.active, size: 32)
-                        Text(viewers.active.name).font(.headline).lineLimit(1)
+                    HStack(spacing: 6) {
+                        ViewerAvatar(viewer: viewers.active, size: 26).clipShape(Circle())
+                        Text(viewers.active.name).font(.title2.bold()).lineLimit(1)
                         Image(systemName: "chevron.down").font(.caption.bold())
                     }.frame(minHeight: 44)
                 }.accessibilityHint("Switch profile")
                 Spacer(minLength: 0)
                 Button { downloads = true } label: {
-                    Image(systemName: "arrow.down.circle").frame(width: 44, height: 44)
+                    Image(systemName: "arrow.down.to.line").frame(width: 44, height: 44)
                 }.accessibilityLabel("Downloads")
-                Button { settings = true } label: {
-                    Image(systemName: "gearshape").frame(width: 44, height: 44)
-                }.accessibilityLabel("Settings and add-ons")
-            }.padding(.horizontal, 12).font(.title3).buttonStyle(.plain)
-            LibraryView()
-        }
+                Button { calendar = true } label: {
+                    Image(systemName: "bell").frame(width: 44, height: 44)
+                }.accessibilityLabel("Notifications and calendar")
+            }.padding(.horizontal, 12).font(.title3)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    Button { downloads = true } label: {
+                        HStack(spacing: 14) {
+                            Image(systemName: "arrow.down.to.line").font(.title2)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Downloads").font(.headline)
+                                Text(manager.items.isEmpty ? "Series and films you download appear here." : "\(manager.items.count) saved or in progress")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }.padding().background(NetflixTheme.surface, in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    if !liked.isEmpty {
+                        Text("Series & Films You’ve Liked").font(CinemaType.shelf)
+                        shelf(liked)
+                    }
+                    Button { library = true } label: {
+                        HStack {
+                            Text("My List").font(CinemaType.shelf)
+                            Spacer()
+                            Text("See All").font(.footnote)
+                            Image(systemName: "chevron.right").font(.caption)
+                        }.frame(minHeight: 44).contentShape(Rectangle())
+                    }.accessibilityHint("Open the full library, favourites and watch history")
+                    if profile.library.isEmpty {
+                        Button { discover = true } label: {
+                            Label("Find series and films to add", systemImage: "plus").font(.subheadline)
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .background(NetflixTheme.input, in: Capsule())
+                        }
+                    } else {
+                        shelf(Array(profile.library.prefix(24)))
+                    }
+                    Divider()
+                    Button { settings = true } label: {
+                        Label("Settings and add-ons", systemImage: "gearshape").frame(minHeight: 44)
+                    }
+                    HStack {
+                        Button { discover = true } label: { Label("Discover", systemImage: "safari") }
+                        Spacer()
+                        RouteButton().frame(width: 44, height: 44).accessibilityLabel("AirPlay")
+                    }
+                }.padding(12)
+            }.refreshable { await profile.refresh() }
+        }.buttonStyle(.plain)
         .background(Color.black.ignoresSafeArea())
-        .sheet(isPresented: $downloads) {
-            NavigationStack {
-                DownloadsView().toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Close") { downloads = false } }
+        .onAppear { liked = LikedTitles.read() }
+        .onChange(of: shell.detailDepth) { if $0 == 0 { liked = LikedTitles.read() } }
+        .sheet(isPresented: $settings) { SettingsView().presentationDragIndicator(.visible) }
+        .sheet(isPresented: $library) { LibraryView().presentationDragIndicator(.visible) }
+        .sheet(isPresented: $downloads) { DownloadsSheet() }
+        .sheet(isPresented: $calendar) { NotificationsCalendarView() }
+        .sheet(isPresented: $profiles) { ViewerPicker() }
+        .sheet(isPresented: $discover) { DiscoverView().presentationDragIndicator(.visible) }
+    }
+
+    @EnvironmentObject private var shell: AppShellState
+
+    private func shelf(_ titles: [Title]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(spacing: 8) {
+                ForEach(titles, id: \.catalogIdentity) { title in
+                    TitleLink(title: title) { PosterTile(url: title.poster, name: title.name).frame(width: 106) }
                 }
             }
         }
-        .sheet(isPresented: $calendar) { NotificationsCalendarView(showCalendar: true) }
-        .sheet(isPresented: $profiles) { ViewerPicker() }
-        .sheet(isPresented: $settings) { SettingsView().presentationDragIndicator(.visible) }
-        .sheet(isPresented: $discover) { DiscoverView().presentationDragIndicator(.visible) }
+    }
+}
+
+// Retain a short profile-local index for the existing reactions. Never store
+// add-on URLs here, since those may include account-specific credentials.
+enum LikedTitles {
+    private static let key = "library.likedTitles"
+    static func read() -> [Title] {
+        (ViewerPrefs.current.array(forKey: key) as? [[String: String]] ?? []).compactMap(Title.init)
+    }
+    static func update(_ title: Title, liked: Bool) {
+        var entries = read().filter { $0.catalogIdentity != title.catalogIdentity }
+        if liked { entries.insert(title, at: 0) }
+        let values = entries.prefix(60).map { item -> [String: String] in
+            var row = ["id": item.id, "type": item.type, "name": item.name]
+            if CinemaCredit.supports(item.type, item.id) {
+                row["poster"] = "https://images.metahub.space/poster/medium/" + item.id + "/img"
+            }
+            return row
+        }
+        ViewerPrefs.current.set(values, forKey: key)
     }
 }
