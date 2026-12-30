@@ -172,6 +172,13 @@ struct CaptionTimeline {
 
     init(sorted cues: [Cue] = []) {
         self.cues = cues
+        // Most files have no overlaps. Avoid an interval tree and string
+        // allocation for these tracks, even when seeking backwards.
+        if zip(cues, cues.dropFirst()).allSatisfy({ $0.end <= $1.start }) {
+            leaves = 0
+            ends = []
+            return
+        }
         var size = 1
         while size < cues.count { size *= 2 }
         leaves = size
@@ -183,6 +190,15 @@ struct CaptionTimeline {
 
     func caption(at time: Double) -> String? {
         guard time.isFinite, time >= 0 else { return nil }
+        if leaves == 0 {
+            var lo = 0, hi = cues.count
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if cues[mid].start <= time { lo = mid + 1 } else { hi = mid }
+            }
+            guard lo > 0, time < cues[lo - 1].end else { return nil }
+            return cues[lo - 1].text
+        }
         var lines: [String] = []
         func collect(_ node: Int, _ start: Int, _ end: Int) {
             guard start < cues.count, cues[start].start <= time, ends[node] > time else { return }
