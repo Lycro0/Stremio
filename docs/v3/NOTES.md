@@ -10,7 +10,7 @@ Lycro’s independent build brings a redesigned Home, faster access to your libr
 
 ## Finding your next title
 
-- Browse the Windows spotlight with arrows, save titles and use the top navigation or Ctrl+F. The desktop now gives more of the window to posters and episode art.
+- Choose a language or skip setup, then sign in or continue as a guest. Browse the Windows spotlight with arrows, save titles and use the top navigation or Ctrl+F. The desktop now gives more of the window to posters and episode art.
 - On iPhone, switch between Home, Clips, Search and My Stremio. Browse the featured selection at your own pace. Search by IMDb title ID or link, find episodes by number or title and search Settings.
 - Continue Watching gives more context about the episode and remaining time. Clearing a desktop Discover search retains filters and works with an empty add-on list.
 - Browse with clearer profile and focus indicators. On iPhone, optional profile PINs live in Keychain. You can crop profile pictures and hide episode spoilers.
@@ -24,4 +24,4 @@ Lycro’s independent build brings a redesigned Home, faster access to your libr
 
 Availability of streams, captions, artwork, catalogues and account sync depends on your providers. Hardware decoding, HDR, external displays and audio routes vary by device. A Trakt catalogue alone does not establish that scrobbling is connected.
 
-[See the new iPhone screens and compare the desktop designs](https://github.com/Lycro0/Stremio/blob/d510b772780af0bc0500ac90468f8bd76c789f44/docs/v3/SCREENSHOTS.md)
+[See the new iPhone screens and compare the desktop designs](https://github.com/Lycro0/Stremio/blob/104c3ff8ac73b14727607b454202b207f654a79a/docs/v3/SCREENSHOTS.md)
