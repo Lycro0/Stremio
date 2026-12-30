@@ -22,3 +22,7 @@ The simple case returned the same byte count. The overlap case produced 13,222,6
 Use the same account snapshot, providers, power mode, display scale and local media. Separate cold launch from repeated warm runs. Log window appearance and first usable catalogue independently. Record peak memory across a ten-minute scroll, profile change and repeated player teardown. Use Instruments for SwiftUI hitches, Core Animation and memory, and Windows Performance Recorder or PresentMon for presentation intervals and CPU. Record percentile frame times and dropped frames at each refresh rate. Repeat with no network and with slow providers. Discard any trace containing account or signed URL data before sharing.
 
 Hosted launch metrics include software rendering and should only be compared with equivalent hosted runs. There is no matched hardware baseline for FPS, battery, decoder throughput, HDR or network startup.
+
+## Follow-up after the first run
+
+A non-overlapping track now avoids allocating the interval tree and returns the matching text directly after binary search. The same benchmark rerun against 2.0.3 measured 10.79 ms versus 17.87 ms for 100,000 simple lookups, about 40% less time. The overlap set still follows the complete index and measured 226.63 ms versus 104.19 ms for the former truncated output. These are medians from a second paired run on a shared host. Use the paired comparisons because host load varies.

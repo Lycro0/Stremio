@@ -23,3 +23,5 @@ Lycro’s independent build brings a redesigned Home, faster access to your libr
 - Removing a finished Windows transfer from the list keeps the file on disk.
 
 Availability of streams, captions, artwork, catalogues and account sync depends on your providers. Hardware decoding, HDR, external displays and audio routes vary by device. A Trakt catalogue alone does not establish that scrobbling is connected.
+
+[See the new iPhone screens and compare the desktop designs](https://github.com/Lycro0/Stremio/blob/d510b772780af0bc0500ac90468f8bd76c789f44/docs/v3/SCREENSHOTS.md)
