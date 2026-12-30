@@ -6,6 +6,7 @@ using System;
 using System.Runtime.InteropServices;
 public class DesktopCheck {
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr key, IntPtr flags);
@@ -90,6 +91,29 @@ try {
         if ($app.HasExited -or !$app.MainWindowHandle) { throw 'Window lost during fullscreen transitions' }
         Save-WindowFrame $app.MainWindowHandle $name
     }
+    # Only address the staged process. The first-run card is centered.
+    $hwnd = $app.MainWindowHandle
+    if (![DesktopCheck]::GetWindowRect($hwnd, [ref]$rect) -or
+        $rect.left -ne 0 -or $rect.top -ne 0 -or
+        $rect.right -ne [DesktopCheck]::GetSystemMetrics(0) -or
+        $rect.bottom -ne [DesktopCheck]::GetSystemMetrics(1)) {
+        throw 'F11 did not restore fullscreen'
+    }
+    $scale = [DesktopCheck]::GetDpiForWindow($hwnd) / 96.0
+    $x = [int]($rect.right / 2 - [Math]::Min(340 * $scale, $rect.right * 0.475) + 70 * $scale)
+    $y = [int]($rect.bottom / 2 + [Math]::Min(260 * $scale, $rect.bottom * 0.45) - 37 * $scale)
+    $position = [IntPtr](($y -shl 16) -bor $x)
+    foreach ($message in 0x200, 0x201, 0x202) {
+        $key = if ($message -eq 0x201) { 1 } else { 0 }
+        if (![DesktopCheck]::PostMessage($hwnd, $message, [IntPtr]$key, $position)) {
+            throw 'Unable to post setup input'
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    Start-Sleep -Seconds 2
+    $app.Refresh()
+    if ($app.HasExited -or !$app.MainWindowHandle) { throw 'Window lost during onboarding' }
+    Save-WindowFrame $app.MainWindowHandle 'after-setup'
 } finally {
     $log = "$env:LOCALAPPDATA/stremio-native/logs/stremio.log"
     if (Test-Path $log) { Get-Content $log -Tail 18 }

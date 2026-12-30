@@ -20,7 +20,7 @@ export component Checkbox inherits Rectangle {
     min-height: 2.5 * root.unit;
     background: transparent;
     accessible-role: checkbox;
-    accessible-label: root.label;
+    accessible-label: root.has-link ? root.label + " " + root.link-label : root.label;
     accessible-enabled: root.enabled;
     accessible-checkable: true;
     accessible-checked: root.checked;
@@ -83,7 +83,7 @@ export component Checkbox inherits Rectangle {
         Text {
             text: root.label;
             color: root.text-color;
-            opacity: 0.6;
+            opacity: 0.95;
             font-size: 0.9 * root.unit;
             vertical-alignment: center;
             overflow: elide;
@@ -93,12 +93,13 @@ export component Checkbox inherits Rectangle {
             width: link-text.preferred-width;
             height: parent.height;
             accessible-name: root.link-label;
-            focus-on-tab-navigation: false;
+            focus-on-tab-navigation: true;
             clicked => { root.link-clicked(); }
 
             link-text := Text {
                 text: root.link-label;
-                color: Theme.primary-accent;
+                color: Theme.primary-foreground;
+                font-weight: 700;
                 font-size: 0.9 * root.unit;
                 vertical-alignment: center;
             }

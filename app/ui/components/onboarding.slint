@@ -49,7 +49,7 @@ export component OnboardingModal inherits Rectangle {
     callback toggle-pause-on-minimize(bool);
 
     visible: root.open;
-    background: Theme.scrim;
+    background: @linear-gradient(135deg, #260609 0%, #070708 34%, #000 65%, #190407 100%);
     z: 2500;
 
     TouchArea {
@@ -63,28 +63,12 @@ export component OnboardingModal inherits Rectangle {
         width: min(680px, parent.width * 0.95);
         height: min(520px, parent.height * 0.9);
         border-radius: 20px;
-        background: Theme.modal-color;
+        background: @linear-gradient(165deg, #1b1617, #101011 48%, #0d0d0e);
         border-width: 1px;
-        border-color: Theme.card-border;
-        drop-shadow-blur: Theme.outer-glow-blur;
-        drop-shadow-color: Theme.outer-glow-color;
+        border-color: #ffffff18;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000080;
         TouchArea { } // Prevent click-through
-
-        // Auth-style Ambient Background Image & Gradient Overlay
-        Image {
-            width: parent.width;
-            height: parent.height;
-            source: @image-url("../assets/images/intro-background.png");
-            image-fit: cover;
-            opacity: 0.65;
-        }
-
-        Rectangle {
-            width: parent.width;
-            height: parent.height;
-            background: Theme.main-gradient;
-            opacity: 0.85;
-        }
 
         // Top Step Indicator Dots & Pills
         HorizontalLayout {
@@ -128,15 +112,15 @@ export component OnboardingModal inherits Rectangle {
             }
 
             Text {
-                text: @tr("Welcome to stremio");
+                text: @tr("Welcome to Stremio");
                 color: Theme.primary-foreground;
-                font-size: 24px;
+                font-size: 28px;
                 font-weight: 700;
                 horizontal-alignment: center;
             }
 
             Text {
-                text: @tr("Before we start");
+                text: @tr("Choose your language");
                 color: Theme.text-secondary;
                 font-size: 14px;
                 font-weight: 500;
@@ -146,8 +130,8 @@ export component OnboardingModal inherits Rectangle {
             // Centered Language Selection Container
             Rectangle {
                 x: (parent.width - self.width) / 2;
-                width: min(340px, parent.width * 0.85);
-                height: 220px;
+                width: min(380px, parent.width * 0.85);
+                height: 212px;
                 border-radius: 12px;
                 background: Theme.card-background;
                 border-width: 1px;
@@ -169,7 +153,9 @@ export component OnboardingModal inherits Rectangle {
                             width: parent.width - 12px;
                             height: 36px;
                             border-radius: 8px;
-                            background: root.selected-language-idx == idx ? Theme.primary-accent : (self.has-hover ? Theme.overlay-hover : transparent);
+                            accessible-name: lang;
+                            background: root.selected-language-idx == idx ? #ffffff : (self.has-hover ? Theme.overlay-hover : transparent);
+                            border-color: Theme.primary-accent;
                             clicked => {
                                 root.selected-language-idx = idx;
                                 root.language-changed(idx);
@@ -177,7 +163,7 @@ export component OnboardingModal inherits Rectangle {
 
                             Text {
                                 text: lang;
-                                color: Theme.primary-foreground;
+                                color: root.selected-language-idx == idx ? #101010 : Theme.primary-foreground;
                                 font-size: 14px;
                                 font-weight: root.selected-language-idx == idx ? 700 : 500;
                                 horizontal-alignment: center;
@@ -807,7 +793,8 @@ export component OnboardingModal inherits Rectangle {
 
             // Previous Button (Text Link)
             if (root.active-step > 0) : ButtonSurface {
-                width: 80px;
+                accessible-name: @tr("Previous");
+                width: 104px;
                 height: 36px;
                 clicked => { root.active-step -= 1; }
 
@@ -819,11 +806,24 @@ export component OnboardingModal inherits Rectangle {
                     vertical-alignment: center;
                 }
             }
-            if (root.active-step == 0) : Rectangle { width: 80px; } // Spacer
+            if (root.active-step == 0) : ButtonSurface {
+                width: 108px;
+                height: 38px;
+                accessible-name: @tr("Skip setup");
+                clicked => { root.skip(); }
+                Text {
+                    text: @tr("Skip setup");
+                    color: parent.has-hover ? Theme.primary-foreground : Theme.text-secondary;
+                    font-size: 14px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
 
             // Next / Get Started Primary Pill Button
             ButtonSurface {
-                width: root.active-step == 3 ? 130px : 100px;
+                accessible-name: root.active-step == 3 ? @tr("Get Started") : @tr("Next");
+                width: root.active-step == 3 ? 144px : 120px;
                 height: 38px;
                 border-radius: 19px;
                 background: Theme.primary-accent;

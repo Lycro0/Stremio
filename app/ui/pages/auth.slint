@@ -7,40 +7,41 @@ component BrandHeader inherits Rectangle {
     in property <length> unit: 16px;
     in property <bool> left-aligned: false;
 
-    height: 13.9 * root.unit;
+    height: 10 * root.unit;
     background: transparent;
 
     Text {
         width: parent.width;
+        y: 0px;
         height: 5 * root.unit;
         text: "STREMIO";
         font-size: 3.9 * root.unit;
         font-weight: 900;
-        color: #e80b21;
+        color: #e50914;
         horizontal-alignment: root.left-aligned ? left : center;
         vertical-alignment: center;
     }
 
     Text {
         x: 0px;
-        y: 8 * root.unit;
+        y: 5.2 * root.unit;
         width: parent.width;
         height: 3.6 * root.unit;
         text: @tr("WEBSITE_FREEDOM_TO_STREAM" => "Freedom to Stream");
         color: #ffffff;
-        font-size: 3 * root.unit;
+        font-size: 2 * root.unit;
         font-weight: 600;
         horizontal-alignment: root.left-aligned ? left : center;
     }
 
     Text {
         x: 0px;
-        y: 12.1 * root.unit;
+        y: 8.2 * root.unit;
         width: parent.width;
         height: 1.8 * root.unit;
         text: @tr("All the video content you enjoy in one place");
         color: #ffffff99;
-        font-size: 1.5 * root.unit;
+        font-size: 1.125 * root.unit;
         font-weight: 400;
         horizontal-alignment: root.left-aligned ? left : center;
     }
@@ -58,6 +59,7 @@ component FormSection inherits VerticalLayout {
     in property <bool> loading: false;
     in property <length> unit: 16px;
 
+    callback open-external-url(string);
     callback submit;
     callback forgot-password;
     callback edited;
@@ -135,8 +137,9 @@ component FormSection inherits VerticalLayout {
             unit: root.unit;
             checked <=> root.tos-accepted;
             text-color: #ffffffcc;
-            label: @tr("I have read and agree with the Stremio");
+            label: @tr("I agree to the");
             link-label: @tr("Terms and Conditions");
+            link-clicked => { root.open-external-url("https://www.stremio.com/tos"); }
             has-link: true;
             toggled(_checked) => { root.edited(); }
         }
@@ -145,8 +148,9 @@ component FormSection inherits VerticalLayout {
             unit: root.unit;
             checked <=> root.privacy-accepted;
             text-color: #ffffffcc;
-            label: @tr("I have read and agree with the Stremio");
+            label: @tr("I agree to the");
             link-label: @tr("PRIVACY_POLICY" => "Privacy Policy");
+            link-clicked => { root.open-external-url("https://www.stremio.com/privacy"); }
             has-link: true;
             toggled(_checked) => { root.edited(); }
         }
@@ -155,7 +159,7 @@ component FormSection inherits VerticalLayout {
             unit: root.unit;
             checked <=> root.marketing-accepted;
             text-color: #ffffffcc;
-            label: @tr("I agree to receive marketing communications from Stremio");
+            label: @tr("Send me marketing from Stremio");
             toggled(_checked) => { root.edited(); }
         }
     }
@@ -173,12 +177,10 @@ component FormSection inherits VerticalLayout {
         height: 4 * root.unit;
         label: root.register-mode ? @tr("Sign up") : @tr("Log in");
         enabled: !root.loading;
-        outlined: true;
-        surface-color: transparent;
-        hover-color: #ffffff;
+        surface-color: Theme.primary-accent;
+        hover-color: #bc0811;
         foreground-color: #ffffff;
-        hover-foreground-color: #000000;
-        outline-color: #ffffff40;
+        hover-foreground-color: #ffffff;
         clicked => { root.submit(); }
     }
 }
@@ -206,12 +208,12 @@ component OptionsSection inherits VerticalLayout {
         show-icon: true;
         icon: root.facebook-icon;
         icon-source: @image-url("../assets/images/icons/facebook.svg");
-        surface-color: Theme.facebook;
-        hover-color: transparent;
-        outline-color: Theme.facebook;
-        hover-outline-color: Theme.facebook;
+        surface-color: #ffffff1f;
+        hover-color: #ffffff;
+        outline-color: #ffffff40;
+        hover-outline-color: #ffffff40;
         foreground-color: #ffffff;
-        hover-foreground-color: Theme.facebook;
+        hover-foreground-color: #000000;
         clicked => { root.facebook-login(); }
     }
 
@@ -246,7 +248,7 @@ component OptionsSection inherits VerticalLayout {
         clicked => { root.toggle-mode(); }
     }
 
-    if (root.register-mode) : PillButton {
+    PillButton {
         unit: root.unit;
         height: 4 * root.unit;
         label: @tr("Guest login");
@@ -278,6 +280,7 @@ export component AuthPage inherits Rectangle {
     in-out property <bool> marketing-accepted: false;
     in-out property <bool> register-mode: false;
 
+    callback open-external-url(string);
     callback submit-login(string, string);
     callback submit-register(string, string, bool, bool, bool);
     callback facebook-login();
@@ -292,31 +295,22 @@ export component AuthPage inherits Rectangle {
     property <bool> reset-open: false;
     property <string> reset-email: "";
     property <string> reset-error: "";
-    property <bool> is-wide: root.width > 1000px;
+    property <bool> is-wide: root.width >= 880px;
     in property <length> unit: Theme.root-font-size;
     property <length> compact-height: root.register-mode ? 74 * root.unit : 60 * root.unit;
 
-    background: Theme.background;
-
-    Image {
-        width: parent.width;
-        height: parent.height;
-        // Pre-rasterized from intro-background.svg so FemtoVG never evaluates
-        // the 6rem Gaussian blur during hover, input, or layout frames.
-        source: @image-url("../assets/images/intro-background.png");
-        image-fit: cover;
-    }
+    background: @linear-gradient(135deg, #260609 0%, #070708 34%, #000 65%, #190407 100%);
 
     auth-scroll := Flickable {
         width: parent.width;
         height: parent.height;
         viewport-width: root.width;
-        viewport-height: root.is-wide ? root.height :
+        viewport-height: root.is-wide ? max(root.height, (root.register-mode ? 44 : 36) * root.unit) :
             (root.height > root.compact-height ? root.height : root.compact-height);
 
         if (root.is-wide) : VerticalLayout {
             width: root.width;
-            height: root.height;
+            height: auth-scroll.viewport-height;
             spacing: 0px;
             alignment: center;
 
@@ -324,7 +318,7 @@ export component AuthPage inherits Rectangle {
                 width: root.width;
                 unit: root.unit;
             }
-            Rectangle { height: 5 * root.unit; }
+            Rectangle { height: 3.25 * root.unit; }
 
             Rectangle {
                 width: root.width;
@@ -340,6 +334,7 @@ export component AuthPage inherits Rectangle {
                     FormSection {
                         width: 22 * root.unit;
                         unit: root.unit;
+                        open-external-url(url) => { root.open-external-url(url); }
                         email <=> root.email-text;
                         password <=> root.password-text;
                         confirm-password <=> root.confirm-password-text;
@@ -408,6 +403,7 @@ export component AuthPage inherits Rectangle {
             FormSection {
                 width: root.width <= 640px ? root.width - 3 * root.unit : 0.5 * (root.width - 3 * root.unit);
                 unit: root.unit;
+                open-external-url(url) => { root.open-external-url(url); }
                 email <=> root.email-text;
                 password <=> root.password-text;
                 confirm-password <=> root.confirm-password-text;
@@ -501,7 +497,7 @@ export component AuthPage inherits Rectangle {
                         height: 3.5 * root.unit;
                         label: @tr("BUTTON_SEND" => "Send");
                         surface-color: Theme.accent;
-                        hover-color: transparent;
+                        hover-color: #ffffff;
                         outline-color: Theme.accent;
                         hover-outline-color: Theme.accent;
                         foreground-color: Theme.text-primary;
@@ -552,7 +548,7 @@ export component AuthPage inherits Rectangle {
                     Image {
                         width: 5 * root.unit;
                         height: 5 * root.unit;
-                        source: @image-url("../assets/images/anonymous.png");
+                        source: @image-url("../assets/images/guest.svg");
                         image-fit: contain;
                         opacity: 0.8;
                     }
@@ -560,7 +556,7 @@ export component AuthPage inherits Rectangle {
                 Text {
                     text: @tr("AUTHENTICATING" => "Authenticating...");
                     color: Theme.text-primary;
-                    font-size: 1.5 * root.unit;
+                    font-size: 1.125 * root.unit;
                     horizontal-alignment: center;
                 }
                 Rectangle { height: root.unit; }

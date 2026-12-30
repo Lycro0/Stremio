@@ -451,7 +451,7 @@ export component MainWindow inherits Window {
     in-out property <image> avatar-image;
     in-out property <bool> has-avatar-image: false;
     in property <image> default-avatar-icon: @image-url("assets/images/default_avatar.png");
-    in property <image> anonymous-icon: @image-url("assets/images/anonymous.png");
+    in property <image> anonymous-icon: @image-url("assets/images/guest.svg");
     in-out property <bool> loading: false;
     in-out property <string> error-message: "";
 
@@ -1348,6 +1348,7 @@ export component MainWindow inherits Window {
                 height: 100%;
 
         if (root.show-auth-page) : AuthPage {
+            open-external-url(url) => { root.open-external-url(url); }
             width: 100%;
             height: 100%;
             unit: root.ui-unit;
