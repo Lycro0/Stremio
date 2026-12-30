@@ -588,20 +588,41 @@ pub(crate) fn adjacent_series_season(seasons: &[i32], current: i32, direction: i
     seasons.get(next_index).copied().unwrap_or(current)
 }
 
-fn episode_matches(query: &str, season: i32, episode: i32, released: &str, text: Option<(&str, &str)>) -> bool {
-    if query.is_empty() { return true; }
-    let number = if let Some((s, e)) = query.strip_prefix('s').and_then(|q| q.split_once('e')) {
-        if s.parse::<i32>() != Ok(season) { return false; }
-        e
-    } else {
-        query.strip_prefix('e').unwrap_or(query)
+fn episode_matches(
+    query: &str,
+    season: i32,
+    episode: i32,
+    released: &str,
+    text: Option<(&str, &str)>,
+) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    // The UI lowercases the query. Only consume complete numeric codes,
+    // otherwise words such as "secret" must reach the text matcher.
+    let number = |s: &str| {
+        if s.bytes().all(|b| b.is_ascii_digit()) {
+            s.parse::<i32>().ok()
+        } else {
+            None
+        }
     };
-    if number.len() <= 3 && let Ok(n) = number.parse::<i32>() {
+    if let Some((s, e)) = query.strip_prefix('s').and_then(|q| q.split_once('e'))
+        && let (Some(s), Some(e)) = (number(s), number(e))
+    {
+        return s == season && e == episode;
+    }
+    if let Some(n) = query.strip_prefix('e').and_then(number) {
+        return n == episode;
+    }
+    // Leave four-digit years available for air-date search.
+    if query.len() <= 3 && let Some(n) = number(query) {
         return n == episode;
     }
     released.to_lowercase().contains(query)
-        || text.is_some_and(|(title, synopsis)| title.to_lowercase().contains(query)
-            || synopsis.to_lowercase().contains(query))
+        || text.is_some_and(|(title, synopsis)| {
+            title.to_lowercase().contains(query) || synopsis.to_lowercase().contains(query)
+        })
 }
 
 #[test]
@@ -612,6 +633,17 @@ fn episode_search_never_matches_concealed_text() {
     assert!(episode_matches("e03", 1, 3, "", None));
     assert!(!episode_matches("secret", 1, 3, "", None));
     assert!(episode_matches("secret", 1, 3, "", Some(("Third", "A Secret"))));
+}
+
+#[test]
+fn episode_search_disambiguates_words_years_and_long_episode_numbers() {
+    for query in ["season", "shelter", "sleep", "eclipse"] {
+        assert!(episode_matches(query, 1, 2, "", Some(("Season Shelter Sleep Eclipse", ""))));
+    }
+    assert!(episode_matches("2026", 2, 3, "Dec 11, 2026", None));
+    assert!(episode_matches("e1001", 1, 1001, "", None));
+    assert!(episode_matches("s1e1001", 1, 1001, "", None));
+    assert!(!episode_matches("s1e1001", 1, 1, "", None));
 }
 
 fn preferred_series_season(seasons: &[i32], resumed_season: Option<i32>) -> Option<i32> {
