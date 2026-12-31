@@ -1,7 +1,7 @@
-name: Stremio 4.0.0 for Windows and iPhone
+name: Stremio 4.0.0 Windows validation
 on:
   push:
-    branches: [release/stremio-4.0.0]
+    branches: [validation/windows-4.0.0]
 permissions:
   contents: read
 env:
@@ -147,98 +147,3 @@ jobs:
             artifacts/*.exe
             artifacts/*.zip
 
-  iphone:
-    # arm64 macOS runners are capacity-constrained; Intel builds iOS arm64 fine.
-    runs-on: macos-26-intel
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: "1"
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - run: xcodebuild -version
-      - run: echo "IOS_BUILD_NUMBER=45" >> "$GITHUB_ENV"
-      - name: Stage and verify embedded runtime
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          curl -fLsS --retry 10 --retry-all-errors --retry-delay 10 --max-time 180 https://github.com/Lycro0/Stremio/releases/download/ios-preview-2-1/StremioOLED.ipa -o runtime.ipa
-          echo "6d2d432d5cb760ad12ae26beacf78cdc2f11b99668b8db54e83c9713bfd4d935  runtime.ipa" | shasum -a 256 -c -
-          framework="Payload/StremioOLED.app/Frameworks/discord_partner_sdk.framework"
-          unzip -oq runtime.ipa "$framework/*"
-          echo "DISCORD_IOS_FRAMEWORK=$RUNNER_TEMP/$framework" >> "$GITHUB_ENV"
-      - name: Build and test
-        run: |
-          set -o pipefail
-          bash ios/build.sh 2>&1 | tee "$RUNNER_TEMP/build.log" | grep -Ev '^    (/|cd |export )|^(SwiftCompile|SwiftDriver|CompileC|Copy|Process|Extract|Ld |Touch|Register|    cd )' || { tail -50 "$RUNNER_TEMP/build.log"; exit 1; }
-          grep -Ei 'warning:|error:|passed| PASS|BUILD SUCCEEDED' "$RUNNER_TEMP/build.log" || true
-      - name: Verify iPhone version and build
-        run: |
-          set -euo pipefail
-          plist=Payload/StremioOLED.app/Info.plist
-          test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "4.0.0"
-          test "$(plutil -extract CFBundleIdentifier raw "$plist")" = "net.lycro.stremiooled"
-          test "$(plutil -extract CFBundleVersion raw "$plist")" = "45"
-          mv stremio.ipa Stremio-4.0.0.ipa
-      - uses: actions/upload-artifact@v7
-        with:
-          name: iphone
-          path: Stremio-4.0.0.ipa
-          if-no-files-found: error
-
-  simulator:
-    name: iPhone Simulator
-    runs-on: macos-26-intel
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: "1"
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Build and launch on iOS Simulator
-        run: bash scripts/ios_simulator.sh
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: simulator-smoke
-          path: smoke/*
-          if-no-files-found: warn
-
-  candidate:
-    needs: [windows, iphone, simulator]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: windows-installer
-      - uses: actions/download-artifact@v8
-        with:
-          name: iphone
-      - name: Validate both unsigned builds without publishing
-        run: |
-          set -euo pipefail
-          exe=StremioSetup-v4.0.0-x64.exe
-          zip=stremio-native-v4.0.0-x86_64-pc-windows-msvc.zip
-          ipa=Stremio-4.0.0.ipa
-          test -s "$exe"
-          unzip -tq "$ipa"
-          python3 - "$ipa" <<'PY'
-          import plistlib, sys, zipfile
-          with zipfile.ZipFile(sys.argv[1]) as archive:
-              root = 'Payload/StremioOLED.app/'
-              info = plistlib.loads(archive.read(root + 'Info.plist'))
-              assert info['CFBundleIdentifier'] == 'net.lycro.stremiooled'
-              assert info['CFBundleShortVersionString'] == '4.0.0'
-              assert info['CFBundleVersion'] == '45'
-              assert archive.read(root + info['CFBundleExecutable'])[:8] == bytes.fromhex('cffaedfe0c000001')
-          PY
-          unzip -tq "$zip"
-          test "$(unzip -Z1 "$zip")" = "stremio-installer.exe"
-          unzip -p "$zip" stremio-installer.exe | cmp - "$exe"
-          sha256sum "$exe" "$zip" "$ipa" | tee SHA256SUMS.txt
-          sha256sum --check SHA256SUMS.txt
-      - uses: actions/upload-artifact@v7
-        with:
-          name: checksums
-          path: SHA256SUMS.txt
-          if-no-files-found: error
