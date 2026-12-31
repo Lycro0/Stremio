@@ -8,6 +8,7 @@ public class DesktopCheck {
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+    [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hwnd, int x, int y, int width, int height, bool repaint);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr key, IntPtr flags);
     public struct Rect { public int left, top, right, bottom; }
@@ -83,12 +84,38 @@ try {
     } | ConvertTo-Json | Tee-Object -FilePath smoke/launch.json
     Save-WindowFrame $app.MainWindowHandle 'startup'
     # Exercise fullscreen transitions without sending global keys to the runner.
-    foreach ($name in 'windowed', 'restored') {
+    $expected = $null
+    foreach ($name in 'windowed', 'first-fullscreen', 'remembered', 'restored') {
         $null = [DesktopCheck]::PostMessage($app.MainWindowHandle, 0x100, [IntPtr]0x7A, [IntPtr]1)
         $null = [DesktopCheck]::PostMessage($app.MainWindowHandle, 0x101, [IntPtr]0x7A, [IntPtr](-1073741823))
         Start-Sleep -Seconds 2
         $app.Refresh()
         if ($app.HasExited -or !$app.MainWindowHandle) { throw 'Window lost during fullscreen transitions' }
+        if (![DesktopCheck]::GetWindowRect($app.MainWindowHandle, [ref]$rect)) { throw 'Missing bounds' }
+        if ($name -eq 'windowed') {
+            $width = $rect.right - $rect.left
+            $height = $rect.bottom - $rect.top
+            if ($width -lt [DesktopCheck]::GetSystemMetrics(0) * 0.75) { throw 'Windowed width is too small' }
+            Save-WindowFrame $app.MainWindowHandle $name
+            # Let the native minimum apply on small virtual displays.
+            $resizeWidth = if ($width -gt 1100) { $width - 53 } else { $width }
+            $resizeHeight = if ($height -gt 680) { $height - 35 } else { $height }
+            if (![DesktopCheck]::MoveWindow($app.MainWindowHandle, 0, 0, $resizeWidth, $resizeHeight, $true)) {
+                throw 'Unable to resize staged window'
+            }
+            Start-Sleep -Seconds 1
+            if (![DesktopCheck]::GetWindowRect($app.MainWindowHandle, [ref]$rect)) { throw 'Missing resized bounds' }
+            $expected = @(($rect.right - $rect.left), ($rect.bottom - $rect.top))
+            continue
+        }
+        if ($name -eq 'remembered') {
+            $width = $rect.right - $rect.left
+            $height = $rect.bottom - $rect.top
+            Write-Host "Window size after fullscreen toggle ${width}x${height}, expected $expected"
+            if ([Math]::Abs($width - $expected[0]) -gt 2 -or [Math]::Abs($height - $expected[1]) -gt 2) {
+                throw 'Window size was lost across fullscreen'
+            }
+        }
         Save-WindowFrame $app.MainWindowHandle $name
     }
     # Only address the staged process. The first-run card is centered.

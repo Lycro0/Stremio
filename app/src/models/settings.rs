@@ -1003,29 +1003,12 @@ pub fn setup(
     ui.on_settings_change_interface_language({
         let runtime = runtime.clone();
         move |lang| {
-            let rt = runtime.clone();
             let lang = interface_language_code(lang.as_str());
             let locale = map_interface_language_to_locale(&lang);
             if let Err(error) = slint::select_bundled_translation(locale) {
                 tracing::error!(%error, %locale, "failed to select bundled translation on language change");
             }
-            tokio::spawn(async move {
-                let _ = crate::db::set_setting("interface_language", &lang).await;
-                let _ = crate::db::insert_log(
-                    "INFO",
-                    &format!("Interface language changed to: {}", lang),
-                )
-                .await;
-                let model = rt.model().expect("model read failed");
-                let mut settings = model.ctx.profile.settings.clone();
-                settings.interface_language = lang;
-                drop(model);
-
-                rt.dispatch(RuntimeAction {
-                    field: None,
-                    action: Action::Ctx(ActionCtx::UpdateSettings(settings)),
-                });
-            });
+            update_profile_settings(&runtime, |settings| settings.interface_language = lang);
         }
     });
 
@@ -1033,24 +1016,9 @@ pub fn setup(
     ui.on_settings_change_subtitles_language({
         let runtime = runtime.clone();
         move |lang| {
-            let rt = runtime.clone();
             let lang = language_code(lang.as_str());
-            tokio::spawn(async move {
-                let _ = crate::db::set_setting("subtitles_language", &lang).await;
-                let _ = crate::db::insert_log(
-                    "INFO",
-                    &format!("Subtitles language changed to: {}", lang),
-                )
-                .await;
-                let model = rt.model().expect("model read failed");
-                let mut settings = model.ctx.profile.settings.clone();
-                settings.subtitles_language = Some(lang);
-                drop(model);
-
-                rt.dispatch(RuntimeAction {
-                    field: None,
-                    action: Action::Ctx(ActionCtx::UpdateSettings(settings)),
-                });
+            update_profile_settings(&runtime, |settings| {
+                settings.subtitles_language = Some(lang)
             });
         }
     });
@@ -1198,30 +1166,22 @@ pub fn setup(
     });
     ui.on_settings_change_tidb_show_intro({
         move |value| {
-            let mut cfg = crate::config::load_config();
-            cfg.tidb_show_intro = value;
-            crate::config::save_config(&cfg);
+            crate::config::edit(|cfg| cfg.tidb_show_intro = value);
         }
     });
     ui.on_settings_change_tidb_show_recap({
         move |value| {
-            let mut cfg = crate::config::load_config();
-            cfg.tidb_show_recap = value;
-            crate::config::save_config(&cfg);
+            crate::config::edit(|cfg| cfg.tidb_show_recap = value);
         }
     });
     ui.on_settings_change_tidb_show_credits({
         move |value| {
-            let mut cfg = crate::config::load_config();
-            cfg.tidb_show_credits = value;
-            crate::config::save_config(&cfg);
+            crate::config::edit(|cfg| cfg.tidb_show_credits = value);
         }
     });
     ui.on_settings_change_tidb_show_preview({
         move |value| {
-            let mut cfg = crate::config::load_config();
-            cfg.tidb_show_preview = value;
-            crate::config::save_config(&cfg);
+            crate::config::edit(|cfg| cfg.tidb_show_preview = value);
         }
     });
     ui.on_settings_change_hide_spoilers({

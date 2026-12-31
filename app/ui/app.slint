@@ -2515,10 +2515,10 @@ export component MainWindow inherits Window {
                         change-binge-watching(val) => { settings-change-binge-watching(val); }
                         change-discord-rpc-enabled(val) => { settings-change-discord-rpc-enabled(val); }
                         change-tidb-api-key(val) => { settings-change-tidb-api-key(val); }
-                        change-tidb-show-intro(val) => { settings-change-tidb-show-intro(val); }
-                        change-tidb-show-recap(val) => { settings-change-tidb-show-recap(val); }
-                        change-tidb-show-credits(val) => { settings-change-tidb-show-credits(val); }
-                        change-tidb-show-preview(val) => { settings-change-tidb-show-preview(val); }
+                        change-tidb-show-intro(val) => { root.settings-tidb-show-intro = val; settings-change-tidb-show-intro(val); }
+                        change-tidb-show-recap(val) => { root.settings-tidb-show-recap = val; settings-change-tidb-show-recap(val); }
+                        change-tidb-show-credits(val) => { root.settings-tidb-show-credits = val; settings-change-tidb-show-credits(val); }
+                        change-tidb-show-preview(val) => { root.settings-tidb-show-preview = val; settings-change-tidb-show-preview(val); }
                         change-hide-spoilers(val) => { settings-change-hide-spoilers(val); }
                         change-gamepad-support(val) => { settings-change-gamepad-support(val); }
                         change-play-in-background(val) => { settings-change-play-in-background(val); }
