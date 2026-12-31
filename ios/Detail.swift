@@ -19,7 +19,6 @@ private struct DetailMeta {
     var directors = [String]()
     var writers = [String]()
     var certification = ""
-    var released = ""
     var trailers = [String]()
     var trailerID: String?
     var videos = [String: DetailVideo]()
@@ -69,7 +68,6 @@ private struct DetailMeta {
         writers = people("writer", "writers")
         certification = text("certification")
         if certification.isEmpty { certification = text("ageRating") }
-        released = (meta["released"] as? String).map { String($0.prefix(10)) } ?? ""
         let streams = meta["trailerStreams"] as? [API.Object] ?? []
         let raw = meta["trailers"] as? [API.Object] ?? []
         let ids = streams.compactMap { $0["ytId"] as? String } + raw.compactMap { $0["source"] as? String }
@@ -474,7 +472,8 @@ struct Detail: View {
         VStack(alignment: .leading, spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
-                    if !meta.releaseInfo.isEmpty { Text(meta.releaseInfo) }
+                    if let day = meta.ratings.premiere { Text(day) }
+                    else if !meta.releaseInfo.isEmpty { Text(meta.releaseInfo) }
                     if !meta.certification.isEmpty { FormatBadge(text: meta.certification) }
                     let count = seasons.filter { $0 > 0 }.count
                     if isSeries && count > 0 { Text(count == 1 ? "1 Season" : "\(count) Seasons") }

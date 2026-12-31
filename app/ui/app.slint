@@ -515,6 +515,7 @@ export component MainWindow inherits Window {
     in-out property <string> broadcast-info;
     callback option-changed(string, bool);
     in-out property <bool> random-home: true;
+    in-out property <bool> personalize-home: true;
     in-out property <bool> random-discover: true;
     in-out property <bool> rotate-home: true;
     in-out property <bool> banner-trailers: true;
@@ -534,6 +535,7 @@ export component MainWindow inherits Window {
     in-out property <string> spotlight-audience;
     in-out property <string> spotlight-community;
     in-out property <string> spotlight-more;
+    in-out property <bool> spotlight-anime;
     in-out property <string> spotlight-certificate;
     in-out property <string> spotlight-score;
     in-out property <string> spotlight-facts;
@@ -787,6 +789,7 @@ export component MainWindow inherits Window {
     in-out property <string> detail-live-score;
     in-out property <string> detail-live-description;
     in-out property <string> detail-rt-rating: "";
+    in-out property <string> detail-fans-rating: "";
     in-out property <string> detail-metacritic-rating: "";
     in-out property <string> detail-letterboxd-rating: "";
     in-out property <string> detail-anilist-rating: "";
@@ -2089,6 +2092,7 @@ export component MainWindow inherits Window {
                         spotlight-audience: root.extra-ratings ? root.spotlight-audience : "";
                         spotlight-community: root.extra-ratings ? root.spotlight-community : "";
                         spotlight-more: root.extra-ratings ? root.spotlight-more : "";
+                        spotlight-anime: root.spotlight-anime;
                         spotlight-certificate: root.extra-ratings ? root.spotlight-certificate : "";
                         spotlight-score: root.spotlight-score;
                         spotlight-genres: root.spotlight-genres;
@@ -2097,7 +2101,7 @@ export component MainWindow inherits Window {
                         open-network => { root.open-external-url(root.spotlight-network-url); }
                         spotlight-synopsis: root.home-synopsis ? root.spotlight-synopsis : "";
                         spotlight-can-save: root.spotlight-can-save;
-                        rotate-allowed: root.banner-visible && root.rotate-home;
+                        rotate-allowed: root.banner-visible && root.rotate-home && !root.hover-preview-active;
                         shuffled: root.random-home;
                         pool: root.spotlight-pool;
                         trailer-frame: root.hover-preview-frame;
@@ -2405,6 +2409,7 @@ export component MainWindow inherits Window {
                         tidb-show-preview: settings-tidb-show-preview;
                         option-changed(name, enabled) => { root.option-changed(name,enabled); }
                         random-home: root.random-home;
+                        personalize-home: root.personalize-home;
                         random-discover: root.random-discover;
                         rotate-home: root.rotate-home;
                         banner-trailers: root.banner-trailers;
@@ -2770,7 +2775,8 @@ export component MainWindow inherits Window {
                     || root.debug-preview-state == "movie-filter") ? "166 min" : detail-runtime;
             rating: root.debug-preview-enabled && root.debug-preview-page == 7 ? "8.5"
                 : detail-rating != "" ? detail-rating : detail-live-score;
-            rt-rating: root.debug-preview-enabled && root.debug-preview-page == 7 ? "92%" : detail-rt-rating;
+            rt-rating: root.debug-preview-enabled && root.debug-preview-page == 7 ? "92" : detail-rt-rating;
+            fans-rating: detail-fans-rating;
             metacritic-rating: root.debug-preview-enabled && root.debug-preview-page == 7 ? "90" : detail-metacritic-rating;
             letterboxd-rating: root.debug-preview-enabled && root.debug-preview-page == 7 ? "4.5" : detail-letterboxd-rating;
             anilist-rating: root.debug-preview-enabled && root.debug-preview-page == 7 ? "87%" : detail-anilist-rating;

@@ -195,7 +195,7 @@ pub fn spotlight(ui: &MainWindow, kind: &str, id: &str) {
                 let (score, tagline) = media_integrations::reviews::community(number, series).await;
                 let _ = weak.upgrade_in_event_loop(move |ui| {
                     if ui.get_extra_ratings() && ui.get_feature_id().as_str() == expected.as_str() {
-                        ui.set_spotlight_community(score.into());
+                        ui.set_spotlight_community(score.trim_start_matches("TMDB").trim().into());
                         if ui.get_spotlight_tagline().is_empty() {
                             ui.set_spotlight_tagline(tagline.into());
                         }

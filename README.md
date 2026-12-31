@@ -2,7 +2,7 @@
 
 Independent Windows x64 and iPhone builds by Lycro0. Distributed under GPL-3.0.
 
-[Download the latest stable release](https://github.com/Lycro0/Stremio/releases/latest) | [Build status](https://github.com/Lycro0/Stremio/actions/workflows/release-410.yml)
+[Download the latest stable release](https://github.com/Lycro0/Stremio/releases/latest) | [Build status](https://github.com/Lycro0/Stremio/actions/workflows/release-420.yml)
 
 Run the unsigned StremioSetup EXE to update the existing Stremio Native installation. It shares the same Windows profile and app directory. Requires x64 with AVX2. Choose **OLED Red** in the theme editor if you previously customized your theme.
 
@@ -24,11 +24,11 @@ Enhanced title details use Cinemeta Live, TMDB images and [TVmaze](https://www.t
 
 See [iPhone browsing and ratings](docs/v3/IPHONE-BROWSING.md) for the new screens, trailer controls and optional ratings providers.
 
-The unsigned IPA is for sideloading on iOS 16 and later. Retain your signing identity and bundle identifier when upgrading. Build on macOS with Xcode using `bash ios/build.sh`. See the [4.1.0 notes](docs/v4/NOTES-4.1.0.md), [architecture](docs/v3/ARCHITECTURE.md) and [release process](docs/v4/RELEASE-4.1.0.md).
+The unsigned IPA is for sideloading on iOS 16 and later. Retain your signing identity and bundle identifier when upgrading. Build on macOS with Xcode using `bash ios/build.sh`. See the [4.2.0 notes](docs/v4/NOTES-4.2.0.md), [architecture](docs/v3/ARCHITECTURE.md) and [release process](docs/v4/RELEASE-4.2.0.md).
 
 ## Building on Windows
 
-Use the pinned Rust toolchain, Visual Studio 2022 C++ tools, Windows SDK, libclang 22.1.8 and Inno Setup 6. Clone with submodules. Follow the [Windows workflow](.github/workflows/release-410.yml) for vcpkg flags and the release environment. Run `setup\create_setup.cmd` to package the application.
+Use the pinned Rust toolchain, Visual Studio 2022 C++ tools, Windows SDK, libclang 22.1.8 and Inno Setup 6. Clone with submodules. Follow the [Windows workflow](.github/workflows/release-420.yml) for vcpkg flags and the release environment. Run `setup\create_setup.cmd` to package the application.
 
 ## License
 

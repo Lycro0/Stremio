@@ -64,6 +64,7 @@ pub fn fetch_and_project(
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(ui) = weak_init.upgrade() {
             ui.set_detail_rt_rating("".into());
+            ui.set_detail_fans_rating("".into());
             ui.set_detail_metacritic_rating("".into());
             ui.set_detail_letterboxd_rating("".into());
             ui.set_detail_anilist_rating("".into());
@@ -151,7 +152,9 @@ fn project_if_current(ui_weak: &slint::Weak<MainWindow>, target_id: &str, rating
         if let Some(ui) = weak.upgrade()
             && ui.get_extra_ratings()
         {
-            ui.set_detail_rt_rating(rt.into());
+            let (critics, fans) = rt.split_once('|').unwrap_or_default();
+            ui.set_detail_rt_rating(critics.into());
+            ui.set_detail_fans_rating(fans.into());
             ui.set_detail_metacritic_rating(mc.into());
             ui.set_detail_letterboxd_rating(lb.into());
             ui.set_detail_anilist_rating(ani.into());
@@ -200,10 +203,10 @@ pub fn billboard(ui: &MainWindow, title: String, year: String, series: bool, ani
             }
             if show && ui.get_extra_ratings() {
                 if let Some(value) = data.critics {
-                    ui.set_spotlight_critics(format!("RT  {value}").into());
+                    ui.set_spotlight_critics(value.trim_end_matches('%').into());
                 }
                 if let Some(value) = data.audience {
-                    ui.set_spotlight_audience(format!("Fans  {value}").into());
+                    ui.set_spotlight_audience(value.trim_end_matches('%').into());
                 }
                 ui.set_spotlight_certificate(data.certificate.unwrap_or_default().into());
             }
@@ -217,17 +220,14 @@ pub fn billboard(ui: &MainWindow, title: String, year: String, series: bool, ani
     let title = name;
     tokio::spawn(async move {
         let score = if anime {
-            fetch_anilist_rating(&title)
-                .await
-                .map(|s| format!("AniList  {s}"))
+            fetch_anilist_rating(&title).await
         } else {
-            fetch_metacritic_rating(&title, series)
-                .await
-                .map(|s| format!("MC  {s}"))
+            fetch_metacritic_rating(&title, series).await
         };
         if let Some(score) = score {
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 if ui.get_extra_ratings() && ui.get_feature_id().as_str() == key.as_str() {
+                    ui.set_spotlight_anime(anime);
                     ui.set_spotlight_more(score.into());
                 }
             });
@@ -334,14 +334,17 @@ async fn fetch_rotten_tomatoes_rating(
     is_tv: bool,
 ) -> Option<String> {
     let info = media_integrations::reviews::lookup(title, year?, is_tv).await;
-    let mut parts = vec![];
-    if let Some(rating) = info.critics {
-        parts.push(format!("Critics {rating}"));
-    }
-    if let Some(rating) = info.audience {
-        parts.push(format!("Audience {rating}"));
-    }
-    (!parts.is_empty()).then(|| parts.join("   "))
+    let critics = info
+        .critics
+        .as_deref()
+        .unwrap_or_default()
+        .trim_end_matches('%');
+    let fans = info
+        .audience
+        .as_deref()
+        .unwrap_or_default()
+        .trim_end_matches('%');
+    (!critics.is_empty() || !fans.is_empty()).then(|| format!("{critics}|{fans}"))
 }
 
 // -----------------------------------------------------------------------------

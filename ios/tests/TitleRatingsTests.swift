@@ -32,6 +32,12 @@ import Foundation
         for bad in [true, "N/A", "10/5", -1, Double.nan, Double.infinity, 11, "1/10/10"] as [Any] {
             precondition(TitleRatings.addon(["imdbRating": bad]).scores.isEmpty)
         }
+        let day = TitleRatings.releaseDay(["released": "2024-02-29T00:00:00.000Z"])
+        precondition(day != nil && day == TitleRatings.releaseDay(["Released": "29 Feb 2024"]))
+        precondition(TitleRatings.releaseDay(["releaseInfo": "2024–2026"]) == nil)
+        precondition(TitleRatings.releaseDay(["released": "2023-02-29"]) == nil)
+        precondition(TitleRatings.Source.tomatoes.icon(for: "60%") == "critics-positive")
+        precondition(TitleRatings.Source.audience.icon(for: "59%") == "audience-negative")
         print("Title ratings tests passed")
     }
 }

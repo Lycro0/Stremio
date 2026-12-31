@@ -1,0 +1,38 @@
+import Foundation
+
+@main enum HomeRotationTests {
+    static func main() {
+        var random = SystemRandomNumberGenerator()
+        for trial in 1...50 {
+            let count = Int.random(in: 2...300, using: &random)
+            let size = Int.random(in: 1...10, using: &random)
+            let ids = (0..<count).map(String.init)
+            var rows = [[String]](repeating: [], count: size)
+            for id in ids + ids.shuffled().prefix(count / 2) {
+                rows[Int.random(in: 0..<size)].append(id)
+            }
+            let seen = Set(ids.shuffled().prefix(Int.random(in: 0...count)))
+            let result = HomeRotation.order(rows: rows, known: seen, personalized: trial % 2 == 0, rank: { $0.hashValue })
+            precondition(Set(result) == Set(ids).subtracting(seen) && Set(result).count == result.count)
+            let i = Int.random(in: 0..<count)
+            let next = HomeRotation.window(index: i, total: count)
+            precondition(next.first == i && next[1] == (i + 1) % count && next.count <= 4)
+            var clock = PreviewClock()
+            let delay = Int.random(in: 0...18)
+            for _ in 0..<delay { precondition(!clock.tick(position: 0, seconds: 0.25)) }
+            for t in 1...80 {
+                precondition(clock.tick(position: Double(t) / 4, seconds: 0.25) == (t == 80))
+            }
+            print("Home case \(trial) passed (\(count) titles, \(size) lists, \(seen.count) known, \(delay) buffering ticks)")
+        }
+        let rows = [["seen","saved","4","5","6"], ["1","2","3"]]
+        let weighted = HomeRotation.order(rows: rows, known: ["seen","saved"], personalized: true, rank: { Int($0)! })
+        precondition(weighted == ["1","4","5","6","2","3"])
+        var clock = PreviewClock()
+        for t in 1...80 { precondition(clock.tick(position: nil, seconds: 0.25) == (t == 80)) }
+        var frozen = PreviewClock()
+        for t in 1...80 { precondition(frozen.tick(position: .nan, seconds: 0.25) == (t == 80)) }
+        precondition(HomeRotation.window(index: 0, total: 0).isEmpty)
+        print("50 randomized Home cases and rotation regressions passed")
+    }
+}

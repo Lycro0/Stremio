@@ -10084,7 +10084,7 @@ dependencies = [
 
 [[package]]
 name = "stremio-native"
-version = "4.1.0"
+version = "4.2.0"
 dependencies = [
  "anyhow",
  "arboard",

@@ -218,6 +218,7 @@ export component SettingsPage inherits Rectangle {
     in-out property <bool> tidb-show-preview: true;
     callback option-changed(string,bool);
     in property <bool> random-home;
+    in property <bool> personalize-home;
     in property <bool> random-discover;
     in property <bool> rotate-home;
     in property <bool> banner-trailers;
@@ -800,6 +801,16 @@ export component SettingsPage inherits Rectangle {
                     }
                     SettingsOption {
                         unit: root.unit;
+                        label: @tr("Personalize featured titles");
+                        description: @tr("When shuffling, favor catalogues containing titles you watch or save. Matching stays on this device.");
+                        ToggleSwitch {
+                            unit: root.unit; accessible-name: @tr("Personalize featured titles");
+                            checked: root.personalize-home;
+                            toggled => { root.option-changed("personalize_home",self.checked); }
+                        }
+                    }
+                    SettingsOption {
+                        unit: root.unit;
                         label: @tr("Shuffle Discover");
                         description: @tr("Mix new titles within each catalogue. Turn off to see the original order and include library titles.");
                         ToggleSwitch {
@@ -811,7 +822,7 @@ export component SettingsPage inherits Rectangle {
                     SettingsOption {
                         unit: root.unit;
                         label: @tr("Rotate the Home banner");
-                        description: @tr("Advance through featured titles automatically. The arrows always work.");
+                        description: @tr("Show each preview for at least 20 seconds. The arrows always work.");
                         ToggleSwitch {
                             unit: root.unit; accessible-name: @tr("Rotate the Home banner");
                             checked: root.rotate-home;

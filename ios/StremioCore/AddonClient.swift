@@ -71,7 +71,7 @@ enum CatalogPreviews {
         return cache
     }()
     private static let fields: Set<String> = [
-        "type", "id", "name", "poster", "background", "logo", "year", "releaseInfo", "runtime",
+        "type", "id", "name", "poster", "background", "logo", "year", "releaseInfo", "released", "first_air_date", "release_date", "runtime",
         "tagline", "genres", "genre", "description", "trailerStreams", "trailers", "trailer", "ageRating",
         "certification", "moviedb_id", "imdbRating", "ratings", "country", "status", "language", "awards"
     ]

@@ -952,22 +952,18 @@ pub fn sync(
     };
     let detail_title = meta_item.preview.name.as_str();
     let detail_description = meta_item.preview.description.as_deref().unwrap_or_default();
-    let detail_released_date = meta_item
-        .preview
-        .release_info
-        .as_deref()
-        .map(|s| match s.split_once(['–', '-']) {
-            Some((first, last)) if first.trim() == last.trim() => first.trim(),
-            _ => s,
-        })
-        .map(Cow::Borrowed)
-        .or_else(|| {
-            meta_item
-                .preview
-                .released
-                .map(|date| Cow::Owned(date.format("%Y").to_string()))
-        })
-        .unwrap_or(Cow::Borrowed(""));
+    let detail_released_date: Cow<'_, str> = if let Some(date) = meta_item.preview.released {
+        Cow::Owned(date.format("%B %-d, %Y").to_string())
+    } else {
+        let raw = meta_item.preview.release_info.as_deref().unwrap_or_default();
+        match chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+            Ok(date) => Cow::Owned(date.format("%B %-d, %Y").to_string()),
+            Err(_) => Cow::Borrowed(match raw.split_once(['–', '-']) {
+                Some((first, last)) if first.trim() == last.trim() => first.trim(),
+                _ => raw,
+            }),
+        }
+    };
     let detail_runtime = meta_item.preview.runtime.as_deref().unwrap_or_default();
     let detail_rating = meta_item
         .preview

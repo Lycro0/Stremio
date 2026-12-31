@@ -12,6 +12,8 @@ fi
 work="$RUNNER_TEMP/simulator"
 mkdir -p "$work"
 cp -R ios "$work/"
+mkdir -p "$work/app/ui/assets/images"
+cp -R app/ui/assets/images/ratings "$work/app/ui/assets/images/"
 sed -e 's/SUPPORTED_PLATFORMS: iphoneos/SUPPORTED_PLATFORMS: iphonesimulator/' \
     -e 's/SDKROOT: iphoneos/SDKROOT: iphonesimulator/' \
     -e "s/ARCHS: arm64/ARCHS: $(uname -m)/" ios/project.yml > "$work/ios/project.yml"

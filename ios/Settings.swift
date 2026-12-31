@@ -15,6 +15,7 @@ struct SettingsView: View {
     @AppStorage("clips.fill") private var fill = false
     @AppStorage("clips.loop") private var loop = true
     @AppStorage("preview.disableIndex") private var disableIndex = false
+    @AppStorage("home.personalize") private var personalize = true
     @AppStorage("home.shuffle") private var shuffleHome = true
     @AppStorage("home.autoplay") private var homeAutoplay = true
     @AppStorage("home.rotate") private var rotate = true
@@ -85,6 +86,7 @@ struct SettingsView: View {
                     hideServers = false
                     hideSpoilers = false
                     portraits = true
+                    personalize = true
                     shuffleHome = true
                     shuffleDiscover = true
                     homeAutoplay = true
@@ -183,6 +185,9 @@ struct SettingsView: View {
         if matches(GroupName.browsing.rawValue) {
             Section {
                 Toggle("Shuffle unseen Home features", isOn: $shuffleHome)
+                if shuffleHome {
+                    Toggle("Favor lists with titles you watch or save", isOn: $personalize)
+                }
                 Toggle("Shuffle unseen Discover titles", isOn: $shuffleDiscover)
                 Toggle("Play muted Home trailers", isOn: $homeAutoplay)
                 Toggle("Preload the next Home trailer", isOn: $warmNext)

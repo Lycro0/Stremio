@@ -326,7 +326,8 @@ struct HomeView: View {
     @State private var activity = false
     @State private var ambient = Color.black
     @State private var scrollStep = 0
-    @State private var collapsed = false
+    @State private var heroItems = [Title]()
+    @AppStorage("home.personalize") private var personalize = true
     @State private var gutter: CGFloat = 12
     @State private var tileWidth: CGFloat = 102
     @State private var filtered = [HomeRow]()
@@ -350,20 +351,12 @@ struct HomeView: View {
             .navigationDestination(for: HomePlay.self) { Detail(title: $0.title, openSources: $0.open, episodeID: $0.targetID) }
             .navigationDestination(for: Title.self) { Detail(title: $0) }
             .navigationDestination(for: HomeSeeAll.self) { HomeCatalogGrid(target: $0) }
-            .refreshable {
-                seed = Int.random(in: 0..<Int.max)
-                if !DemoCatalog.enabled { await profile.refresh() }
-                await reload()
-                refreshGenre += 1
-            }
-            .task(id: heroItems.map(\.catalogIdentity) + [String(disableIndex)]) { await loadHeroMeta() }
+            .task(id: heroInputs) { rebuildFeatures() }
+            .task(id: upcoming.map(\.catalogIdentity) + [String(disableIndex)]) { await loadHeroMeta() }
             .onChange(of: profile.library) { titles in
                 if !DemoCatalog.enabled { saved = Set(titles.map(\.id)) }
             }
             .task(id: installationKey) { await reload() }
-            .onChange(of: selection) { _ in
-                heroIndex = 0
-            }
             .onAppear {
                 #if targetEnvironment(simulator)
                 if ProcessInfo.processInfo.arguments.contains("-StremioDetails"), path.isEmpty,
@@ -395,8 +388,6 @@ struct HomeView: View {
                         .onGeometryChange(for: Int.self) { geo in
                             Int(-geo.frame(in: .named("feed")).minY / 16)
                         } action: { step in
-                            if step > scrollStep && step > 4 { collapsed = true }
-                            if step < scrollStep || step < 2 { collapsed = false }
                             scrollStep = step
                         }
                     LazyVStack(alignment: .leading, spacing: CinemaLayout.shelfGap) {
@@ -410,17 +401,21 @@ struct HomeView: View {
                     }.padding(.bottom, 36)
                 }
             }
+            .refreshable {
+                seed = Int.random(in: 0..<Int.max)
+                if !DemoCatalog.enabled { await profile.refresh() }
+                await reload()
+                refreshGenre += 1
+            }
             .coordinateSpace(name: "feed")
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                 gutter = CinemaLayout.gutter(width)
                 tileWidth = min(124, max(82, (width - gutter - 24) / 3.65))
             }
             .onChange(of: selection) { _ in
-                collapsed = false
                 proxy.scrollTo("top", anchor: .top)
             }
             .onChange(of: genre) { _ in
-                collapsed = false
                 proxy.scrollTo("top", anchor: .top)
             }
             .onChange(of: shell.homeReset) { _ in
@@ -428,7 +423,6 @@ struct HomeView: View {
                 genre = nil
                 selection = "All"
                 heroIndex = 0
-                collapsed = false
                 DispatchQueue.main.async {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.32)) { proxy.scrollTo("top", anchor: .top) }
                 }
@@ -443,7 +437,9 @@ struct HomeView: View {
         .overlay(alignment: .top) {
             VStack(spacing: 2) {
                 homeBar
-                if !collapsed { categories.transition(.move(edge: .top).combined(with: .opacity)) }
+                // Keep refresh scoped to the vertical feed. A diagonal swipe on
+                // this strip must never install or pull a UIRefreshControl.
+                categories.frame(height: 44)
             }
             .background {
                 if opaque {
@@ -453,7 +449,6 @@ struct HomeView: View {
                         .opacity(min(1, Double(max(0, scrollStep)) / 5)).ignoresSafeArea(edges: .top)
                 }
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: collapsed)
         }
         .overlay {
             if pickingGenre {
@@ -485,7 +480,7 @@ struct HomeView: View {
         await Browse.load(jobs, fetch: { row -> [Title]? in
             let request = CatalogRequest(manifest: row.manifest, catalog: row.catalog, genre: genre)
             guard let titles = try? await StremioServices.client.titles(request) else { return nil }
-            return Array(titles.prefix(20))
+            return Array(titles.prefix(100))
         }, receive: { row, titles in
             guard self.genre == genre, let index = filtered.firstIndex(where: { $0.id == row.id }) else { return }
             filtered[index].titles = titles ?? []
@@ -582,7 +577,7 @@ struct HomeView: View {
                 }
                 chip("Edit Home", active: false) { genre = nil; editing = true }
             }.padding(.horizontal, gutter)
-        }.dynamicTypeSize(...DynamicTypeSize.large)
+        }.frame(height: 44).clipped().dynamicTypeSize(...DynamicTypeSize.large)
     }
 
     private func matches(_ title: Title) -> Bool {
@@ -665,27 +660,62 @@ struct HomeView: View {
 
     // MARK: Hero
 
-    private var heroItems: [Title] {
-        #if targetEnvironment(simulator)
-        if let sample = AppShellState.previewSample { return [sample] }
-        #endif
+    private struct FeatureInputs: Equatable {
+        let rows: [[Title]]
+        let known: Set<String>
+        let seed: Int
+        let shuffle, personalize: Bool
+    }
+
+    private var heroInputs: FeatureInputs {
         let hidden = Set(layout.hidden)
-        var seen = Set<String>()
-        var choices = [(Int, Title)]()
-        let shuffle = shuffleHome && !DemoCatalog.enabled
-        for row in currentRows where !hidden.contains(row.id) && matchesRow(row) && row.loaded {
-            for title in row.titles.prefix(60) where matches(title) {
-                if shuffle && (saved.contains(title.id) || viewed.contains(title.id)) { continue }
-                guard seen.insert(title.catalogIdentity).inserted else { continue }
+        let sources = currentRows.filter { $0.loaded && !hidden.contains($0.id) && matchesRow($0) }
+        return FeatureInputs(rows: sources.map { $0.titles.filter(matches) },
+                             known: saved.union(viewed), seed: seed,
+                             shuffle: shuffleHome && !DemoCatalog.enabled, personalize: personalize)
+    }
+
+    @MainActor private func rebuildFeatures(restart: Bool = false) {
+        #if targetEnvironment(simulator)
+        if let sample = AppShellState.previewSample { heroItems = [sample]; return }
+        #endif
+        let input = heroInputs
+        let rows = input.rows.filter { !$0.isEmpty }
+        let all = rows.flatMap { $0 }
+        let byID = Dictionary(all.map { ($0.catalogIdentity, $0) }, uniquingKeysWith: { first, _ in first })
+        let current = heroItems.indices.contains(heroIndex) ? heroItems[heroIndex] : nil
+        var picks: [Title]
+        if input.shuffle {
+            let known = Set(all.lazy.filter { input.known.contains($0.id) }.map(\.catalogIdentity))
+            let ids = HomeRotation.order(rows: rows.map { $0.map(\.catalogIdentity) },
+                                         known: known, personalized: input.personalize) { key in
                 var hash = Hasher()
-                hash.combine(seed)
-                hash.combine(title.catalogIdentity)
-                choices.append((hash.finalize(), title))
+                hash.combine(input.seed)
+                hash.combine(key)
+                return hash.finalize()
             }
-            if !shuffle && !choices.isEmpty { break }
+            picks = ids.compactMap { byID[$0] }
+        } else {
+            var seen = Set<String>()
+            picks = all.filter { seen.insert($0.catalogIdentity).inserted }
         }
-        if shuffle { choices.sort { $0.0 < $1.0 } }
-        return choices.prefix(5).map { $0.1 }
+        // Keep the selected page and back history stable as slower lists arrive.
+        if !restart, let current, byID[current.catalogIdentity] != nil {
+            let prefix = heroItems.prefix(heroIndex + 1).filter {
+                byID[$0.catalogIdentity] != nil && ($0 == current || !input.shuffle || !input.known.contains($0.id))
+            }
+            let held = Set(prefix.map(\.catalogIdentity))
+            picks = Array(prefix) + picks.filter { !held.contains($0.catalogIdentity) }
+            heroIndex = prefix.count - 1
+        } else {
+            if restart, picks.count > 1, picks.first == current { picks.swapAt(0, 1) }
+            heroIndex = 0
+        }
+        heroItems = picks
+    }
+
+    private var upcoming: [Title] {
+        HomeRotation.window(index: heroIndex, total: heroItems.count).map { heroItems[$0] }
     }
 
     private var heroActive: Bool {
@@ -708,17 +738,39 @@ struct HomeView: View {
         trailers.configure(current: current, next: next, playing: current != nil, muted: heroMuted)
     }
 
-    private func choosePlayable() {
-        guard heroActive, autoplay, rotate, trailer(heroIndex) == nil,
-              let first = heroItems.indices.first(where: { trailer($0) != nil }) else { return }
-        heroIndex = first
+    private struct RotationKey: Equatable {
+        let id: String
+        let url: URL?
+        let enabled: Bool
+    }
+
+    @MainActor private func rotateFeature(_ key: RotationKey) async {
+        guard key.enabled else { return }
+        var clock = PreviewClock()
+        while !Task.isCancelled {
+            do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+            guard !Task.isCancelled, heroActive, rotate, heroItems.count > 1,
+                  heroItems.indices.contains(heroIndex), heroItems[heroIndex].catalogIdentity == key.id,
+                  trailer(heroIndex) == key.url else { return }
+            let position = key.url.map { trailers.players[$0]?.currentTime().seconds ?? 0 }
+            if clock.tick(position: position, seconds: 0.25) {
+                if heroIndex + 1 == heroItems.count {
+                    seed = Int.random(in: 0..<Int.max)
+                    rebuildFeatures(restart: true)
+                } else {
+                    withAnimation { heroIndex += 1 }
+                }
+                return
+            }
+        }
     }
 
     private var heroCarousel: some View {
         let items = heroItems
         let current = trailer(heroIndex)
         let next = warmNext ? trailer((heroIndex + 1) % max(1, items.count)) : nil
-        let ready = items.map { heroMeta[$0.catalogIdentity]?.preview.direct }
+        let key = RotationKey(id: items.indices.contains(heroIndex) ? items[heroIndex].catalogIdentity : "",
+                              url: current, enabled: heroActive && rotate && items.count > 1)
         return VStack(spacing: 12) {
             Color.clear.frame(height: min(530, max(420, UIScreen.main.bounds.width * 1.17)))
                 .overlay {
@@ -740,11 +792,7 @@ struct HomeView: View {
                         heroVisible = false
                         trailers.configure(current: nil, next: nil, playing: false, muted: true)
                     }
-                    .task(id: ready) {
-                        guard heroIndex == 0 else { return }
-                        do { try await Task.sleep(nanoseconds: 350_000_000) } catch { return }
-                        choosePlayable()
-                    }
+                    .task(id: key) { await rotateFeature(key) }
                     .onChange(of: heroIndex) { _ in heroMuted = true }
                     .onChange(of: heroMuted) { _ in syncTrailers() }
                     .onChange(of: heroActive) { if !$0 { heroMuted = true } }
@@ -757,15 +805,6 @@ struct HomeView: View {
                             player.seek(to: .zero)
                             player.play()
                         }
-                    }
-                    .task(id: heroActive && rotate && items.count > 1 ? heroIndex : -1) {
-                        guard heroActive, rotate, items.count > 1 else { return }
-                        do { try await Task.sleep(nanoseconds: autoplay ? 22_000_000_000 : 9_000_000_000) }
-                        catch { return }
-                        guard !Task.isCancelled else { return }
-                        let n = max(1, heroItems.count)
-                        let upcoming = (1..<n).map { (heroIndex + $0) % n }.first { trailer($0) != nil }
-                        withAnimation { heroIndex = upcoming ?? (heroIndex + 1) % n }
                     }
                 }
                 .clipped()
@@ -934,7 +973,7 @@ struct HomeView: View {
         let heading = row.heading
         let position = currentRows.firstIndex(where: { $0.id == row.id }) ?? 0
         let nextPosters: [URL] = currentRows.dropFirst(position + 1).prefix(2).flatMap { $0.titles.prefix(4).compactMap(\.poster) }
-        let cards = Array(titles.prefix(ranked ? 10 : titles.count).enumerated())
+        let cards = Array(titles.prefix(ranked ? 10 : 20).enumerated())
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 NavigationLink(value: HomeSeeAll(row: row, genre: genre)) {
@@ -1045,7 +1084,7 @@ struct HomeView: View {
         await Browse.load(jobs, fetch: { row -> [Title]? in
             let request = CatalogRequest(manifest: row.manifest, catalog: row.catalog)
             guard let titles = try? await StremioServices.client.titles(request) else { return nil }
-            return Array(titles.prefix(20))
+            return Array(titles.prefix(100))
         }, receive: { row, titles in
             guard token == generation, let index = positions[row.id],
                   rows.indices.contains(index), rows[index].id == row.id else { return }
@@ -1057,8 +1096,7 @@ struct HomeView: View {
 
     /// Fetch meta (backdrop, logo, year, genres) for the hero items concurrently.
     @MainActor private func loadHeroMeta() async {
-        let items = heroItems
-        if heroIndex >= max(items.count, 1) { heroIndex = 0 }
+        let items = upcoming
         let active = Set(items.map(\.catalogIdentity))
         heroMeta = heroMeta.filter { active.contains($0.key) && (!disableIndex || $0.value.preview.review.page == nil) }
         let jobs = items.map { ($0, HomeLoader.metaProviders(profile, $0), heroMeta[$0.catalogIdentity]) }
@@ -1319,9 +1357,9 @@ fileprivate struct HomeHeroCard: View {
                 }.frame(maxHeight: .infinity, alignment: .top).accessibilityLabel("Details for " + title.name)
                 details
                 HStack(spacing: 5) {
-                    ForEach(0..<total, id: \.self) { i in
-                        Capsule().fill(i == index ? Color.white : Color.white.opacity(0.4))
-                            .frame(width: i == index ? 19 : 5, height: 5)
+                    ForEach(0..<min(5, total), id: \.self) { i in
+                        Capsule().fill(i == index % 5 ? Color.white : Color.white.opacity(0.4))
+                            .frame(width: i == index % 5 ? 19 : 5, height: 5)
                     }
                     Spacer()
                     if player != nil {

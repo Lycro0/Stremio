@@ -26,6 +26,17 @@ struct TitleRatings: Equatable {
             }
         }
 
+        func icon(for score: String) -> String {
+            let positive = (Double(score.prefix { $0.isNumber || $0 == "." }) ?? 0) >= 60
+            switch self {
+            case .tomatoes: return positive ? "critics-positive" : "critics-negative"
+            case .audience: return positive ? "audience-positive" : "audience-negative"
+            case .users, .metacritic: return "metacritic"
+            case .anime: return "anime"
+            default: return rawValue.lowercased()
+            }
+        }
+
         var scale: Int {
             switch self {
             case .imdb, .tmdb, .trakt, .tvmaze, .anime, .users: return 10
@@ -39,6 +50,7 @@ struct TitleRatings: Equatable {
     typealias Object = [String: Any]
     var scores = [Source: String]()
     var movieDB: Int?
+    var premiere: String?
     var network: String?
     var language: String?
     var facts = [String]()
@@ -47,6 +59,7 @@ struct TitleRatings: Equatable {
     mutating func merge(_ other: Self) {
         scores.merge(other.scores) { existing, _ in existing }
         movieDB = movieDB ?? other.movieDB
+        premiere = premiere ?? other.premiere
         network = network ?? other.network
         language = language ?? other.language
         for fact in other.facts where !facts.contains(fact) { facts.append(fact) }
@@ -68,8 +81,30 @@ struct TitleRatings: Equatable {
         scores[source] = display + (scale == 100 && source != .metacritic ? "%" : "/\(scale)")
     }
 
+    // Preserve the provider's calendar day, independent of the viewer's time zone.
+    static func releaseDay(_ raw: Object) -> String? {
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.timeZone = TimeZone(secondsFromGMT: 0)
+        parser.isLenient = false
+        for key in ["released", "release_date", "first_air_date", "releaseDate", "premiered",
+                    "startDate", "Released", "releaseInfo"] {
+            guard let text = raw[key] as? String, (10...64).contains(text.count) else { continue }
+            let omdb = key == "Released"
+            parser.dateFormat = omdb ? "dd MMM yyyy" : "yyyy-MM-dd"
+            let day = omdb ? text : String(text.prefix(10))
+            guard omdb || text.count == 10 || text.dropFirst(10).hasPrefix("T") || text.dropFirst(10).hasPrefix(" "),
+                  let date = parser.date(from: day), parser.string(from: date) == day else { continue }
+            parser.locale = .current
+            parser.setLocalizedDateFormatFromTemplate("MMMMdy")
+            return parser.string(from: date)
+        }
+        return nil
+    }
+
     static func addon(_ raw: Object) -> Self {
         var result = Self()
+        result.premiere = releaseDay(raw)
         if let rawLanguage = (raw["original_language"] ?? raw["language"] ?? raw["Language"]) as? String {
             result.language = rawLanguage.split(separator: ",").first.map { String($0.prefix(45)) }
         }
@@ -106,6 +141,7 @@ struct TitleRatings: Equatable {
         var result = Self()
         guard (raw["ids"] as? Object)?["imdb"] as? String == id,
               raw["type"] as? String == (series ? "show" : "movie") else { return result }
+        result.premiere = releaseDay(raw)
         for entry in (raw["ratings"] as? [Object] ?? []).prefix(48) {
             guard let key = entry["source"] as? String, let source = Source(key: key),
                   let value = entry["value"], !(value is NSNull) else { continue }
@@ -135,7 +171,8 @@ struct TitleRatings: Equatable {
         result.attribution = URL(string: "https://kitsu.io/anime/" + expected)
         if let count = attributes["episodeCount"] as? Int, count > 0 { result.facts.append("\(count) episodes") }
         if let minutes = attributes["episodeLength"] as? Int, minutes > 0 { result.facts.append("\(minutes) min") }
-        for key in ["ageRating", "status", "startDate"] {
+        result.premiere = releaseDay(attributes)
+        for key in ["ageRating", "status"] {
             if let text = attributes[key] as? String, !text.isEmpty { result.facts.append(String(text.prefix(32))) }
         }
         return result
@@ -145,6 +182,7 @@ struct TitleRatings: Equatable {
         var result = Self()
         guard (raw["externals"] as? Object)?["imdb"] as? String == id,
               let number = raw["id"] as? Int, number > 0 else { return result }
+        result.premiere = releaseDay(raw)
         result.language = raw["language"] as? String
         if let status = raw["status"] as? String { result.facts.append(String(status.prefix(32))) }
         if let schedule = raw["schedule"] as? Object, raw["status"] as? String == "Running",

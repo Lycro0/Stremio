@@ -188,28 +188,9 @@ struct RatingStrip: View {
     @AppStorage("ratings.tvmaze") private var maze = true
     @State private var extras = TitleRatings()
 
-    private func color(_ source: TitleRatings.Source) -> Color {
-        switch source {
-        case .imdb: return .yellow
-        case .tomatoes, .trakt: return .orange
-        case .tmdb, .metacritic: return .mint
-        case .letterboxd: return .green
-        default: return .cyan
-        }
-    }
-
     private var movieURL: URL? {
         guard tmdb, let n = addon.movieDB else { return nil }
         return URL(string: "https://www.themoviedb.org/" + (title.type == "series" ? "tv/" : "movie/") + String(n))
-    }
-
-    private func label(_ source: TitleRatings.Source) -> String {
-        switch source {
-        case .tomatoes: return compact ? "RT" : "Tomatometer"
-        case .audience: return compact ? "Fans" : "Popcornmeter"
-        case .metacritic: return compact ? "MC" : "Metacritic"
-        default: return source.rawValue
-        }
     }
 
     private func link(_ source: TitleRatings.Source) -> URL? {
@@ -241,9 +222,11 @@ struct RatingStrip: View {
                     ForEach(TitleRatings.Source.allCases, id: \.self) { source in
                         if let score = info.scores[source] {
                             let badge = HStack(spacing: 4) {
-                                Text(label(source)).font(.system(size: 10, weight: .heavy))
-                                    .padding(.horizontal, 4).padding(.vertical, 2)
-                                    .foregroundColor(.black).background(color(source), in: RoundedRectangle(cornerRadius: 3))
+                                Image("rating-" + source.icon(for: score))
+                                    .renderingMode(.original).resizable().scaledToFit()
+                                    .frame(width: source == .imdb ? 34 : 19, height: 19)
+                                    .clipShape(RoundedRectangle(cornerRadius: 3))
+                                if source == .users { Text("Users").font(.caption2) }
                                 Text(compact ? String(score.split(separator: "/").first ?? "") : score).foregroundColor(.white)
                             }.accessibilityElement(children: .ignore).accessibilityLabel(source.rawValue + " " + score)
                             if let url = link(source) { Link(destination: url) { badge } } else { badge }
@@ -253,6 +236,9 @@ struct RatingStrip: View {
                 }.font(.caption.bold().monospacedDigit())
             }.frame(height: 22)
             if !compact {
+                if addon.premiere == nil, let day = info.premiere {
+                    Text((title.type == "series" ? "Premiere · " : "Release · ") + day).font(.subheadline.weight(.medium))
+                }
                 let facts = [info.language.map { SubLang.display($0) }, review.service, review.certificate].compactMap { $0 } + info.facts
                 if !facts.isEmpty {
                     Text(facts.joined(separator: "  ·  ")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

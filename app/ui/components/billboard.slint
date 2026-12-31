@@ -21,6 +21,7 @@ export component Billboard inherits Rectangle {
     in property <string> audience;
     in property <string> community;
     in property <string> more;
+    in property <bool> anime;
     in property <string> certificate;
     in property <string> score;
     in property <string> facts;
@@ -30,10 +31,33 @@ export component Billboard inherits Rectangle {
     in property <image> trailer-frame;
     in property <bool> trailer-visible;
     in property <bool> rotate-allowed;
+    // Start a new interval for a manual choice or first decoded frame.
+    // A slow network must not consume the trailer's viewing time.
+    private property <string> selection: root.card.media-type + "/" + root.card.id;
+    private property <int> ticks;
+    private property <int> stalled;
+    private property <bool> decoded;
+    changed trailer-frame => { root.decoded = true; }
+    changed selection => { root.ticks = 0; root.stalled = 0; }
+    changed trailer-visible => { root.ticks = 0; root.stalled = 0; }
+    changed rotate-allowed => { root.ticks = 0; root.stalled = 0; }
     Timer {
         running: root.rotate-allowed && root.count > 1;
-        interval: root.trailer-visible ? 20s : 12s;
-        triggered => { root.changed-title(mod(root.index + 1, root.count)); }
+        interval: 250ms;
+        triggered => {
+            if (!root.trailer-visible || root.decoded) {
+                root.ticks += 1;
+                root.stalled = 0;
+            } else {
+                root.stalled += 1;
+            }
+            root.decoded = false;
+            if (root.ticks >= 81 || (root.stalled >= 48 && root.stalled + root.ticks >= 81)) {
+                root.ticks = 0;
+                root.stalled = 0;
+                root.changed-title(mod(root.index + 1, root.count));
+            }
+        }
     }
     callback changed-title(int);
     callback details;
@@ -137,8 +161,7 @@ export component Billboard inherits Rectangle {
             alignment: start;
             if root.score != "" : Image {
                 width: 2.45 * root.unit;
-                source: @image-url("../assets/images/icons/imdb.svg");
-                colorize: Theme.imdb;
+                source: @image-url("../assets/images/ratings/rating-imdb.png");
                 image-fit: contain;
             }
             if root.score != "" : Text {
@@ -148,21 +171,42 @@ export component Billboard inherits Rectangle {
                 font-weight: 750;
                 vertical-alignment: center;
             }
+            if root.critics != "" : Image {
+                width: 1.3 * root.unit;
+                source: root.critics.to-float() >= 60 ? @image-url("../assets/images/ratings/rating-critics-positive.png") : @image-url("../assets/images/ratings/rating-critics-negative.png");
+                image-fit: contain;
+                accessible-role: image;
+                accessible-label: "Rotten Tomatoes";
+            }
             if root.critics != "" : Text {
-                text: root.critics;
+                text: root.critics + "%";
                 color: #ff795d;
                 font-weight: 750;
                 font-size: 0.91 * root.unit;
                 vertical-alignment: center;
                 overflow: elide;
             }
+            if root.audience != "" : Image {
+                width: 1.3 * root.unit;
+                source: root.audience.to-float() >= 60 ? @image-url("../assets/images/ratings/rating-audience-positive.png") : @image-url("../assets/images/ratings/rating-audience-negative.png");
+                image-fit: contain;
+                accessible-role: image;
+                accessible-label: "Popcornmeter";
+            }
             if root.audience != "" : Text {
-                text: root.audience;
+                text: root.audience + "%";
                 color: #ffca65;
                 font-weight: 750;
                 font-size: 0.91 * root.unit;
                 vertical-alignment: center;
                 overflow: elide;
+            }
+            if root.community != "" : Image {
+                width: 1.3 * root.unit;
+                source: @image-url("../assets/images/ratings/rating-tmdb.png");
+                image-fit: contain;
+                accessible-role: image;
+                accessible-label: "TMDB";
             }
             if root.community != "" : Text {
                 text: root.community;
@@ -171,6 +215,13 @@ export component Billboard inherits Rectangle {
                 font-size: 0.91 * root.unit;
                 vertical-alignment: center;
                 overflow: elide;
+            }
+            if root.more != "" : Image {
+                width: 1.3 * root.unit;
+                source: root.anime ? @image-url("../assets/images/icons/anilist.svg") : @image-url("../assets/images/ratings/rating-metacritic.png");
+                image-fit: contain;
+                accessible-role: image;
+                accessible-label: root.anime ? "AniList" : "Metacritic";
             }
             if root.more != "" : Text {
                 text: root.more;

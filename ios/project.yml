@@ -32,6 +32,8 @@ targets:
           - "Info.plist"
           - "*.xcodeproj"
           - "*.xcodeproj/**"
+      - path: ../app/ui/assets/images/ratings
+        buildPhase: resources
       - path: App
       - path: DesignSystem
       - path: StremioCore

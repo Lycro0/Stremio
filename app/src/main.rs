@@ -410,6 +410,7 @@ async fn finish_startup(
     ui.set_settings_thumbnail_previews(config.thumbnail_previews_enabled);
     ui.set_cinema_enabled(config.cinema_metadata);
     ui.set_random_home(config.random_home);
+    ui.set_personalize_home(config.personalize_home);
     ui.set_random_discover(config.random_discover);
     ui.set_rotate_home(config.rotate_home);
     ui.set_banner_trailers(config.banner_trailers);

@@ -20,9 +20,9 @@ pub(super) fn shuffled_rank(id: &str) -> u64 {
 fn fresh_sections(
     rows: &[BoardSection],
     excluded: &std::collections::HashSet<String>,
+    personalize: bool,
 ) -> (Vec<BoardSection>, Vec<MediaCardItem>) {
-    let mut seen = std::collections::HashSet::new();
-    let mut pool = Vec::new();
+    let mut picks = std::collections::HashMap::new();
     let mut fresh = Vec::new();
     for row in rows.iter().filter(|row| !row.is_continue_watching) {
         let label = row.title.to_lowercase();
@@ -45,11 +45,30 @@ fn fresh_sections(
             .filter(|c| !c.id.is_empty() && !excluded.contains(c.id.as_str()))
             .collect::<Vec<_>>();
         cards.sort_by_cached_key(|c| shuffled_rank(c.id.as_str()));
-        for card in &cards {
-            if matches!(card.media_type.as_str(), "series" | "movie" | "anime")
-                && seen.insert(card.id.to_string())
-            {
-                pool.push(card.clone());
+        let hits = if personalize {
+            row.items
+                .iter()
+                .filter(|card| excluded.contains(card.id.as_str()))
+                .map(|card| card.id.to_string())
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+        } else {
+            0
+        };
+        // A catalogue gets one to three picks each round. Overlap increases
+        // frequency without drowning out smaller or newly installed lists.
+        let weight = 1 + hits.min(2);
+        for (i, card) in cards
+            .iter()
+            .filter(|c| matches!(c.media_type.as_str(), "series" | "movie" | "anime"))
+            .enumerate()
+        {
+            let key = (i / weight, shuffled_rank(card.id.as_str()));
+            let pick = picks
+                .entry((card.media_type.to_string(), card.id.to_string()))
+                .or_insert((key, card.clone()));
+            if key < pick.0 {
+                *pick = (key, card.clone());
             }
         }
         if !cards.is_empty() || row.loading || row.items.row_count() == 0 {
@@ -58,9 +77,9 @@ fn fresh_sections(
             fresh.push(fresh_row);
         }
     }
-    pool.sort_by_cached_key(|c| shuffled_rank(c.id.as_str()));
-    pool.truncate(90);
-    (fresh, pool)
+    let mut pool: Vec<_> = picks.into_values().collect();
+    pool.sort_by_key(|(key, _)| *key);
+    (fresh, pool.into_iter().map(|(_, card)| card).collect())
 }
 
 static SECTION_FINGERPRINTS: OnceLock<Mutex<Vec<SyncFingerprint>>> = OnceLock::new();
@@ -158,16 +177,28 @@ fn project_spotlight(
         }
         crate::cinema::spotlight(ui, &card.media_type, &card.id);
         let year = meta.map(crate::playback::preview_year).unwrap_or_default();
-        crate::ratings::billboard(ui, card.title.to_string(), year, card.media_type.as_str() == "series", card.id.starts_with("kitsu:"));
+        crate::ratings::billboard(
+            ui,
+            card.title.to_string(),
+            year,
+            card.media_type.as_str() == "series",
+            card.id.starts_with("kitsu:"),
+        );
         if ui.get_warm_trailers() && ui.get_direct_trailers() && ui.get_banner_trailers() {
             let pool = ui.get_spotlight_pool();
-            if pool.row_count() > 1 && let Some(next) = pool.row_data((ui.get_spotlight_index() as usize + 1) % pool.row_count())
-                && let Some(info) = find_preview(board, &next.id, &next.media_type) {
+            if pool.row_count() > 1
+                && let Some(next) =
+                    pool.row_data((ui.get_spotlight_index() as usize + 1) % pool.row_count())
+                && let Some(info) = find_preview(board, &next.id, &next.media_type)
+            {
                 let title = next.title.to_string();
                 let year = crate::playback::preview_year(info);
                 let series = next.media_type.as_str() == "series";
                 tokio::spawn(async move {
-                    if let Some(master) = media_integrations::reviews::lookup(&title, &year, series).await.trailer {
+                    if let Some(master) = media_integrations::reviews::lookup(&title, &year, series)
+                        .await
+                        .trailer
+                    {
                         media_integrations::reviews::preview_stream(master).await;
                     }
                 });
@@ -253,6 +284,10 @@ pub fn setup(
         move |name, value| {
             let Some(ui) = weak.upgrade() else { return };
             match name.as_str() {
+                "personalize_home" => {
+                    crate::config::edit(|cfg| cfg.personalize_home = value);
+                    ui.set_personalize_home(value);
+                }
                 "random_home" => {
                     crate::config::edit(|cfg| cfg.random_home = value);
                     ui.set_random_home(value);
@@ -303,7 +338,10 @@ pub fn setup(
                 }
                 _ => return,
             }
-            if name.as_str() == "random_home" || name.as_str() == "random_discover" {
+            if matches!(
+                name.as_str(),
+                "random_home" | "random_discover" | "personalize_home"
+            ) {
                 if let Some((cw, board, addons)) = runtime.model().ok().map(|m| {
                     (
                         m.continue_watching_preview.clone(),
@@ -604,6 +642,7 @@ pub fn sync(
 
     let mut fingerprint = Fingerprint::new();
     fingerprint.bool(ui.get_random_home());
+    fingerprint.bool(ui.get_personalize_home());
     fingerprint.bool(ui.get_random_discover());
     let mut excluded = runtime
         .model()
@@ -807,14 +846,39 @@ pub fn sync(
                 .position(|card| card.id == previous.id && card.media_type == previous.media_type)
         })
         .unwrap_or(0);
-    let (fresh, pool) = fresh_sections(&board_sections, &excluded);
+    let (fresh, mut pool) = fresh_sections(&board_sections, &excluded, ui.get_personalize_home());
     let (index, lead) = if ui.get_random_home() {
-        let old = ui
-            .get_spotlight_pool()
-            .row_data(ui.get_spotlight_index() as usize);
-        let index = old
-            .and_then(|c| pool.iter().position(|v| v.id == c.id))
-            .unwrap_or(0);
+        // Preserve the current selection and already viewed prefix as later
+        // catalogues arrive. Insert newly ranked choices into the tail only.
+        let old = ui.get_spotlight_pool();
+        let selected = ui.get_spotlight_index() as usize;
+        let mut index = 0;
+        if let Some(active) = old.row_data(selected) {
+            let previous: std::collections::HashMap<_, _> = old
+                .iter()
+                .take(selected + 1)
+                .enumerate()
+                .map(|(i, c)| ((c.media_type.to_string(), c.id.to_string()), i))
+                .collect();
+            pool.sort_by_cached_key(|c| {
+                previous
+                    .get(&(c.media_type.to_string(), c.id.to_string()))
+                    .copied()
+                    .unwrap_or(usize::MAX)
+            });
+            if let Some(i) = pool
+                .iter()
+                .position(|c| c.id == active.id && c.media_type == active.media_type)
+            {
+                index = i;
+            } else if excluded.contains(active.id.as_str())
+                && find_preview(board, &active.id, &active.media_type).is_some()
+            {
+                // Saving a featured title should not cut off its preview.
+                index = selected.min(pool.len());
+                pool.insert(index, active);
+            }
+        }
         (index, pool.get(index).cloned())
     } else {
         (index, row.and_then(|row| row.items.row_data(index)))
@@ -929,6 +993,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn varied_catalogues_cover_every_eligible_title_once() {
+        for run in 0..50 {
+            let count = rand::random_range(100..400);
+            let rows: Vec<_> = (0..rand::random_range(2..10))
+                .map(|i| BoardSection {
+                    items: slint::ModelRc::new(slint::VecModel::from(
+                        (0..count)
+                            .filter(|_| i == 0 || rand::random_bool(0.3))
+                            .map(|n| MediaCardItem {
+                                id: n.to_string().into(),
+                                media_type: "movie".into(),
+                                ..Default::default()
+                            })
+                            .collect::<Vec<_>>(),
+                    )),
+                    ..Default::default()
+                })
+                .collect();
+            let excluded = (0..count)
+                .filter(|_| rand::random_bool(0.25))
+                .map(|n| n.to_string())
+                .collect::<std::collections::HashSet<_>>();
+            let (_, pool) = fresh_sections(&rows, &excluded, run % 2 == 0);
+            assert_eq!(pool.len() + excluded.len(), count);
+            let unique = pool
+                .iter()
+                .map(|card| card.id.to_string())
+                .collect::<std::collections::HashSet<_>>();
+            assert!(unique.is_disjoint(&excluded));
+            assert_eq!(unique.len(), pool.len());
+        }
+    }
+
+    #[test]
     fn shuffled_features_ignore_history_saved_titles_and_duplicates() {
         let row = |watching, ids: &[&str]| BoardSection {
             is_continue_watching: watching,
@@ -950,7 +1048,7 @@ mod tests {
         ];
         let excluded = std::collections::HashSet::from(["saved".to_owned()]);
         let ids = || {
-            fresh_sections(&rows, &excluded)
+            fresh_sections(&rows, &excluded, true)
                 .1
                 .into_iter()
                 .map(|c| c.id.to_string())
