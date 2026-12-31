@@ -58,7 +58,15 @@ capture switcher -StremioHome -StremioSwitcher
 capture series -StremioHome -StremioSeries
 capture offline -StremioHome -StremioFixtures
 capture search -StremioSearch
-capture clips -StremioClips -StremioFixtures
+capture clips -StremioClips
+for tab in Home Clips; do
+  xcrun simctl launch --stdout="$PWD/smoke/native-$tab.log" "$device" "$bundle" "-Stremio$tab" -StremioPreviewCheck
+  sleep 6
+  xcrun simctl io "$device" screenshot "smoke/native-$tab-a.png"
+  sleep 4
+  xcrun simctl io "$device" screenshot "smoke/native-$tab-b.png"
+  xcrun simctl terminate "$device" "$bundle"
+done
 capture library -StremioLibrary
 xcrun simctl ui "$device" content_size accessibility-large
 capture accessible -StremioHome -StremioFixtures

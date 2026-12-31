@@ -157,6 +157,18 @@ fn project_spotlight(
             return;
         }
         crate::cinema::spotlight(ui, &card.media_type, &card.id);
+        let year = meta.map(crate::playback::preview_year).unwrap_or_default();
+        crate::ratings::billboard(ui, card.title.to_string(), year, card.media_type == "series", card.id.starts_with("kitsu:"));
+        if ui.get_warm_trailers() && ui.get_direct_trailers() && ui.get_banner_trailers() {
+            let pool = ui.get_spotlight_pool();
+            if pool.row_count() > 1 && let Some(next) = pool.row_data((ui.get_spotlight_index() as usize + 1) % pool.row_count())
+                && let Some(info) = find_preview(board, &next.id, &next.media_type) {
+                let title = next.title.to_string();
+                let year = crate::playback::preview_year(info);
+                let series = next.media_type == "series";
+                tokio::spawn(async move { media_integrations::reviews::lookup(&title, &year, series).await; });
+            }
+        }
     } else {
         ui.set_feature_id(Default::default());
         ui.set_spotlight_score(Default::default());
@@ -264,6 +276,18 @@ pub fn setup(
                 "auto_skip_openings" => {
                     crate::config::edit(|cfg| cfg.auto_skip_openings = value);
                     ui.set_auto_skip_openings(value);
+                }
+                "direct_trailers" => {
+                    crate::config::edit(|cfg| cfg.direct_trailers = value);
+                    ui.set_direct_trailers(value);
+                }
+                "warm_trailers" => {
+                    crate::config::edit(|cfg| cfg.warm_trailers = value);
+                    ui.set_warm_trailers(value);
+                }
+                "home_synopsis" => {
+                    crate::config::edit(|cfg| cfg.home_synopsis = value);
+                    ui.set_home_synopsis(value);
                 }
                 "extra_ratings" => {
                     crate::config::edit(|cfg| cfg.extra_ratings = value);

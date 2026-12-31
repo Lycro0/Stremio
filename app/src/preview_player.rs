@@ -15,9 +15,8 @@ use slint::ComponentHandle;
 
 use crate::{MainWindow, playback::TrailerPreview};
 
-/// Trailers open a few seconds in: the first frames are usually a distributor
-/// bumper or black, which reads as a broken preview in a card this small.
-const TRAILER_START_SECONDS: f64 = 3.0;
+/// Avoid a second request to seek past the opening keyframe.
+const TRAILER_START_SECONDS: f64 = 0.0;
 
 #[derive(Clone)]
 pub struct PreviewPlayer {
@@ -65,18 +64,26 @@ impl PreviewPlayer {
     /// Runs on the UI thread, so the popup's text is populated in the same
     /// frame the popup becomes visible even when no trailer can be decoded.
     pub fn begin(&self, ui: &MainWindow, trailer: &TrailerPreview, banner: bool) {
+        let lookup = ui.get_direct_trailers()
+            && trailer.year.len() >= 4
+            && trailer
+                .stream_url
+                .as_deref()
+                .is_none_or(|s| s.contains("youtube.com/"));
         let (source, projection) = {
             let mut state = lock_state(&self.state);
+            state.fallback = None;
             state.generation = state.generation.wrapping_add(1);
             state.active_id = Some(trailer.meta_id.clone());
             state.banner = banner;
             state.has_frame = false;
-            let enabled = state.enabled || ui.get_clips_selected();
-            let playable = enabled && state.worker_ready && trailer.stream_url.is_some();
+            let enabled = state.enabled || ui.get_clips_selected() || banner;
+            let playable =
+                enabled && state.worker_ready && (lookup || trailer.stream_url.is_some());
             state.loading = playable;
             state.status = if !enabled {
                 "Hover previews are off.".to_owned()
-            } else if trailer.stream_url.is_none() {
+            } else if !lookup && trailer.stream_url.is_none() {
                 "No trailer available for this title.".to_owned()
             } else if !state.worker_ready {
                 "The preview decoder is unavailable.".to_owned()
@@ -101,6 +108,65 @@ impl PreviewPlayer {
         ui.set_hover_preview_frame(slint::Image::default());
 
         if let Some(controller) = self.controller() {
+            if lookup && let Some(mut source) = source.clone() {
+                log_worker_command(controller.stop());
+                let title = trailer.title.clone();
+                let year = trailer.year.clone();
+                let series = trailer
+                    .preview
+                    .as_ref()
+                    .is_some_and(|m| m.r#type == "series");
+                let state = self.state.clone();
+                let weak = ui.as_weak();
+                tokio::spawn(async move {
+                    let limit = if source.url.is_empty() { 3500 } else { 850 };
+                    let result = tokio::time::timeout(
+                        std::time::Duration::from_millis(limit),
+                        media_integrations::reviews::lookup(&title, &year, series),
+                    )
+                    .await
+                    .unwrap_or_default();
+                    let _ = weak.upgrade_in_event_loop(move |ui| {
+                        let mut current = lock_state(&state);
+                        if current.generation != source.generation {
+                            return;
+                        }
+                        if let Some(url) = result.trailer {
+                            if !source.url.is_empty() {
+                                current.fallback = Some(source.clone());
+                            }
+                            source.url = url;
+                        }
+                        if !banner && ui.get_extra_ratings() {
+                            let scores = [
+                                result.critics.map(|s| format!("RT {s}")),
+                                result.audience.map(|s| format!("Fans {s}")),
+                            ]
+                            .into_iter()
+                            .flatten()
+                            .collect::<Vec<_>>()
+                            .join("   ");
+                            ui.set_clip_reviews(scores.into());
+                        }
+                        if source.url.is_empty() && banner {
+                            source.url = ui.get_spotlight_trailer().to_string();
+                        }
+                        if source.url.is_empty() {
+                            current.loading = false;
+                            current.status = "No preview available".into();
+                            let projection = current.projection();
+                            drop(current);
+                            apply_projection(&ui, &projection);
+                            return;
+                        }
+                        source.muted = current.muted || banner;
+                        source.volume = current.volume;
+                        drop(current);
+                        log_worker_command(controller.play(source));
+                    });
+                });
+                return;
+            }
             let result = match source {
                 Some(source) => controller.play(source),
                 None => controller.stop(),
@@ -120,6 +186,7 @@ impl PreviewPlayer {
     pub fn dismiss(&self) {
         let projection = {
             let mut state = lock_state(&self.state);
+            state.fallback = None;
             state.generation = state.generation.wrapping_add(1);
             state.active_id = None;
             state.banner = false;
@@ -181,6 +248,19 @@ impl PreviewPlayer {
             }
             PreviewEvent::Frame(frame) => self.handle_frame(frame),
             PreviewEvent::Unavailable { generation, reason } => {
+                let mut state = lock_state(&self.state);
+                if state.generation != generation {
+                    return;
+                }
+                if let Some(mut source) = state.fallback.take()
+                    && let Some(controller) = self.controller()
+                {
+                    source.muted = state.muted || source.banner;
+                    source.volume = state.volume;
+                    log_worker_command(controller.play(source));
+                    return;
+                }
+                drop(state);
                 let Some(projection) = self.update_if_current(generation, |state| {
                     state.loading = false;
                     state.has_frame = false;
@@ -280,6 +360,7 @@ struct PreviewState {
     generation: u64,
     active_id: Option<String>,
     banner: bool,
+    fallback: Option<PreviewSource>,
     last_volume: u8,
     muted: bool,
     volume: u8,
@@ -297,6 +378,7 @@ impl PreviewState {
             active_id: None,
             muted: true,
             volume: 60,
+            fallback: None,
             last_volume: 60,
             banner: false,
             loading: false,
@@ -354,6 +436,7 @@ fn apply_metadata(ui: &MainWindow, trailer: &TrailerPreview) {
     ui.set_hover_preview_title(trailer.title.as_str().into());
     ui.set_hover_preview_year(trailer.year.as_str().into());
     ui.set_hover_preview_runtime(trailer.runtime.as_str().into());
+    ui.set_clip_reviews(Default::default());
     ui.set_hover_preview_rating(trailer.rating.as_str().into());
     ui.set_hover_preview_description(trailer.description.as_str().into());
     ui.set_hover_preview_in_library(trailer.in_library);

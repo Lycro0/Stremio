@@ -623,15 +623,15 @@ mod tests {
     #[test]
     fn browsing_upgrade_is_the_latest_stable_for_previous_series() {
         let releases = || {
-            ["4.1.0-beta.1", "4.0.0", "3.6.0", "3.0.0", "3.3.0", "2.0.3"].into_iter().map(|version| Release {
+            ["4.2.0-beta.1", "4.1.0", "4.0.0", "3.6.0", "3.0.0", "3.3.0", "2.0.3"].into_iter().map(|version| Release {
                 version: version.to_owned(),
                 ..Release::default()
             })
         };
-        for installed in ["2.0.3", "3.0.0", "3.3.0", "3.6.0"] {
-            assert_eq!(latest_stable_release(releases(), installed).unwrap().version, "4.0.0");
+        for installed in ["2.0.3", "3.0.0", "3.3.0", "3.6.0", "4.0.0"] {
+            assert_eq!(latest_stable_release(releases(), installed).unwrap().version, "4.1.0");
         }
-        assert!(latest_stable_release(releases(), "4.0.0").is_none());
+        assert!(latest_stable_release(releases(), "4.1.0").is_none());
     }
 
     #[test]

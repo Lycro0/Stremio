@@ -13,6 +13,7 @@ export component ClipsPage inherits Rectangle {
     in property <bool> loading: false;
     in property <bool> muted: true;
     in property <string> status: "";
+    in property <string> reviews;
     in property <string> description: "";
     in property <bool> in-library: false;
 
@@ -143,7 +144,7 @@ export component ClipsPage inherits Rectangle {
             height: (7.5 + (root.height > 19 * root.unit ? 3.25 : 0) + (root.has-frame ? 0 : 1.75)) * root.unit;
             spacing: 0.6 * root.unit;
             Text {
-                text: root.sections[root.section-index].title;
+                text: root.sections[root.section-index].title + (root.reviews != "" ? "    ·    " + root.reviews : "");
                 color: #b3b3b3;
                 font-size: 0.9 * root.unit;
                 overflow: elide;

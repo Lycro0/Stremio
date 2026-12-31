@@ -9,6 +9,12 @@ private struct DownloadUsage: View {
 
 struct SettingsView: View {
     @EnvironmentObject private var viewers: ViewerDirectory
+    @AppStorage("home.preload") private var warmNext = true
+    @AppStorage("home.synopsis") private var synopsis = true
+    @AppStorage("home.scores") private var scores = true
+    @AppStorage("clips.fill") private var fill = false
+    @AppStorage("clips.loop") private var loop = true
+    @AppStorage("preview.disableIndex") private var disableIndex = false
     @AppStorage("home.shuffle") private var shuffleHome = true
     @AppStorage("home.autoplay") private var homeAutoplay = true
     @AppStorage("home.rotate") private var rotate = true
@@ -82,6 +88,11 @@ struct SettingsView: View {
                     shuffleHome = true
                     shuffleDiscover = true
                     homeAutoplay = true
+                    synopsis = true
+                    scores = true
+                    warmNext = true
+                    fill = false
+                    loop = true
                     rotate = true
                     muteClips = true
                     autoplay = true
@@ -174,6 +185,9 @@ struct SettingsView: View {
                 Toggle("Shuffle unseen Home features", isOn: $shuffleHome)
                 Toggle("Shuffle unseen Discover titles", isOn: $shuffleDiscover)
                 Toggle("Play muted Home trailers", isOn: $homeAutoplay)
+                Toggle("Preload the next Home trailer", isOn: $warmNext)
+                Toggle("Show Home descriptions", isOn: $synopsis)
+                Toggle("Show Home ratings", isOn: $scores)
                 Toggle("Rotate featured titles", isOn: $rotate)
                 NavigationLink("Keyboard shortcuts") { ExternalKeyboardSettings() }
                 NavigationLink("Title ratings") { RatingSettings() }
@@ -181,11 +195,14 @@ struct SettingsView: View {
                 Toggle("Cast portraits from Cinemeta Live and TMDB", isOn: $portraits)
                 Toggle("Hide unwatched episode previews", isOn: $hideSpoilers)
                 Toggle("Autoplay trailers in Clips", isOn: $autoplay)
+                Toggle("Loop clips", isOn: $loop)
+                Toggle("Fill screen in Clips", isOn: $fill)
                 Toggle("Mute trailers in Clips", isOn: $muteClips)
                 Toggle("Preload the next clip", isOn: $preload)
+                Toggle("Rotten Tomatoes scores and trailers", isOn: Binding(get: { !disableIndex }, set: { disableIndex = !$0 }))
                 Button("Reset browsing settings") { resetBrowsing = true }
             } header: { Text("Browsing") } footer: {
-                Text("Reduce Motion pauses autoplay. Turn off preloading to use less data.")
+                Text("Reduce Motion pauses autoplay. Turn off preloading to use less data. Rotten Tomatoes receives the title and year. Trailers stream from Fandango. Changes apply to new lookups.")
             }
         }
         if matches(GroupName.privacy.rawValue) {

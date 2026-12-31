@@ -283,6 +283,7 @@ struct Detail: View {
     @State private var previewing = false
     @State private var previewMuted = true
     @State private var previewFailed = false
+    @State private var nativePreview = ClipPreview()
     @Environment(\.scenePhase) private var scenePhase
     @State private var pendingSource: Source?
     @State private var automatic = false
@@ -317,6 +318,12 @@ struct Detail: View {
             .onAppear { reaction = ViewerPrefs.current.integer(forKey: reactionKey) }
             .task { if !metadataReady { await load() } }
             .task(id: title.catalogIdentity + String(portraits)) { await loadPeople() }
+            .task(id: metadataReady) {
+                guard metadataReady, !blocked else { return }
+                var updated = nativePreview
+                await updated.enrich(title)
+                if !Task.isCancelled { nativePreview = updated }
+            }
             .task(id: request) { if request > 0 { await resolve() } }
             .sheet(isPresented: $showPicker, onDismiss: {
                 if resolving {
@@ -355,7 +362,7 @@ struct Detail: View {
         .onChange(of: progressTick) { _ in refreshSuggestion() }
         .onChange(of: season) { _ in episodeQuery = "" }
         .onChange(of: playing?.id) { _ in progressTick += 1 }
-        .fullScreenCover(item: $trailerItem) { item in TrailerPlayer(youtubeID: item.id) }
+        .fullScreenCover(item: $trailerItem) { item in TrailerPlayer(youtubeID: item.id, direct: item.id == meta.trailerID || item.id.isEmpty ? nativePreview.direct : nil) }
     }
 
     @ViewBuilder private var page: some View {
@@ -413,12 +420,12 @@ struct Detail: View {
     }
 
     private var preview: some View {
-        let trailer = meta.trailerID
+        let trailer = nativePreview.direct
         return hero
             .overlay {
                 if let id = trailer, !previewFailed {
                     if previewing {
-                        ClipEmbed(id: id, muted: previewMuted,
+                        NativeTrailer(url: id, muted: previewMuted,
                                   playing: scenePhase == .active && !showPicker && playing == nil && trailerItem == nil) {
                             previewing = false
                             previewFailed = true
@@ -428,6 +435,8 @@ struct Detail: View {
                             Image(systemName: "play.circle").font(.system(size: 46)).shadow(radius: 3)
                         }.accessibilityLabel("Preview trailer")
                     }
+                } else if let id = meta.trailerID, !nativePreview.restricted, let url = URL(string: "https://www.youtube.com/watch?v=" + id) {
+                    Link("Open trailer ↗", destination: url).buttonStyle(.borderedProminent)
                 }
             }
             .overlay(alignment: .bottomTrailing) {
@@ -472,7 +481,7 @@ struct Detail: View {
                     if !meta.runtime.isEmpty { Text(meta.runtime) }
                 }.font(.subheadline.weight(.semibold)).monospacedDigit()
             }
-            if metadataReady && !blocked { RatingStrip(addon: meta.ratings, title: title) }
+            if metadataReady && !blocked { RatingStrip(addon: meta.ratings, title: title, review: nativePreview.review) }
             if !meta.genres.isEmpty { Text(meta.genres.prefix(5).joined(separator: " • ")).font(.footnote) }
         }.foregroundColor(NetflixTheme.secondary)
     }
@@ -597,7 +606,9 @@ struct Detail: View {
                 if metadataReady && related.isEmpty { await loadRelated() }
             }
         case .trailers:
-            if meta.trailers.isEmpty { Text("No trailers available.").foregroundStyle(.secondary) }
+            if nativePreview.direct != nil && meta.trailers.isEmpty {
+                Button("Play trailer") { trailerItem = DetailTrailer(id: "") }
+            } else if meta.trailers.isEmpty { Text("No trailers available.").foregroundStyle(.secondary) }
             ForEach(Array(meta.trailers.enumerated()), id: \.element) { index, id in
                 Button { trailerItem = DetailTrailer(id: id) } label: {
                     VStack(alignment: .leading) {
@@ -901,6 +912,8 @@ struct Detail: View {
             let parsed = DetailMeta(item.raw)
             if !haveInfo || !parsed.videos.isEmpty {
                 meta = parsed
+                nativePreview = ClipPreview()
+                nativePreview.merge(item)
                 haveInfo = true
             }
             if !isSeries { break }

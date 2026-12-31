@@ -504,7 +504,7 @@ fn trailer_stream_url(
     links.external_player.streaming
 }
 
-fn preview_year(preview: &MetaItemPreview) -> String {
+pub(crate) fn preview_year(preview: &MetaItemPreview) -> String {
     preview
         .release_info
         .clone()

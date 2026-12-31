@@ -139,7 +139,11 @@ fn project_if_current(ui_weak: &slint::Weak<MainWindow>, target_id: &str, rating
     let kit = ratings.kitsu.clone().unwrap_or_default();
 
     let _ = slint::invoke_from_event_loop(move || {
-        if CURRENT_MEDIA_ID.get().and_then(|id| id.lock().ok()).is_none_or(|id| *id != expected) {
+        if CURRENT_MEDIA_ID
+            .get()
+            .and_then(|id| id.lock().ok())
+            .is_none_or(|id| *id != expected)
+        {
             return;
         }
         if let Some(ui) = weak.upgrade() {
@@ -175,25 +179,61 @@ fn regex_lite_or_str(s: &str) -> String {
     out.trim_matches('-').to_string()
 }
 
-fn to_rt_slugs(title: &str, year: Option<&str>) -> Vec<String> {
-    let mut base = String::with_capacity(title.len());
-    let mut last_was_und = false;
-    for c in title.chars() {
-        if c.is_alphanumeric() {
-            base.push(c.to_ascii_lowercase());
-            last_was_und = false;
-        } else if !last_was_und {
-            base.push('_');
-            last_was_und = true;
+/// Each result is applied separately. A slow service cannot delay the others.
+pub fn billboard(ui: &MainWindow, title: String, year: String, series: bool, anime: bool) {
+    let key = ui.get_feature_id().to_string();
+    let weak = ui.as_weak();
+    let show = ui.get_extra_ratings();
+    let name = title.clone();
+    if !show && !ui.get_direct_trailers() {
+        return;
+    }
+    tokio::spawn(async move {
+        let data = media_integrations::reviews::lookup(&title, &year, series).await;
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if ui.get_feature_id() != key.as_str() {
+                return;
+            }
+            if show && ui.get_extra_ratings() {
+                if let Some(value) = data.critics {
+                    ui.set_spotlight_critics(format!("RT  {value}").into());
+                }
+                if let Some(value) = data.audience {
+                    ui.set_spotlight_audience(format!("Fans  {value}").into());
+                }
+                ui.set_spotlight_certificate(data.certificate.unwrap_or_default().into());
+            }
+            if ui.get_direct_trailers()
+                && let Some(url) = data.trailer
+            {
+                ui.set_spotlight_trailer(url.into());
+            }
+        });
+    });
+    if !show {
+        return;
+    }
+    let key = ui.get_feature_id().to_string();
+    let weak = ui.as_weak();
+    let title = name;
+    tokio::spawn(async move {
+        let score = if anime {
+            fetch_anilist_rating(&title)
+                .await
+                .map(|s| format!("AniList  {s}"))
+        } else {
+            fetch_metacritic_rating(&title, series)
+                .await
+                .map(|s| format!("MC  {s}"))
+        };
+        if let Some(score) = score {
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                if ui.get_extra_ratings() && ui.get_feature_id() == key.as_str() {
+                    ui.set_spotlight_more(score.into());
+                }
+            });
         }
-    }
-    let clean_base = base.trim_matches('_').to_string();
-    let mut slugs = Vec::new();
-    if let Some(yr) = year.filter(|y| !y.is_empty()) {
-        slugs.push(format!("{clean_base}_{yr}"));
-    }
-    slugs.push(clean_base);
-    slugs
+    });
 }
 
 // -----------------------------------------------------------------------------
@@ -294,23 +334,15 @@ async fn fetch_rotten_tomatoes_rating(
     year: Option<&str>,
     is_tv: bool,
 ) -> Option<String> {
-    let prefix = if is_tv { "tv" } else { "m" };
-    let slugs = to_rt_slugs(title, year);
-
-    for slug in slugs {
-        let url = format!("https://www.rottentomatoes.com/{prefix}/{slug}");
-        if let Ok(resp) = HTTP_CLIENT.get(&url).send().await {
-            if !resp.status().is_success() {
-                continue;
-            }
-            if let Ok(html) = resp.text().await
-                && let Some(rating) = parse_json_ld_rating(&html)
-            {
-                return Some(format!("{rating}%"));
-            }
-        }
+    let info = media_integrations::reviews::lookup(title, year?, is_tv).await;
+    let mut parts = vec![];
+    if let Some(rating) = info.critics {
+        parts.push(format!("Critics {rating}"));
     }
-    None
+    if let Some(rating) = info.audience {
+        parts.push(format!("Audience {rating}"));
+    }
+    (!parts.is_empty()).then(|| parts.join("   "))
 }
 
 // -----------------------------------------------------------------------------
@@ -333,7 +365,8 @@ async fn fetch_metacritic_rating(title: &str, is_tv: bool) -> Option<String> {
 
     // Fallback: regex on c-siteReviewScore
     if let Some(pos) = html.find("c-siteReviewScore") {
-        let slice = &html[pos..pos + 120.min(html.len() - pos)];
+        let snippet = html[pos..].chars().take(120).collect::<String>();
+        let slice = snippet.as_str();
         if let Some(start) = slice.find("<span>") {
             let num_slice = &slice[start + 6..];
             if let Some(end) = num_slice.find("</span>") {
@@ -377,7 +410,7 @@ async fn fetch_letterboxd_rating(title: &str) -> Option<String> {
 fn parse_json_ld_rating(html: &str) -> Option<String> {
     let mut search_from = 0;
     while let Some(start) = html[search_from..].find("<script type=\"application/ld+json\">") {
-        let script_start = search_from + start + 35;
+        let script_start = search_from + start + "<script type=\"application/ld+json\">".len();
         if let Some(end) = html[script_start..].find("</script>") {
             let script_content = &html[script_start..script_start + end];
             search_from = script_start + end + 9;

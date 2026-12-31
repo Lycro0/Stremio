@@ -20,22 +20,24 @@ enum RatingKeys: String, CaseIterable {
 
 struct RatingSettings: View {
     @AppStorage("ratings.kitsu") private var kitsu = true
+    @AppStorage("ratings.tmdb") private var tmdb = true
     @AppStorage("ratings.tvmaze") private var tvmaze = true
 
     var body: some View {
         Form {
             Section {
+                Toggle("TMDB audience scores", isOn: $tmdb)
                 Toggle("TVmaze ratings, language and schedule", isOn: $tvmaze)
                 Toggle("Kitsu anime ratings and details", isOn: $kitsu)
                 Link("TVmaze · CC BY-SA", destination: URL(string: "https://www.tvmaze.com/api")!)
             } footer: {
-                Text("TVmaze receives the IMDb ID of series you open. No key needed.")
+                Text("Home, Clips and Details use the TMDB title ID and TVmaze uses the IMDb series ID. This product uses TMDB data and is not endorsed or certified by TMDB.")
             }
             ForEach(RatingKeys.allCases, id: \.self) { provider in
                 ProviderField(provider: provider)
             }
             Section {
-                Text("Add-on scores appear first. Connected services receive the IMDb ID of each title you open and your API key. Keys stay in this profile’s Keychain. Some scores are normalized to percentages by MDBList.")
+                Text("Add-on scores appear first. Connected services receive the IMDb ID of titles in Home, Clips and Details and your API key. Keys stay in this profile’s Keychain. Some scores are normalized to percentages by MDBList.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }.navigationTitle("Title ratings").navigationBarTitleDisplayMode(.inline)
@@ -119,6 +121,22 @@ actor RatingsClient {
         return result
     }
 
+    func community(_ url: URL) async -> TitleRatings {
+        let key = url.absoluteString
+        if let (date, cached) = cache[key], date.timeIntervalSinceNow > -1800 { return cached }
+        var result = TitleRatings()
+        if let (data, response) = try? await session.data(from: url), data.count < 1_000_000,
+           (response as? HTTPURLResponse)?.statusCode == 200 {
+            let html = String(decoding: data, as: UTF8.self)
+            if let start = html.range(of: "data-percent=\""),
+               let value = Double(html[start.upperBound...].prefix(while: { $0.isNumber || $0 == "." })),
+               value > 0, value <= 100 { result.scores[.tmdb] = String(Int(value.rounded())) + "%" }
+        }
+        if cache.count >= 120, let first = cache.keys.first { cache[first] = nil }
+        cache[key] = (Date(), result)
+        return result
+    }
+
     private func request(_ enabled: Bool, _ endpoint: String, _ params: [String: String], _ viewer: String, _ id: String,
                          parse: @Sendable (TitleRatings.Object) -> TitleRatings) async -> TitleRatings {
         guard enabled, !Task.isCancelled, var components = URLComponents(string: endpoint) else { return TitleRatings() }
@@ -163,6 +181,10 @@ struct RatingStrip: View {
     @AppStorage("ratings.kitsu") private var kitsu = true
     let addon: TitleRatings
     let title: Title
+    var review = ReviewPage()
+    var compact = false
+    @AppStorage("ratings.tmdb") private var tmdb = true
+    @State private var community = TitleRatings()
     @AppStorage("ratings.tvmaze") private var maze = true
     @State private var extras = TitleRatings()
 
@@ -176,30 +198,73 @@ struct RatingStrip: View {
         }
     }
 
+    private var movieURL: URL? {
+        guard tmdb, let n = addon.movieDB else { return nil }
+        return URL(string: "https://www.themoviedb.org/" + (title.type == "series" ? "tv/" : "movie/") + String(n))
+    }
+
+    private func label(_ source: TitleRatings.Source) -> String {
+        switch source {
+        case .tomatoes: return compact ? "RT" : "Tomatometer"
+        case .audience: return compact ? "Fans" : "Popcornmeter"
+        case .metacritic: return compact ? "MC" : "Metacritic"
+        default: return source.rawValue
+        }
+    }
+
+    private func link(_ source: TitleRatings.Source) -> URL? {
+        switch source {
+        case .imdb: return CinemaCredit.supports(title.type, title.id) ? URL(string: "https://www.imdb.com/title/" + title.id + "/") : nil
+        case .tomatoes, .audience: return review.page
+        case .tmdb: return movieURL
+        case .tvmaze, .kitsu: return extras.attribution
+        default: return nil
+        }
+    }
+
+    private var combined: TitleRatings {
+        var info = addon
+        info.merge(extras)
+        info.merge(community)
+        if info.scores[.tomatoes] == nil { info.scores[.tomatoes] = review.critics }
+        if info.scores[.audience] == nil { info.scores[.audience] = review.audience }
+        if let n = review.reviews { info.facts.append("\(n) critic reviews") }
+        if let count = review.audienceCount { info.facts.append(count) }
+        return info
+    }
+
     var body: some View {
-        var combined = addon
-        combined.merge(extras)
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 14) {
-                ForEach(TitleRatings.Source.allCases, id: \.self) { source in
-                    if let score = combined.scores[source] {
-                        let badge = HStack(spacing: 4) {
-                            Text(source.rawValue).foregroundColor(color(source))
-                            Text(score).foregroundColor(.white)
-                        }.accessibilityElement(children: .combine)
-                        if source == .tvmaze || source == .kitsu, let url = combined.attribution {
-                            Link(destination: url) { badge }
-                        } else { badge }
+        let info = combined
+        return VStack(alignment: .leading, spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 11) {
+                    ForEach(TitleRatings.Source.allCases, id: \.self) { source in
+                        if let score = info.scores[source] {
+                            let badge = HStack(spacing: 4) {
+                                Text(label(source)).font(.system(size: 10, weight: .heavy))
+                                    .padding(.horizontal, 4).padding(.vertical, 2)
+                                    .foregroundColor(.black).background(color(source), in: RoundedRectangle(cornerRadius: 3))
+                                Text(compact ? String(score.split(separator: "/").first ?? "") : score).foregroundColor(.white)
+                            }.accessibilityElement(children: .ignore).accessibilityLabel(source.rawValue + " " + score)
+                            if let url = link(source) { Link(destination: url) { badge } } else { badge }
+                        }
                     }
+                    if let name = info.network, let url = info.attribution { Link(name, destination: url) }
+                }.font(.caption.bold().monospacedDigit())
+            }.frame(height: 22)
+            if !compact {
+                let facts = [info.language.map { SubLang.display($0) }, review.service, review.certificate].compactMap { $0 } + info.facts
+                if !facts.isEmpty {
+                    Text(facts.joined(separator: "  ·  ")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                if let language = combined.language { Text(SubLang.display(language)) }
-                ForEach(combined.facts, id: \.self) { fact in Text(fact).foregroundStyle(.secondary) }
-                if let name = combined.network, let url = combined.attribution {
-                    Link(destination: url) {
-                        Text(combined.scores[.tvmaze] == nil ? "TVmaze · " + name : name)
-                    }
-                }
-            }.font(.caption.bold().monospacedDigit())
+            }
+        }
+        .task(id: movieURL) {
+            community = TitleRatings()
+            if let movieURL {
+                let score = await RatingsClient.shared.community(movieURL)
+                if !Task.isCancelled { community = score }
+            }
         }
         .task(id: title.catalogIdentity + String(maze) + String(kitsu)) {
             extras = TitleRatings()

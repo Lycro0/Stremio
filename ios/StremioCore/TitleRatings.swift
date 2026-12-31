@@ -38,6 +38,7 @@ struct TitleRatings: Equatable {
 
     typealias Object = [String: Any]
     var scores = [Source: String]()
+    var movieDB: Int?
     var network: String?
     var language: String?
     var facts = [String]()
@@ -45,6 +46,7 @@ struct TitleRatings: Equatable {
 
     mutating func merge(_ other: Self) {
         scores.merge(other.scores) { existing, _ in existing }
+        movieDB = movieDB ?? other.movieDB
         network = network ?? other.network
         language = language ?? other.language
         for fact in other.facts where !facts.contains(fact) { facts.append(fact) }
@@ -70,6 +72,10 @@ struct TitleRatings: Equatable {
         var result = Self()
         if let rawLanguage = (raw["original_language"] ?? raw["language"] ?? raw["Language"]) as? String {
             result.language = rawLanguage.split(separator: ",").first.map { String($0.prefix(45)) }
+        }
+        if let n = raw["moviedb_id"] as? Int, n > 0 { result.movieDB = n }
+        for key in ["country", "status", "awards"] {
+            if let text = raw[key] as? String, !text.isEmpty, text != "N/A" { result.facts.append(String(text.prefix(100))) }
         }
         result.add(.imdb, raw["imdbRating"])
         result.add(.tmdb, raw["tmdbRating"])

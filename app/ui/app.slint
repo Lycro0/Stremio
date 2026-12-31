@@ -478,7 +478,7 @@ export component MainWindow inherits Window {
     private property <bool> banner-visible: root.show-main-shell && root.effective-active-tab == 0 && !root.clips-selected
         && root.scrolling-enabled && !root.effective-show-details && !root.opening-card
         && root.window-focused && root.board-scroll-y > -0.42 * root.height;
-    private property <string> banner-key: root.banner-visible && root.hover-preview-enabled && root.banner-trailers
+    private property <string> banner-key: root.banner-visible && root.banner-trailers
         && !root.hover-preview-active ? root.feature-id : "";
     private property <string> requested-banner;
     // Allow rapid arrow presses to settle before opening a network stream.
@@ -495,7 +495,7 @@ export component MainWindow inherits Window {
         }
     }
     banner-delay := Timer {
-        interval: 650ms;
+        interval: 90ms;
         running: false;
         triggered => {
             self.stop();
@@ -521,11 +521,20 @@ export component MainWindow inherits Window {
     in-out property <bool> title-facts: true;
     in-out property <bool> remember-player: true;
     in-out property <bool> auto-skip-openings;
+    in-out property <bool> direct-trailers: true;
+    in-out property <bool> warm-trailers: true;
+    in-out property <bool> home-synopsis: true;
     in-out property <bool> extra-ratings: true;
     in-out property <string> skip-binding: "ENTER";
     in-out property <bool> original-audio: true;
     in-out property <bool> cinema-enabled: true;
     callback change-cinema-enabled(bool);
+    in-out property <string> clip-reviews;
+    in-out property <string> spotlight-critics;
+    in-out property <string> spotlight-audience;
+    in-out property <string> spotlight-community;
+    in-out property <string> spotlight-more;
+    in-out property <string> spotlight-certificate;
     in-out property <string> spotlight-score;
     in-out property <string> spotlight-facts;
     in-out property <string> spotlight-synopsis;
@@ -2061,6 +2070,7 @@ export component MainWindow inherits Window {
                         loading: root.hover-preview-loading;
                         muted: root.hover-preview-muted;
                         status: root.hover-preview-status;
+                        reviews: root.extra-ratings ? root.clip-reviews : "";
                         description: root.hover-preview-description;
                         in-library: root.hover-preview-in-library;
                         preview-requested(id, kind) => { root.hover-preview-requested(id, kind); }
@@ -2075,12 +2085,17 @@ export component MainWindow inherits Window {
                         spotlight-image: root.spotlight-image;
                         spotlight-logo: root.spotlight-logo;
                         spotlight-facts: root.spotlight-facts;
+                        spotlight-critics: root.extra-ratings ? root.spotlight-critics : "";
+                        spotlight-audience: root.extra-ratings ? root.spotlight-audience : "";
+                        spotlight-community: root.extra-ratings ? root.spotlight-community : "";
+                        spotlight-more: root.extra-ratings ? root.spotlight-more : "";
+                        spotlight-certificate: root.extra-ratings ? root.spotlight-certificate : "";
                         spotlight-score: root.spotlight-score;
                         spotlight-genres: root.spotlight-genres;
                         spotlight-tagline: root.spotlight-tagline;
                         spotlight-network: root.spotlight-network;
                         open-network => { root.open-external-url(root.spotlight-network-url); }
-                        spotlight-synopsis: root.spotlight-synopsis;
+                        spotlight-synopsis: root.home-synopsis ? root.spotlight-synopsis : "";
                         spotlight-can-save: root.spotlight-can-save;
                         rotate-allowed: root.banner-visible && root.rotate-home;
                         shuffled: root.random-home;
@@ -2397,6 +2412,9 @@ export component MainWindow inherits Window {
                         remember-player: root.remember-player;
                         original-audio: root.original-audio;
                         auto-skip-openings: root.auto-skip-openings;
+                        direct-trailers: root.direct-trailers;
+                        warm-trailers: root.warm-trailers;
+                        home-synopsis: root.home-synopsis;
                         extra-ratings: root.extra-ratings;
                         cinema-enabled: root.cinema-enabled;
                         change-cinema-enabled(val) => { root.change-cinema-enabled(val); }

@@ -185,10 +185,13 @@ pub fn install_hover_preview_callbacks(
             let Some(mut trailer) = resolve_trailer(&runtime, &playback_selections, id) else {
                 return;
             };
-            if trailer.stream_url.is_none() && !ui.get_spotlight_trailer().is_empty() {
+            if ui.get_spotlight_trailer().starts_with("https://link.theplatform.com/") &&
+                trailer.stream_url.as_deref().is_none_or(|s| s.contains("youtube.com/")) {
+                trailer.stream_url = Some(ui.get_spotlight_trailer().to_string());
+            } else if trailer.stream_url.is_none() && !ui.get_spotlight_trailer().is_empty() {
                 trailer.stream_url = Some(ui.get_spotlight_trailer().to_string());
             }
-            if trailer.stream_url.is_some() {
+            if trailer.stream_url.is_some() || ui.get_direct_trailers() {
                 preview.begin(&ui, &trailer, true);
             }
         }

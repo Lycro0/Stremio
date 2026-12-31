@@ -17,6 +17,7 @@ pub struct Credit {
 }
 #[derive(Clone, Debug, Default)]
 pub struct Cinema {
+    pub tmdb: Option<u64>,
     pub credits: Vec<Credit>,
     pub backdrop: Option<Url>,
     pub logo: Option<Url>,
@@ -183,6 +184,7 @@ fn parse(meta: &Value, id: &str, kind: &str) -> Option<Cinema> {
         .unwrap_or_default();
     Some(Cinema {
         credits,
+        tmdb: meta["moviedb_id"].as_u64(),
         backdrop: art(meta, "background"),
         logo: art(meta, "logo"),
         summary: field(meta, "description", 480),
@@ -192,7 +194,7 @@ fn parse(meta: &Value, id: &str, kind: &str) -> Option<Cinema> {
             .unwrap_or("")
             .trim()
             .to_owned(),
-        origin: ["language", "country", "status"]
+        origin: ["language", "country", "status", "awards"]
             .iter()
             .map(|k| field(meta, k, 64))
             .filter(|s| !s.is_empty())

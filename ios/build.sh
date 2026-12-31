@@ -1,5 +1,7 @@
 #!/bin/bash
 set -euo pipefail
+swiftc -swift-version 5 -parse-as-library ios/Features/Clips/PreviewIndex.swift ios/tests/PreviewTests.swift -o preview-tests
+./preview-tests
 swiftc -swift-version 5 -parse-as-library ios/StremioCore/TitleRatings.swift ios/tests/TitleRatingsTests.swift -o ratings-tests
 ./ratings-tests
 swiftc -swift-version 5 -parse-as-library ios/StremioCore/CinemaCredits.swift ios/tests/CinemaTests.swift -o cinema-tests
@@ -56,7 +58,7 @@ test -d "$built"
 rm -rf Payload
 mkdir -p Payload
 cp -R "$built" "$app"
-plutil -replace CFBundleVersion -string "${IOS_BUILD_NUMBER:-45}" "$app/Info.plist"
+plutil -replace CFBundleVersion -string "${IOS_BUILD_NUMBER:-46}" "$app/Info.plist"
 plutil -lint "$app/Info.plist"
 test -d "$app/LaunchScreen.storyboardc"
 for size in 120 180; do

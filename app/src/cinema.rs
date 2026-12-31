@@ -167,6 +167,11 @@ pub fn spotlight(ui: &MainWindow, kind: &str, id: &str) {
     let key = format!("{kind}/{id}");
     ui.set_feature_id(key.clone().into());
     ui.set_spotlight_score(Default::default());
+    ui.set_spotlight_critics(Default::default());
+    ui.set_spotlight_audience(Default::default());
+    ui.set_spotlight_community(Default::default());
+    ui.set_spotlight_more(Default::default());
+    ui.set_spotlight_certificate(Default::default());
     ui.set_spotlight_trailer(Default::default());
     ui.set_spotlight_genres(Default::default());
     ui.set_spotlight_network(Default::default());
@@ -177,11 +182,27 @@ pub fn spotlight(ui: &MainWindow, kind: &str, id: &str) {
         return;
     }
     let (weak, id, kind) = (ui.as_weak(), id.to_owned(), kind.to_owned());
+    let scores = ui.get_extra_ratings();
     let task = tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(160)).await;
         let Some(meta) = cinema::title(&kind, &id).await else {
             return;
         };
+        if scores && let Some(number) = meta.tmdb {
+            let weak = weak.clone();
+            let expected = key.clone();
+            let series = kind == "series";
+            tokio::spawn(async move {
+                let (score, tagline) = media_integrations::reviews::community(number, series).await;
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    if ui.get_extra_ratings() && ui.get_feature_id() == expected.as_str() {
+                        ui.set_spotlight_community(score.into());
+                        if ui.get_spotlight_tagline().is_empty() {
+                            ui.set_spotlight_tagline(tagline.into());
+                        }
+                    }
+                });
+            });
+        }
         let expected = key.clone();
         let _ = weak.upgrade_in_event_loop(move |ui| {
             if !ui.get_cinema_enabled() || ui.get_feature_id().as_str() != expected {
@@ -203,13 +224,16 @@ pub fn spotlight(ui: &MainWindow, kind: &str, id: &str) {
             if ui.get_spotlight_synopsis().is_empty() {
                 ui.set_spotlight_synopsis(meta.summary.as_str().into());
             }
-            ui.set_spotlight_trailer(meta.trailer.as_deref().unwrap_or_default().into());
+            if ui.get_spotlight_trailer().is_empty() {
+                ui.set_spotlight_trailer(meta.trailer.as_deref().unwrap_or_default().into());
+            }
             ui.set_spotlight_score(meta.score.as_str().into());
             ui.set_spotlight_genres(meta.genres.as_str().into());
-            ui.set_spotlight_tagline(meta.tagline.as_str().into());
+            if !meta.tagline.is_empty() {
+                ui.set_spotlight_tagline(meta.tagline.as_str().into());
+            }
         });
         if kind == "series" {
-            tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
             let Some(info) = cinema::network(&id).await else {
                 return;
             };

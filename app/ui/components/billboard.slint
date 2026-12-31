@@ -17,6 +17,11 @@ export component Billboard inherits Rectangle {
     in property <string> tagline;
     in property <string> network;
     callback open-network;
+    in property <string> critics;
+    in property <string> audience;
+    in property <string> community;
+    in property <string> more;
+    in property <string> certificate;
     in property <string> score;
     in property <string> facts;
     in property <string> synopsis;
@@ -82,7 +87,7 @@ export component Billboard inherits Rectangle {
         height: parent.height - 2 * root.unit;
         width: min(42 * root.unit, parent.width * 0.44);
         alignment: center;
-        spacing: root.short ? 0.36 * root.unit : min(1.15 * root.unit, root.height * 0.026);
+        spacing: root.short ? 0.36 * root.unit : min(1.05 * root.unit, root.height * 0.023);
         if root.logo.width < 180 || root.short : HorizontalLayout {
             height: 1.25 * root.unit;
             spacing: 0.6 * root.unit;
@@ -126,7 +131,7 @@ export component Billboard inherits Rectangle {
             color: #efefef;
             overflow: elide;
         }
-        if !root.short && (root.score != "" || root.genres != "" || root.network != "") : HorizontalLayout {
+        if !root.short && (root.score != "" || root.critics != "" || root.community != "" || root.more != "" || root.audience != "") : HorizontalLayout {
             height: 1.55 * root.unit;
             spacing: 0.7 * root.unit;
             alignment: start;
@@ -142,6 +147,57 @@ export component Billboard inherits Rectangle {
                 color: Theme.imdb;
                 font-weight: 750;
                 vertical-alignment: center;
+            }
+            if root.critics != "" : Text {
+                text: root.critics;
+                color: #ff795d;
+                font-weight: 750;
+                font-size: 0.91 * root.unit;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.audience != "" : Text {
+                text: root.audience;
+                color: #ffca65;
+                font-weight: 750;
+                font-size: 0.91 * root.unit;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.community != "" : Text {
+                text: root.community;
+                color: #4bddc9;
+                font-weight: 750;
+                font-size: 0.91 * root.unit;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.more != "" : Text {
+                text: root.more;
+                color: #9cdbff;
+                font-weight: 750;
+                font-size: 0.91 * root.unit;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        if !root.short && root.height >= 25 * root.unit && (root.network != "" || root.genres != "" || root.certificate != "") : HorizontalLayout {
+            height: 1.55 * root.unit;
+            spacing: 0.65 * root.unit;
+            alignment: start;
+            if root.certificate != "" : Rectangle {
+                border-width: 1px;
+                border-color: #ffffff70;
+                border-radius: 3px;
+                width: cert.preferred-width + 0.8 * root.unit;
+                cert := Text {
+                    text: root.certificate;
+                    color: #eeeeee;
+                    font-size: 0.83 * root.unit;
+                    font-weight: 650;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
             }
             if root.network != "" : ButtonSurface {
                 width: min(network-label.preferred-width + root.unit, 15 * root.unit);

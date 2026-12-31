@@ -224,6 +224,9 @@ export component SettingsPage inherits Rectangle {
     in property <bool> title-facts;
     in property <bool> remember-player;
     in property <bool> original-audio;
+    in property <bool> direct-trailers;
+    in property <bool> warm-trailers;
+    in property <bool> home-synopsis;
     in property <bool> extra-ratings;
     in property <bool> auto-skip-openings;
     in property <bool> cinema-enabled;
@@ -827,8 +830,41 @@ export component SettingsPage inherits Rectangle {
                     }
                     SettingsOption {
                         unit: root.unit;
+                        label: @tr("Direct trailer streams");
+                        description: @tr("Use title and year to find native Fandango previews via Rotten Tomatoes.");
+                        ToggleSwitch {
+                            accessible-name: @tr("Direct trailer streams");
+                            unit: root.unit;
+                            checked: root.direct-trailers;
+                            toggled => { root.option-changed("direct_trailers", self.checked); }
+                        }
+                    }
+                    SettingsOption {
+                        unit: root.unit;
+                        label: @tr("Prepare the next trailer");
+                        description: @tr("Look up the next shuffled feature while the current trailer plays.");
+                        ToggleSwitch {
+                            accessible-name: @tr("Prepare the next trailer");
+                            unit: root.unit;
+                            checked: root.warm-trailers;
+                            toggled => { root.option-changed("warm_trailers", self.checked); }
+                        }
+                    }
+                    SettingsOption {
+                        unit: root.unit;
+                        label: @tr("Home descriptions");
+                        description: @tr("Show the synopsis under the featured title and reviews.");
+                        ToggleSwitch {
+                            accessible-name: @tr("Home descriptions");
+                            unit: root.unit;
+                            checked: root.home-synopsis;
+                            toggled => { root.option-changed("home_synopsis", self.checked); }
+                        }
+                    }
+                    SettingsOption {
+                        unit: root.unit;
                         label: @tr("Additional ratings");
-                        description: @tr("Look up the title on Rotten Tomatoes, Metacritic, Letterboxd and anime sites.");
+                        description: @tr("Look up the title on Rotten Tomatoes, TMDB, Metacritic, Letterboxd and anime sites.");
                         ToggleSwitch {
                             accessible-name: @tr("Additional ratings");
                             unit: root.unit;

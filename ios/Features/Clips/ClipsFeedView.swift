@@ -1,7 +1,7 @@
 import SwiftUI
 import AVFoundation
 import Combine
-import WebKit
+
 
 struct ClipPreview {
     var background: URL?
@@ -11,6 +11,20 @@ struct ClipPreview {
     var tags = ""
     var caption = ""
     var restricted = false
+    var year = ""
+    var ratings = TitleRatings()
+    var review = ReviewPage()
+
+    mutating func enrich(_ title: Title) async {
+        guard !restricted, !ViewerPrefs.current.bool(forKey: "preview.disableIndex") else { return }
+        review = await PreviewIndex.shared.lookup(title.name, series: title.type == "series", year: year)
+        if Parental.allows(certification: review.certificate, genres: []) == false && review.certificate != nil {
+            self = ClipPreview(restricted: true)
+            return
+        }
+        direct = direct ?? review.trailer
+    }
+
 
     static func https(_ value: Any?) -> URL? {
         guard let string = value as? String, let url = URL(string: string),
@@ -20,6 +34,8 @@ struct ClipPreview {
 
     mutating func merge(_ item: MetaItem) {
         let raw = item.raw
+        year = String(describing: raw["year"] ?? raw["releaseInfo"] ?? raw["released"] ?? "").prefix(4).description
+        ratings.merge(.addon(raw))
         let certification = (raw["certification"] ?? raw["ageRating"]) as? String
         guard Parental.allows(certification: certification, genres: item.genres) else {
             self = ClipPreview(restricted: true)
@@ -49,12 +65,28 @@ struct ClipPreview {
 
 /// Only two native items are retained. The next one buffers while paused and
 /// the player behind the current page is released at the page boundary.
-@MainActor private final class ClipPlayback: ObservableObject {
+@MainActor final class ClipPlayback: ObservableObject {
     @Published private(set) var players = [URL: AVPlayer]()
     @Published private(set) var failed = Set<URL>()
     private var observations = [URL: AnyCancellable]()
 
+    private var activeURL: URL?
+    private var watchdog: Task<Void, Never>?
+
     func configure(current: URL?, next: URL?, playing: Bool, muted: Bool) {
+        let selected = playing ? current : nil
+        if activeURL != selected {
+            watchdog?.cancel()
+            activeURL = selected
+            if let selected {
+                watchdog = Task { [weak self] in
+                    do { try await Task.sleep(nanoseconds: 6_000_000_000) } catch { return }
+                    guard let self, self.activeURL == selected, let player = self.players[selected],
+                          player.currentTime().seconds <= 0 else { return }
+                    self.failed.insert(selected)
+                }
+            }
+        }
         let keep = Set([current, ProcessInfo.processInfo.isLowPowerModeEnabled ? nil : next].compactMap { $0 }).subtracting(failed)
         for url in Set(players.keys).subtracting(keep) {
             players[url]?.pause()
@@ -64,150 +96,84 @@ struct ClipPreview {
         for url in keep {
             if players[url] == nil {
                 let item = AVPlayerItem(url: url)
-                item.preferredForwardBufferDuration = 4
+                item.preferredForwardBufferDuration = 2
+                item.preferredPeakBitRate = 3_500_000
                 let player = AVPlayer(playerItem: item)
                 player.isMuted = true
+                player.automaticallyWaitsToMinimizeStalling = false
                 players[url] = player
-                observations[url] = item.publisher(for: \.status)
+                observations[url] = player.publisher(for: \.status)
                     .receive(on: DispatchQueue.main).sink { [weak self] status in
-                        if status == .failed { self?.failed.insert(url) }
+                        guard let self, let player = self.players[url] else { return }
+                        if status == .failed { self.failed.insert(url) }
+                        if status == .readyToPlay && player.rate == 0 && url != self.activeURL {
+                            player.preroll(atRate: 1) { _ in }
+                        }
                     }
             }
             guard let player = players[url] else { continue }
             player.isMuted = muted || url != current
-            if playing && url == current { player.play() } else { player.pause() }
+            if playing && url == current {
+                if player.rate == 0 {
+                    player.cancelPendingPrerolls()
+                    if player.status == .readyToPlay { player.playImmediately(atRate: 1) }
+                    else { player.play() }
+                }
+            } else { player.pause() }
         }
     }
 }
 
-private final class ClipLayerView: UIView {
+final class ClipLayerView: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
+    var observer: NSKeyValueObservation?
 }
-private struct ClipLayer: UIViewRepresentable {
+
+struct ClipLayer: UIViewRepresentable {
     let player: AVPlayer
+    var fill = false
     func makeUIView(context: Context) -> ClipLayerView { ClipLayerView() }
     func updateUIView(_ view: ClipLayerView, context: Context) {
-        let layer = view.layer as? AVPlayerLayer
-        layer?.videoGravity = .resizeAspect
-        layer?.player = player
+        guard let layer = view.layer as? AVPlayerLayer else { return }
+        layer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+        guard layer.player !== player else { return }
+        view.observer = nil
+        view.alpha = 0
+        layer.player = player
+        let start = ProcessInfo.processInfo.systemUptime
+        view.observer = layer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak view] layer, _ in
+            DispatchQueue.main.async {
+                guard layer.isReadyForDisplay, let view, view.alpha == 0 else { return }
+                #if targetEnvironment(simulator)
+                print("Native trailer frame ready, muted=\(layer.player?.isMuted == true), layer seconds=\(ProcessInfo.processInfo.systemUptime - start)")
+                #endif
+                UIView.animate(withDuration: 0.16) { view.alpha = 1 }
+            }
+        }
     }
     static func dismantleUIView(_ view: ClipLayerView, coordinator: ()) {
+        view.observer = nil
         (view.layer as? AVPlayerLayer)?.player = nil
     }
 }
 
-// Use the embed player for YouTube IDs. Never pass a watch-page URL to AVPlayer.
-struct ClipEmbed: UIViewRepresentable {
-    let id: String
+struct NativeTrailer: View {
+    let url: URL
     let muted: Bool
     let playing: Bool
-    var started: (() -> Void)? = nil
-    let failure: () -> Void
-
-    final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
-        var onStart: (() -> Void)?
-        var onFailure: (() -> Void)?
-        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.frameInfo.isMainFrame else { return }
-            if message.body as? String == "playing" { onStart?() } else { onFailure?() }
-        }
-        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            if (error as NSError).code != NSURLErrorCancelled { onFailure?() }
-        }
-        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { onFailure?() }
-    }
-
-    func makeCoordinator() -> Bridge { Bridge() }
-    func makeUIView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        config.allowsInlineMediaPlayback = true
-        config.mediaTypesRequiringUserActionForPlayback = []
-        config.userContentController.add(context.coordinator, name: "clipFailure")
-        let view = WKWebView(frame: .zero, configuration: config)
-        context.coordinator.onStart = started
-        context.coordinator.onFailure = failure
-        view.navigationDelegate = context.coordinator
-        view.scrollView.isScrollEnabled = false
-        view.isOpaque = false
-        view.backgroundColor = .black
-        let html = """
-        <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-        <style>html,body,#player{margin:0;width:100%;height:100%;background:#000}</style>
-        <div id="player"></div><script>
-        var player, ready=false, muted=\(muted), playing=\(playing);
-        function sync(m,p){ muted=m; playing=p; if(!ready)return;
-          m ? player.mute() : player.unMute(); p ? player.playVideo() : player.pauseVideo(); }
-        function fail(){window.webkit.messageHandlers.clipFailure.postMessage(1);}
-        function onYouTubeIframeAPIReady(){
-          player=new YT.Player('player',{host:'https://www.youtube-nocookie.com',videoId:'\(id)',
-            playerVars:{playsinline:1,rel:0},events:{
-              onReady:function(){ready=true;sync(muted,playing);},onError:fail,
-              onStateChange:function(e){if(e.data===1)window.webkit.messageHandlers.clipFailure.postMessage('playing');}
-            }});
-        }
-        setTimeout(function(){if(!ready)fail();},15000);
-        </script><script src="https://www.youtube.com/iframe_api" onerror="fail()"></script>
-        """
-        view.loadHTMLString(html, baseURL: URL(string: "https://net.lycro.stremiooled/"))
-        return view
-    }
-    func updateUIView(_ view: WKWebView, context: Context) {
-        context.coordinator.onFailure = failure
-        view.evaluateJavaScript("if(window.sync) sync(\(muted),\(playing));")
-    }
-    static func dismantleUIView(_ view: WKWebView, coordinator: Bridge) {
-        coordinator.onStart = nil
-        coordinator.onFailure = nil
-        view.configuration.userContentController.removeScriptMessageHandler(forName: "clipFailure")
-        view.stopLoading()
-        view.loadHTMLString("", baseURL: nil)
-    }
-}
-
-/// Render a single muted trailer only after the selected card settles.
-struct FeaturedTrailer: View {
-    let preview: ClipPreview
+    var failure: () -> Void
     @StateObject private var playback = ClipPlayback()
-    @State private var ready = false
-    @State private var failed = false
-    @State private var settled = false
-
     var body: some View {
         ZStack {
-            if settled, !failed {
-                if let url = preview.direct, !playback.failed.contains(url) {
-                    if let player = playback.players[url] {
-                        ClipLayer(player: player)
-                            .onReceive(player.publisher(for: \.timeControlStatus)) { state in
-                                if state == .playing { ready = true }
-                            }
-                    }
-                } else if let id = preview.youtube {
-                    ClipEmbed(id: id, muted: true, playing: true, started: { ready = true }) {
-                        failed = true
-                    }
-                }
-            }
+            if let player = playback.players[url] { ClipLayer(player: player) }
         }
-        .opacity(ready && !failed ? 1 : 0)
-        .animation(.easeInOut(duration: 0.3), value: ready)
-        .allowsHitTesting(false).accessibilityHidden(true)
-        .task {
-            do { try await Task.sleep(nanoseconds: 750_000_000) } catch { return }
-            settled = true
-            playback.configure(current: preview.direct, next: nil, playing: true, muted: true)
-            do { try await Task.sleep(nanoseconds: 10_000_000_000) } catch { return }
-            if !ready { failed = true; stop() }
-        }
-        .onDisappear { stop() }
+        .onAppear { sync() }
+        .onChange(of: playing) { _ in sync() }
+        .onChange(of: muted) { _ in sync() }
+        .onChange(of: playback.failed) { if $0.contains(url) { failure() } }
+        .onDisappear { playback.configure(current: nil, next: nil, playing: false, muted: true) }
     }
-
-    private func stop() {
-        settled = false
-        ready = false
-        playback.configure(current: nil, next: nil, playing: false, muted: true)
-    }
+    private func sync() { playback.configure(current: url, next: nil, playing: playing, muted: muted) }
 }
 
 private struct ClipArtwork: View {
@@ -248,7 +214,8 @@ private struct ClipArtwork: View {
     @State private var paused = false
     @State private var visible = false
     @State private var presentingDetail = false
-    @State private var failedEmbeds = Set<String>()
+    @AppStorage("clips.fill") private var fill = false
+    @AppStorage("clips.loop") private var loop = true
     @State private var finished = false
 
     private var active: Bool { visible && !presentingDetail && shell.tab == 1 && phase == .active }
@@ -263,11 +230,7 @@ private struct ClipArtwork: View {
               !playback.failed.contains(url) else { return nil }
         return url
     }
-    private var youtube: String? {
-        guard direct(index) == nil, let id = preview?.youtube, !failedEmbeds.contains(id) else { return nil }
-        return id
-    }
-    private var hasTrailer: Bool { direct(index) != nil || youtube != nil }
+    private var hasTrailer: Bool { direct(index) != nil }
 
     var body: some View {
         NavigationStack {
@@ -307,12 +270,17 @@ private struct ClipArtwork: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                 sync(allowPreload: false)
-                previews = previews.filter { $0.key == current?.catalogIdentity }
+                // Retain lightweight URLs so scrolling backwards still works.
             }
             .onChange(of: playback.failed) { _ in sync() }
             .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { event in
                 guard let item = event.object as? AVPlayerItem, let url = direct(index),
                       playback.players[url]?.currentItem === item else { return }
+                if loop, active, !paused, let player = playback.players[url] {
+                    player.seek(to: .zero)
+                    player.play()
+                    return
+                }
                 finished = true
                 paused = true
             }
@@ -337,6 +305,10 @@ private struct ClipArtwork: View {
     private func controls(_ title: Title, selected: Bool) -> some View {
         VStack(spacing: 12) {
             if selected && hasTrailer {
+                Button { fill.toggle() } label: {
+                    Image(systemName: fill ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .frame(width: 44, height: 44).background(.ultraThinMaterial, in: Circle())
+                }.accessibilityLabel(fill ? "Fit trailer" : "Fill screen")
                 Button { muted.toggle(); sync() } label: {
                     Image(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                         .frame(width: 44, height: 44).background(.ultraThinMaterial, in: Circle())
@@ -388,6 +360,10 @@ private struct ClipArtwork: View {
                                    startPoint: .top, endPoint: .bottom).allowsHitTesting(false)
                     HStack(alignment: .bottom, spacing: 12) {
                         VStack(alignment: .leading, spacing: 8) {
+                            if offset == index && !hasTrailer, let id = info.youtube,
+                               let url = URL(string: "https://www.youtube.com/watch?v=" + id) {
+                                Link("Open on YouTube ↗", destination: url).font(.footnote.bold())
+                            }
                             if offset == index && hasTrailer {
                                 Button(action: togglePreview) {
                                     Image(systemName: paused ? "play.fill" : "pause.fill")
@@ -400,6 +376,7 @@ private struct ClipArtwork: View {
                                     .frame(minHeight: 44)
                             }.accessibilityLabel("Play " + title.name)
                             if !compact {
+                                if offset == index { RatingStrip(addon: info.ratings, title: title, review: info.review, compact: true) }
                                 Text(info.tags).font(.caption.bold()).lineLimit(1)
                                 Text(info.caption).font(.subheadline).lineLimit(3)
                                 if offset == index, let url = direct(index), let player = playback.players[url] {
@@ -419,19 +396,19 @@ private struct ClipArtwork: View {
     private func media(_ title: Title, info: ClipPreview, selected: Bool) -> some View {
         GeometryReader { bounds in
             ZStack {
+                ClipArtwork(background: info.background, poster: info.poster ?? title.poster)
+                    .frame(width: bounds.size.width, height: fill ? bounds.size.height : bounds.size.width * 9 / 16).clipped()
                 if selected && active && started == title.catalogIdentity, let url = direct(index), let player = playback.players[url] {
-                    ClipLayer(player: player)
-                } else if selected && active && started == title.catalogIdentity, let id = youtube {
-                    ClipEmbed(id: id, muted: muted, playing: !paused) { failedEmbeds.insert(id) }
-                        .id(id).aspectRatio(16.0 / 9, contentMode: .fit)
-                } else {
-                    let url = info.background ?? info.poster ?? title.poster
-                    if url?.host != nil {
-                        ClipArtwork(background: info.background, poster: info.poster ?? title.poster)
-                    } else {
-                        Image(systemName: "film").font(.largeTitle).foregroundStyle(.secondary)
-                    }
+                    ClipLayer(player: player, fill: fill)
+                        .contentShape(Rectangle()).onTapGesture { togglePreview() }
                 }
+            }.offset(y: fill ? 0 : -bounds.size.height * 0.09)
+            .overlay(alignment: .topLeading) {
+                HStack {
+                    Text("Clips").font(.title2.bold())
+                    Spacer()
+                    Text(info.review.duration ?? info.year).font(.caption.bold().monospacedDigit())
+                }.padding(16)
             }.frame(width: bounds.size.width, height: bounds.size.height)
                 .clipped()
         }
@@ -458,15 +435,22 @@ private struct ClipArtwork: View {
         #endif
         var result = ClipPreview()
         var found = false
+        if let index = providers.firstIndex(of: fallback) {
+            providers.remove(at: index)
+            providers.insert(fallback, at: 0)
+        }
         for provider in providers {
             if Task.isCancelled { return }
             guard let item = try? await StremioServices.client.metadata(title, manifest: provider) else { continue }
             found = true
             result.merge(item)
-            if result.restricted || result.direct != nil || result.youtube != nil { break }
+            if result.restricted || result.direct != nil || !result.year.isEmpty { break }
         }
         guard !Task.isCancelled else { return }
         if !found { result.restricted = !Parental.allows(certification: nil, genres: []) }
+        if result.direct != nil { previews[title.catalogIdentity] = result; sync() }
+        await result.enrich(title)
+        guard !Task.isCancelled else { return }
         previews[title.catalogIdentity] = result
         sync()
     }
@@ -475,10 +459,12 @@ private struct ClipArtwork: View {
         loading = true
         defer { loading = false }
         #if targetEnvironment(simulator)
+        if let sample = AppShellState.previewSample { titles = [sample]; return }
         if DemoCatalog.enabled { titles = DemoCatalog.titles; return }
         #endif
         let fallback = API.cinema.appendingPathComponent("manifest.json")
         var candidates = [Title]()
+        await withTaskGroup(of: [Title].self) { group in
         for kind in ["movie", "series"] {
             let addon = profile.installed.first { addon in
                 addon.manifest != nil && addon.catalogs.contains {
@@ -488,12 +474,36 @@ private struct ClipArtwork: View {
             let catalog = addon?.catalogs.first { $0.type == kind && $0.canBrowse && $0.defaultGenre == nil }
             guard let target = catalog ?? Addon.Catalog(["type": kind, "id": "top", "name": "Popular"]) else { continue }
             let request = CatalogRequest(manifest: addon?.manifest ?? fallback, catalog: target)
-            let items = try? await StremioServices.client.titles(request)
-            guard !Task.isCancelled else { return }
-            candidates.append(contentsOf: (items ?? []).prefix(10))
+            group.addTask { (try? await StremioServices.client.titles(request)) ?? [] }
+        }
+        for await items in group {
+            candidates.append(contentsOf: items.prefix(10))
+        }
         }
         var seen = Set<String>()
-        titles = candidates.filter { seen.insert($0.catalogIdentity).inserted }
+        let pool = candidates.filter { seen.insert($0.catalogIdentity).inserted }.shuffled()
+        // Fill the feed with playable titles first. Publish the first match without
+        // waiting for a whole batch or for the remaining catalog.
+        var fallback = [Title]()
+        for start in stride(from: 0, to: pool.count, by: 3) {
+            if Task.isCancelled { return }
+            await withTaskGroup(of: Title.self) { group in
+                for title in pool.dropFirst(start).prefix(3) {
+                    group.addTask { await loadPreview(title); return title }
+                }
+                for await title in group {
+                    guard !Task.isCancelled, let info = previews[title.catalogIdentity], !info.restricted else { continue }
+                    if info.direct != nil {
+                        titles.append(title)
+                        loading = false
+                    } else { fallback.append(title) }
+                }
+            }
+            if !canPreload && !titles.isEmpty { break }
+            if titles.isEmpty && fallback.count >= 3 { titles = fallback; loading = false }
+        }
+        if titles.isEmpty { titles = fallback }
+        else if !canPreload { titles += pool.filter { !titles.contains($0) && previews[$0.catalogIdentity] == nil } }
     }
 }
 

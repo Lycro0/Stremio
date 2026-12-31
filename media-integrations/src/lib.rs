@@ -1,3 +1,4 @@
+pub mod reviews;
 pub mod cinema;
 use std::{
     collections::HashMap,

@@ -1,21 +1,27 @@
 import SwiftUI
-import WebKit
 
-/// In-app YouTube trailer (privacy-enhanced embed) shown full screen on black, with a close button.
 struct TrailerPlayer: View {
     let youtubeID: String
+    var direct: URL? = nil
     @Environment(\.dismiss) private var dismiss
-
-    init(youtubeID: String) {
-        self.youtubeID = youtubeID
-    }
+    @Environment(\.scenePhase) private var phase
+    @State private var failed = false
+    @State private var paused = false
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Color.black.ignoresSafeArea()
-            TrailerWebView(youtubeID: youtubeID)
-                .aspectRatio(16 / 9, contentMode: .fit)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let direct, !failed {
+                NativeTrailer(url: direct, muted: false, playing: phase == .active && !paused) { failed = true }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle()).onTapGesture { paused.toggle() }
+                    .overlay { if paused { Image(systemName: "play.fill").font(.largeTitle).allowsHitTesting(false) } }
+            } else if !youtubeID.isEmpty, let url = URL(string: "https://www.youtube.com/watch?v=" + youtubeID) {
+                Link("Watch on YouTube ↗", destination: url)
+                    .buttonStyle(.borderedProminent).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Text("Trailer unavailable").frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
                     .font(.headline.weight(.bold))
@@ -50,44 +56,5 @@ struct TrailerPlayer: View {
 
     private static func isValid(_ id: String) -> Bool {
         !id.isEmpty && id.count <= 20 && id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
-    }
-}
-
-private struct TrailerWebView: UIViewRepresentable {
-    let youtubeID: String
-
-    func makeUIView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.allowsInlineMediaPlayback = true
-        config.mediaTypesRequiringUserActionForPlayback = []
-        let view = WKWebView(frame: .zero, configuration: config)
-        view.isOpaque = false
-        view.backgroundColor = .black
-        view.scrollView.backgroundColor = .black
-        view.scrollView.isScrollEnabled = false
-        load(view)
-        return view
-    }
-
-    func updateUIView(_ view: WKWebView, context: Context) {}
-
-    static func dismantleUIView(_ view: WKWebView, coordinator: ()) {
-        view.stopLoading()
-        view.loadHTMLString("", baseURL: nil)
-    }
-
-    private func load(_ view: WKWebView) {
-        let id = youtubeID.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? youtubeID
-        let src = "https://www.youtube-nocookie.com/embed/\(id)?playsinline=1&autoplay=1&rel=0&modestbranding=1"
-        let html = """
-        <!DOCTYPE html><html><head>
-        <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-        <style>html,body{margin:0;padding:0;background:#000;height:100%;overflow:hidden}
-        iframe{position:absolute;top:0;left:0;width:100%;height:100%;border:0}</style>
-        </head><body>
-        <iframe src="\(src)" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
-        </body></html>
-        """
-        view.loadHTMLString(html, baseURL: URL(string: "https://www.youtube-nocookie.com"))
     }
 }
