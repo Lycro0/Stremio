@@ -262,9 +262,15 @@ public final class MainActivity extends Activity {
         append(info,controls);
         // Some launchers leave the window in touch mode. The first remote
         // direction should move the highlight instead of just acquiring one.
-        nav.getChildAt(1).setFocusableInTouchMode(true);
+        View homeButton = nav.getChildAt(1);
+        View detailsButton = controls.getChildAt(0);
+        homeButton.setId(View.generateViewId());
+        detailsButton.setId(View.generateViewId());
+        homeButton.setNextFocusDownId(detailsButton.getId());
+        detailsButton.setNextFocusUpId(homeButton.getId());
+        homeButton.setFocusableInTouchMode(true);
         show(scroll,false);
-        nav.getChildAt(1).requestFocus();
+        homeButton.requestFocus();
         for (String type : new String[]{"movie","series"}) {
             append(body,label("movie".equals(type) ? "Popular films" : "Popular series",18,WHITE,true));
             LinearLayout host = stack(false);
