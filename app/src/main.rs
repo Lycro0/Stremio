@@ -389,7 +389,7 @@ async fn finish_startup(
         .context("could not load local profiles")?;
     let active_profile_id = select_startup_profile(&ui, local_profiles, active_profile_id).await?;
     core_env::set_active_profile_scope(active_profile_id.as_str());
-    config::init_config().await;
+    config::init_config().await?;
     let mut config = config::load_config();
     download_manager.set_bandwidth_limit(
         (config.download_bandwidth_limit_bps > 0).then_some(config.download_bandwidth_limit_bps),
@@ -404,6 +404,7 @@ async fn finish_startup(
             .await
             .context("could not remove a migrated provider key from local storage")?;
     }
+    config::flush().await?;
     apply_theme(&ui, &config);
     ui.set_settings_hardware_acceleration(config.hardware_acceleration);
     ui.set_settings_thumbnail_previews(config.thumbnail_previews_enabled);

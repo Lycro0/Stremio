@@ -50,6 +50,7 @@ struct UpNextCard: View {
                         .background(Capsule().fill(extrasAccent.opacity(0.25)))
                         .frame(minHeight: 44)
                     }
+                    .keyboardShortcut(.return, modifiers: [])
                     Button("Cancel", action: onCancel)
                         .frame(minHeight: 44)
                         .font(.caption.weight(.semibold))

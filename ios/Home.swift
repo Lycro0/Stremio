@@ -86,13 +86,21 @@ fileprivate enum HomeLoader {
         let resume: [HomeResume]
         let added: [HomeAdded]
         let saved: Set<String>
+        let viewed: Set<String>
     }
 
     static func library(_ token: ViewerLibrary) async -> LibrarySnapshot? {
         guard let items = try? await token.items(), !Task.isCancelled else { return nil }
         let saved = Set(items.filter { $0["temp"] as? Bool != true && $0["removed"] as? Bool != true }
             .compactMap { ($0["_id"] ?? $0["id"]) as? String })
-        return LibrarySnapshot(resume: resume(items), added: recentlyAdded(items), saved: saved)
+        let viewed = Set(items.compactMap { item -> String? in
+            let state = item["state"] as? API.Object ?? [:]
+            guard ["timeOffset", "timesWatched", "flaggedWatched", "timeWatched"].contains(where: {
+                (state[$0] as? NSNumber)?.doubleValue ?? 0 > 0
+            }) else { return nil }
+            return (item["_id"] ?? item["id"]) as? String
+        })
+        return LibrarySnapshot(resume: resume(items), added: recentlyAdded(items), saved: saved, viewed: viewed)
     }
 
     static func resume(_ items: [API.Object]) -> [HomeResume] {
@@ -168,6 +176,7 @@ fileprivate struct HomeMeta {
     var background: URL?
     var logo: URL?
     var year = ""
+    var preview = ClipPreview()
     var synopsis = ""
     var genres = [String]()
 
@@ -215,7 +224,9 @@ extension HomeLoader {
         for manifest in providers {
             if Task.isCancelled { return nil }
             guard let item = try? await StremioServices.client.metadata(title, manifest: manifest) else { continue }
-            let parsed = HomeMeta(item.raw)
+            var parsed = HomeMeta(item.raw)
+            parsed.preview.merge(item)
+            if parsed.preview.restricted { return nil }
             if parsed.background == nil && parsed.poster == nil && parsed.genres.isEmpty && parsed.logo == nil && parsed.synopsis.isEmpty { continue }
             return parsed
         }
@@ -274,6 +285,13 @@ struct HomeView: View {
     @State private var loading = true
     @State private var heroMeta = [String: HomeMeta]()
     @State private var heroIndex = 0
+    @State private var seed = Int.random(in: 0..<Int.max)
+    @State private var viewed = Set<String>()
+    @State private var heroVisible = false
+    @AppStorage("home.shuffle") private var shuffleHome = true
+    @AppStorage("home.autoplay") private var autoplay = true
+    @AppStorage("home.rotate") private var rotate = true
+    @Environment(\.scenePhase) private var scene
     @State private var mutationFailed = false
     @State private var savingResume = Set<String>()
     @Environment(\.accessibilityReduceTransparency) private var opaque
@@ -314,6 +332,7 @@ struct HomeView: View {
             .navigationDestination(for: Title.self) { Detail(title: $0) }
             .navigationDestination(for: HomeSeeAll.self) { HomeCatalogGrid(target: $0) }
             .refreshable {
+                seed = Int.random(in: 0..<Int.max)
                 if !DemoCatalog.enabled { await profile.refresh() }
                 await reload()
                 refreshGenre += 1
@@ -631,13 +650,28 @@ struct HomeView: View {
 
     private var heroItems: [Title] {
         let hidden = Set(layout.hidden)
-        for row in currentRows where !hidden.contains(row.id) && matchesRow(row) {
-            guard row.loaded else { return [] }
-            var seen = Set<String>()
-            let titles = row.titles.filter { matches($0) && seen.insert($0.catalogIdentity).inserted }
-            if !titles.isEmpty { return Array(titles.prefix(5)) }
+        var seen = Set<String>()
+        var choices = [(Int, Title)]()
+        let shuffle = shuffleHome && !DemoCatalog.enabled
+        for row in currentRows where !hidden.contains(row.id) && matchesRow(row) && row.loaded {
+            for title in row.titles.prefix(60) where matches(title) {
+                if shuffle && (saved.contains(title.id) || viewed.contains(title.id)) { continue }
+                guard seen.insert(title.catalogIdentity).inserted else { continue }
+                var hash = Hasher()
+                hash.combine(seed)
+                hash.combine(title.catalogIdentity)
+                choices.append((hash.finalize(), title))
+            }
+            if !shuffle && !choices.isEmpty { break }
         }
-        return []
+        if shuffle { choices.sort { $0.0 < $1.0 } }
+        return choices.prefix(5).map { $0.1 }
+    }
+
+    private var heroActive: Bool {
+        heroVisible && shell.tab == 0 && path.isEmpty && scene == .active && !reduceMotion
+            && !DemoCatalog.enabled && !editing && !choosingProfile && !pickingGenre
+            && !spotlightOpen && !activity && !ProcessInfo.processInfo.isLowPowerModeEnabled
     }
 
     private var heroCarousel: some View {
@@ -649,11 +683,23 @@ struct HomeView: View {
                         ForEach(Array(items.enumerated()), id: \.element.catalogIdentity) { index, title in
                             HomeHeroCard(title: title, meta: heroMeta[title.catalogIdentity],
                                          resume: resume.first { $0.title.catalogIdentity == title.catalogIdentity && !$0.upNext },
-                                         saved: $saved)
+                                         previewing: heroActive && autoplay && index == heroIndex, saved: $saved)
                                 .tag(index)
                         }
                     }
                     .tabViewStyle(.page(indexDisplayMode: .never))
+                    .onGeometryChange(for: Bool.self) { geo in
+                        let rect = geo.frame(in: .named("feed"))
+                        return rect.midY > 60 && rect.midY < UIScreen.main.bounds.height - 65
+                    } action: { heroVisible = $0 }
+                    .onDisappear { heroVisible = false }
+                    .task(id: heroActive && rotate && items.count > 1 ? heroIndex : -1) {
+                        guard heroActive, rotate, items.count > 1 else { return }
+                        do { try await Task.sleep(nanoseconds: autoplay ? 22_000_000_000 : 9_000_000_000) }
+                        catch { return }
+                        guard !Task.isCancelled else { return }
+                        withAnimation { heroIndex = (heroIndex + 1) % max(1, heroItems.count) }
+                    }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: CinemaLayout.hero, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: CinemaLayout.hero, style: .continuous)
@@ -899,10 +945,11 @@ struct HomeView: View {
                 resume = snapshot.resume
                 added = snapshot.added
                 saved = snapshot.saved
+                viewed = snapshot.viewed
             } else {
                 saved = Set(profile.library.map(\.id))
             }
-        } else { resume = []; added = []; because = nil; saved = [] }
+        } else { resume = []; added = []; because = nil; saved = []; viewed = [] }
         await browse
         let latest = await updates
         guard token == generation, !Task.isCancelled else { return }
@@ -1109,6 +1156,7 @@ fileprivate struct HomeHeroCard: View {
     let title: Title
     let meta: HomeMeta?
     let resume: HomeResume?
+    let previewing: Bool
     @Binding var saved: Set<String>
     @EnvironmentObject private var profile: Profile
     @State private var saving = false
@@ -1153,6 +1201,13 @@ fileprivate struct HomeHeroCard: View {
                     .animation(reduced ? nil : .easeOut(duration: 0.22), value: attempt)
                     .clipped().contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("Details for " + title.name)
+            if previewing, let preview = meta?.preview, preview.direct != nil || preview.youtube != nil {
+                FeaturedTrailer(preview: preview)
+                    .id(title.catalogIdentity)
+                    .aspectRatio(16.0 / 9, contentMode: .fit)
+                    .frame(maxHeight: .infinity, alignment: .top).padding(.top, 18)
+                    .allowsHitTesting(false)
+            }
             LinearGradient(stops: [.init(color: .clear, location: 0.52),
                                    .init(color: .black.opacity(0.67), location: 0.8),
                                    .init(color: .black.opacity(0.91), location: 1)],

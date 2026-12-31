@@ -9,6 +9,10 @@ private struct DownloadUsage: View {
 
 struct SettingsView: View {
     @EnvironmentObject private var viewers: ViewerDirectory
+    @AppStorage("home.shuffle") private var shuffleHome = true
+    @AppStorage("home.autoplay") private var homeAutoplay = true
+    @AppStorage("home.rotate") private var rotate = true
+    @AppStorage("discover.shuffle") private var shuffleDiscover = true
     @AppStorage("home.hideServerIcons") private var hideServers = false
     @State private var choosingViewer = false
     @State private var signingOut = false
@@ -75,6 +79,10 @@ struct SettingsView: View {
                     hideServers = false
                     hideSpoilers = false
                     portraits = true
+                    shuffleHome = true
+                    shuffleDiscover = true
+                    homeAutoplay = true
+                    rotate = true
                     muteClips = true
                     autoplay = true
                     preload = true
@@ -163,6 +171,10 @@ struct SettingsView: View {
     @ViewBuilder private var browsingSections: some View {
         if matches(GroupName.browsing.rawValue) {
             Section {
+                Toggle("Shuffle unseen Home features", isOn: $shuffleHome)
+                Toggle("Shuffle unseen Discover titles", isOn: $shuffleDiscover)
+                Toggle("Play muted Home trailers", isOn: $homeAutoplay)
+                Toggle("Rotate featured titles", isOn: $rotate)
                 NavigationLink("Title ratings") { RatingSettings() }
                 Toggle("Hide media server icons on Home", isOn: $hideServers)
                 Toggle("Cast portraits from Cinemeta Live and TMDB", isOn: $portraits)
@@ -286,6 +298,8 @@ struct PlayerSettingsView: View {
     @AppStorage("player.skipIntroAuto") private var skipIntroAuto = false
     @AppStorage("player.gestures") private var gestures = true
     @AppStorage("player.defaultSpeed") private var defaultSpeed = 1.0
+    @AppStorage("player.preferOriginal") private var original = true
+    @AppStorage("player.remember") private var remember = true
     @AppStorage("player.preferredAudioLang") private var audioLang = ""
     @AppStorage("player.preferredSubLang") private var subLang = "en"
     @AppStorage("player.subtitlePolicy") private var subtitlePolicy = "full"
@@ -359,7 +373,9 @@ struct PlayerSettingsView: View {
                 // and may override display-link pacing. AVDisplayManager is unavailable here.
             }
             Section("Languages") {
-                Picker("Audio", selection: $audioLang) {
+                Toggle("Remember player changes", isOn: $remember)
+                Toggle("Prefer original audio", isOn: $original)
+                Picker(original ? "Fallback audio" : "Audio", selection: $audioLang) {
                     Text("Default").tag("")
                     ForEach(Self.languages, id: \.code) { Text($0.name).tag($0.code) }
                 }

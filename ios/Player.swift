@@ -128,6 +128,7 @@ final class PlaybackClock: ObservableObject {
 
 // Player preferences shared with Settings (keys are a cross-file contract).
 enum PlayerPrefs {
+    static var remember: Bool { ViewerPrefs.current.object(forKey: "player.remember") as? Bool ?? true }
     static var autoNext: Bool { ViewerPrefs.current.object(forKey: "player.autoNext") as? Bool ?? true }
     static var defaultSpeed: Float {
         let value = ViewerPrefs.current.object(forKey: "player.defaultSpeed") as? Double ?? 1
@@ -233,6 +234,7 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     private var avSubtitleSource: [MediaPlayerTrack] = []
     private var aspectMode = AspectMode.fit
     private var audioPrefApplied = false
+    var originalLanguage = ""
     private var candidates: [SubtitleCandidate] = []
     private var dispositions: [Int32: LocalTrackFlags] = [:]
     private var avLegible: AVMediaSelectionGroup?
@@ -287,7 +289,10 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
         url = source.url
         sourceDescription = source.name
         speed = PlayerPrefs.defaultSpeed
-        if let videoID, resumeStore.bool(forKey: "sub.off." + videoID) {
+        if PlayerPrefs.remember {
+            audioDelay = max(-10, min(10, resumeStore.double(forKey: "player.audioDelay")))
+            aspect = AspectMode(rawValue: resumeStore.string(forKey: "player.aspect") ?? "") ?? .fit
+        } else if let videoID, resumeStore.bool(forKey: "sub.off." + videoID) {
             captions.choose(.off, user: true)
         }
     }
@@ -710,8 +715,13 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
     private func applyPreferences() {
         if !audioPrefApplied, !audioTracks.isEmpty {
             audioPrefApplied = true
-            let lang = PlayerPrefs.audioLang
-            if let match = audioTracks.first(where: { SubLang.matches(lang, code: $0.code) }), match.index != currentAudio {
+            let preferOriginal = resumeStore.object(forKey: "player.preferOriginal") as? Bool ?? true
+            let tracks = audioTracks.filter { !$0.name.localizedCaseInsensitiveContains("commentary") &&
+                !$0.name.localizedCaseInsensitiveContains("audio description") }
+            let original = tracks.first { $0.name.localizedCaseInsensitiveContains("original") }
+                ?? tracks.first { SubLang.matches(originalLanguage, code: $0.code) }
+            let fallback = tracks.first { SubLang.matches(PlayerPrefs.audioLang, code: $0.code) }
+            if let match = (preferOriginal ? original : nil) ?? fallback, match.index != currentAudio {
                 selectAudio(match.index)
             }
         }
@@ -731,6 +741,26 @@ private final class PlaybackSession: ObservableObject, KSPlayerLayerDelegate {
             captions.choose(.off, user: false)
         }
         applyRenderer()
+    }
+
+    func chooseAudio(_ index: Int32) {
+        audioPrefApplied = true
+        selectAudio(index)
+        guard PlayerPrefs.remember, let track = audioTracks.first(where: { $0.index == index }) else { return }
+        let code = SubLang.normalize(track.code)
+        guard code.count == 2 else { return }
+        resumeStore.set(code, forKey: "player.preferredAudioLang")
+        resumeStore.set(false, forKey: "player.preferOriginal")
+    }
+
+    func chooseSubtitle(_ index: Int32) {
+        selectSubtitle(index)
+        guard PlayerPrefs.remember else { return }
+        let language = subtitleTracks.first { $0.index == index }?.code ?? ""
+        let code = SubLang.normalize(language)
+        if index < 0 || code.count == 2 {
+            resumeStore.set(index < 0 ? "" : code, forKey: "player.preferredSubLang")
+        }
     }
 
     func selectAudio(_ index: Int32) {
@@ -1251,6 +1281,9 @@ struct Cinema: View {
             NavigationStack { SubtitleSettingsPanel(titleDelay: session.videoID == nil ? nil : $titleDelay) }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: controls)
+        .onChange(of: session.aspect) { mode in
+            if PlayerPrefs.remember { ViewerPrefs.current.set(mode.rawValue, forKey: "player.aspect") }
+        }
         .statusBarHidden(!controls)
         .persistentSystemOverlays(.hidden)
         .preferredColorScheme(.dark)
@@ -1261,6 +1294,7 @@ struct Cinema: View {
             }
             Orientation.request(.landscape)
             sleep.onFire = { [weak session] in Task { @MainActor [weak session] in session?.pauseForSleep() } }
+            session.originalLanguage = OriginalLanguage.get(parentID ?? session.videoID ?? "")
             session.start()
             scheduleHide()
         }
@@ -1374,7 +1408,7 @@ struct Cinema: View {
                                      enabled: session.captions.owner == .external,
                                      autoSelect: session.tracksReady && session.captions.owner == .off && !session.captions.manual,
                                      policy: session.subtitlePolicy, audio: session.audioLanguage,
-                                     claim: { session.requestExternal($0) }, disable: { session.selectSubtitle(-1) })
+                                     claim: { session.requestExternal($0) }, disable: { session.chooseSubtitle(-1) })
                 }
             }
             .environment(\.useHDRCaptionWhite, hdr)
@@ -1517,6 +1551,7 @@ struct Cinema: View {
     private var speedMenu: some View {
         Menu {
             Picker("Speed", selection: Binding(get: { session.speed }, set: {
+                if PlayerPrefs.remember { ViewerPrefs.current.set(Double($0), forKey: "player.defaultSpeed") }
                 session.setSpeed($0); showToast("Speed " + speedLabel($0)); scheduleHide()
             })) {
                 ForEach(Self.speeds, id: \.self) { value in
@@ -1565,6 +1600,7 @@ struct Cinema: View {
 
     private func changeAudioDelay(_ step: Double) {
         session.setAudioDelay(session.audioDelay + step)
+        if PlayerPrefs.remember { ViewerPrefs.current.set(session.audioDelay, forKey: "player.audioDelay") }
         showToast(String(format: "Audio delay %+.1fs", session.audioDelay))
         scheduleHide()
     }
@@ -1577,7 +1613,7 @@ struct Cinema: View {
         Menu {
             Picker("Audio", selection: Binding(get: { session.currentAudio },
                                                set: { value in
-                session.selectAudio(value)
+                session.chooseAudio(value)
                 showToast("Audio: " + (session.audioTracks.first { $0.index == value }?.name ?? "Track"))
                 scheduleHide()
             })) {
@@ -1600,7 +1636,7 @@ struct Cinema: View {
                     Picker("Embedded", selection: Binding(get: { session.captions.owner == .external ? Int32(-2) : session.currentSubtitle },
                                                           set: { value in
                         guard value != -2 else { return }
-                        session.selectSubtitle(value)
+                        session.chooseSubtitle(value)
                         showToast("Subtitles: " + (session.subtitleTracks.first { $0.index == value }?.name ?? "Off"))
                         scheduleHide()
                     })) {
@@ -1613,8 +1649,8 @@ struct Cinema: View {
                     .pickerStyle(.inline)
                 }
                 if session.subtitleTracks.isEmpty, session.videoID != nil {
-                    Button { session.selectSubtitle(-1); showToast("Subtitles off for this title") } label: {
-                        Label("Off for this title", systemImage: "captions.bubble")
+                    Button { session.chooseSubtitle(-1); showToast("Subtitles off") } label: {
+                        Label(PlayerPrefs.remember ? "Off" : "Off for this title", systemImage: "captions.bubble")
                     }
                 }
                 Section {

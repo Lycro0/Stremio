@@ -101,12 +101,15 @@ struct ClipEmbed: UIViewRepresentable {
     let id: String
     let muted: Bool
     let playing: Bool
+    var started: (() -> Void)? = nil
     let failure: () -> Void
 
     final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        var onStart: (() -> Void)?
         var onFailure: (() -> Void)?
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            if message.frameInfo.isMainFrame { onFailure?() }
+            guard message.frameInfo.isMainFrame else { return }
+            if message.body as? String == "playing" { onStart?() } else { onFailure?() }
         }
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             if (error as NSError).code != NSURLErrorCancelled { onFailure?() }
@@ -122,6 +125,7 @@ struct ClipEmbed: UIViewRepresentable {
         config.mediaTypesRequiringUserActionForPlayback = []
         config.userContentController.add(context.coordinator, name: "clipFailure")
         let view = WKWebView(frame: .zero, configuration: config)
+        context.coordinator.onStart = started
         context.coordinator.onFailure = failure
         view.navigationDelegate = context.coordinator
         view.scrollView.isScrollEnabled = false
@@ -138,7 +142,8 @@ struct ClipEmbed: UIViewRepresentable {
         function onYouTubeIframeAPIReady(){
           player=new YT.Player('player',{host:'https://www.youtube-nocookie.com',videoId:'\(id)',
             playerVars:{playsinline:1,rel:0},events:{
-              onReady:function(){ready=true;sync(muted,playing);},onError:fail
+              onReady:function(){ready=true;sync(muted,playing);},onError:fail,
+              onStateChange:function(e){if(e.data===1)window.webkit.messageHandlers.clipFailure.postMessage('playing');}
             }});
         }
         setTimeout(function(){if(!ready)fail();},15000);
@@ -152,10 +157,56 @@ struct ClipEmbed: UIViewRepresentable {
         view.evaluateJavaScript("if(window.sync) sync(\(muted),\(playing));")
     }
     static func dismantleUIView(_ view: WKWebView, coordinator: Bridge) {
+        coordinator.onStart = nil
         coordinator.onFailure = nil
         view.configuration.userContentController.removeScriptMessageHandler(forName: "clipFailure")
         view.stopLoading()
         view.loadHTMLString("", baseURL: nil)
+    }
+}
+
+/// Render a single muted trailer only after the selected card settles.
+struct FeaturedTrailer: View {
+    let preview: ClipPreview
+    @StateObject private var playback = ClipPlayback()
+    @State private var ready = false
+    @State private var failed = false
+    @State private var settled = false
+
+    var body: some View {
+        ZStack {
+            if settled, !failed {
+                if let url = preview.direct, !playback.failed.contains(url) {
+                    if let player = playback.players[url] {
+                        ClipLayer(player: player)
+                            .onReceive(player.publisher(for: \.timeControlStatus)) { state in
+                                if state == .playing { ready = true }
+                            }
+                    }
+                } else if let id = preview.youtube {
+                    ClipEmbed(id: id, muted: true, playing: true, started: { ready = true }) {
+                        failed = true
+                    }
+                }
+            }
+        }
+        .opacity(ready && !failed ? 1 : 0)
+        .animation(.easeInOut(duration: 0.3), value: ready)
+        .allowsHitTesting(false).accessibilityHidden(true)
+        .task {
+            do { try await Task.sleep(nanoseconds: 750_000_000) } catch { return }
+            settled = true
+            playback.configure(current: preview.direct, next: nil, playing: true, muted: true)
+            do { try await Task.sleep(nanoseconds: 10_000_000_000) } catch { return }
+            if !ready { failed = true; stop() }
+        }
+        .onDisappear { stop() }
+    }
+
+    private func stop() {
+        settled = false
+        ready = false
+        playback.configure(current: nil, next: nil, playing: false, muted: true)
     }
 }
 

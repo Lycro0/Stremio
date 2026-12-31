@@ -122,6 +122,7 @@ struct DiscoverView: View {
     @State private var watchedIDs = Set<String>()
     @State private var libraryIDs = Set<String>()
     @State private var path = [Title]()
+    @AppStorage("discover.shuffle") private var shuffle = true
     @State private var autoFill = 0
     @AppStorage("discover.columns") private var columnCount = 3
     @State private var seen = Set<String>()
@@ -168,6 +169,7 @@ struct DiscoverView: View {
             if let minRating {
                 guard let rating = meta.rating, rating >= Double(minRating) else { return false }
             }
+            if shuffle && (libraryIDs.contains(meta.title.id) || watchedIDs.contains(meta.title.id)) { return false }
             if hideWatched && watchedIDs.contains(meta.title.id) { return false }
             return true
         }
@@ -353,7 +355,7 @@ struct DiscoverView: View {
         for obj in items {
             guard let id = (obj["_id"] ?? obj["id"]) as? String else { continue }
             let state = obj["state"] as? API.Object ?? [:]
-            if discoverNumber(state["flaggedWatched"]) > 0 || discoverNumber(state["timesWatched"]) > 0 { watched.insert(id) }
+            if discoverNumber(state["timeOffset"]) > 0 || discoverNumber(state["timeWatched"]) > 0 || discoverNumber(state["flaggedWatched"]) > 0 || discoverNumber(state["timesWatched"]) > 0 { watched.insert(id) }
             if obj["removed"] as? Bool != true && obj["temp"] as? Bool != true { library.insert(id) }
         }
         watchedIDs = watched
@@ -471,7 +473,8 @@ struct DiscoverView: View {
             lanes.append(raw)
         }
         let base = titles.count
-        for obj in Addon.Catalog.interleave(lanes) {
+        let page = Addon.Catalog.interleave(lanes)
+        for obj in shuffle ? page.shuffled() : page {
             if let meta = DiscoverMeta(obj, order:titles.count), seen.insert(meta.id).inserted {
                 titles.append(meta)
             }

@@ -47,7 +47,7 @@ fn fresh_sections(
         cards.sort_by_cached_key(|c| shuffled_rank(c.id.as_str()));
         for card in &cards {
             if matches!(card.media_type.as_str(), "series" | "movie" | "anime")
-                && seen.insert(card.id.clone())
+                && seen.insert(card.id.to_string())
             {
                 pool.push(card.clone());
             }

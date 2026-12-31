@@ -1107,13 +1107,10 @@ pub fn setup(
 
     // Hardware acceleration toggle callback
     ui.on_settings_change_hardware_acceleration({
-        let config_cloned = config.clone();
         let runtime = runtime.clone();
         move |enabled| {
-            let mut cfg = config_cloned.clone();
-            cfg.hardware_acceleration = enabled;
-            crate::config::save_config(&cfg);
-            let rt = runtime.clone();
+            crate::config::edit(|cfg| cfg.hardware_acceleration = enabled);
+            update_profile_settings(&runtime, |s| s.hardware_decoding = enabled);
             tokio::spawn(async move {
                 let _ = crate::db::set_setting("hardware_acceleration", &enabled.to_string()).await;
                 let _ = crate::db::insert_log(
@@ -1121,15 +1118,6 @@ pub fn setup(
                     &format!("Hardware acceleration toggle: {}", enabled),
                 )
                 .await;
-                if let Ok(model) = rt.model() {
-                    let mut settings = model.ctx.profile.settings.clone();
-                    settings.hardware_decoding = enabled;
-                    drop(model);
-                    rt.dispatch(RuntimeAction {
-                        field: None,
-                        action: Action::Ctx(ActionCtx::UpdateSettings(settings)),
-                    });
-                }
             });
             tracing::info!(
                 "Hardware acceleration toggled to: {}. Restart required.",
@@ -1332,14 +1320,16 @@ pub fn setup(
         }
     });
     ui.on_settings_change_audio_language({
-        let weak=ui.as_weak();
+        let weak = ui.as_weak();
         let runtime = runtime.clone();
         move |value| {
             let value = value.trim().to_owned();
             update_profile_settings(&runtime, |settings| {
                 settings.audio_language = (!value.is_empty()).then(|| language_code(&value));
-                crate::config::edit(|cfg|cfg.original_audio=false);
-                if let Some(ui)=weak.upgrade(){ui.set_original_audio(false);}
+                crate::config::edit(|cfg| cfg.original_audio = false);
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_original_audio(false);
+                }
             });
         }
     });

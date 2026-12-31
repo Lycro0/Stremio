@@ -5,6 +5,7 @@ struct TitleRatings: Equatable {
     enum Source: String, CaseIterable {
         case imdb = "IMDb", tomatoes = "Rotten Tomatoes", audience = "Popcornmeter"
         case metacritic = "Metacritic", tmdb = "TMDB", trakt = "Trakt", letterboxd = "Letterboxd"
+        case kitsu = "Kitsu"
         case tvmaze = "TVmaze", anime = "MyAnimeList", ebert = "Roger Ebert", users = "Metacritic users"
 
         init?(key: String) {
@@ -17,6 +18,7 @@ struct TitleRatings: Equatable {
             case "tmdb", "themoviedatabase": self = .tmdb
             case "trakt": self = .trakt
             case "letterboxd": self = .letterboxd
+            case "kitsu": self = .kitsu
             case "tvmaze": self = .tvmaze
             case "myanimelist", "mal": self = .anime
             case "rogerebert": self = .ebert
@@ -37,11 +39,15 @@ struct TitleRatings: Equatable {
     typealias Object = [String: Any]
     var scores = [Source: String]()
     var network: String?
+    var language: String?
+    var facts = [String]()
     var attribution: URL?
 
     mutating func merge(_ other: Self) {
         scores.merge(other.scores) { existing, _ in existing }
         network = network ?? other.network
+        language = language ?? other.language
+        for fact in other.facts where !facts.contains(fact) { facts.append(fact) }
         attribution = attribution ?? other.attribution
     }
 
@@ -62,6 +68,9 @@ struct TitleRatings: Equatable {
 
     static func addon(_ raw: Object) -> Self {
         var result = Self()
+        if let rawLanguage = (raw["original_language"] ?? raw["language"] ?? raw["Language"]) as? String {
+            result.language = rawLanguage.split(separator: ",").first.map { String($0.prefix(45)) }
+        }
         result.add(.imdb, raw["imdbRating"])
         result.add(.tmdb, raw["tmdbRating"])
         result.add(.metacritic, raw["Metascore"] ?? raw["metascore"])
@@ -104,10 +113,38 @@ struct TitleRatings: Equatable {
         return result
     }
 
+    static func animeID(_ id: String) -> String? {
+        guard id.hasPrefix("kitsu:") else { return nil }
+        let code = id.dropFirst(6)
+        guard (1...10).contains(code.count), code.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+        return String(code)
+    }
+
+    static func kitsu(_ raw: Object, id: String) -> Self {
+        guard let expected = animeID(id), let data = raw["data"] as? Object,
+              data["id"] as? String == expected, data["type"] as? String == "anime",
+              let attributes = data["attributes"] as? Object else { return Self() }
+        var result = Self()
+        result.add(.kitsu, attributes["averageRating"])
+        result.attribution = URL(string: "https://kitsu.io/anime/" + expected)
+        if let count = attributes["episodeCount"] as? Int, count > 0 { result.facts.append("\(count) episodes") }
+        if let minutes = attributes["episodeLength"] as? Int, minutes > 0 { result.facts.append("\(minutes) min") }
+        for key in ["ageRating", "status", "startDate"] {
+            if let text = attributes[key] as? String, !text.isEmpty { result.facts.append(String(text.prefix(32))) }
+        }
+        return result
+    }
+
     static func tvmaze(_ raw: Object, id: String) -> Self {
         var result = Self()
         guard (raw["externals"] as? Object)?["imdb"] as? String == id,
               let number = raw["id"] as? Int, number > 0 else { return result }
+        result.language = raw["language"] as? String
+        if let status = raw["status"] as? String { result.facts.append(String(status.prefix(32))) }
+        if let schedule = raw["schedule"] as? Object, raw["status"] as? String == "Running",
+           let days = schedule["days"] as? [String], !days.isEmpty {
+            result.facts.append(days.prefix(7).map { String($0.prefix(3)) }.joined(separator: ", "))
+        }
         result.add(.tvmaze, (raw["rating"] as? Object)?["average"])
         for key in ["webChannel", "network"] {
             if let name = (raw[key] as? Object)?["name"] as? String, !name.isEmpty {

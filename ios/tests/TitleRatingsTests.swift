@@ -18,6 +18,13 @@ import Foundation
             ["source": "rogerebert", "value": 3.5], ["source": "myanimelist", "value": 7, "score": 701]]]
         precondition(TitleRatings.mdbList(mdb, id: id, series: false).scores == [.letterboxd: "80%", .trakt: "78%", .ebert: "3.5/4"])
         precondition(TitleRatings.mdbList(mdb, id: "tt7654321", series: false).scores.isEmpty)
+        let anime: TitleRatings.Object = ["data": ["id": "12", "type": "anime",
+            "attributes": ["averageRating": "84.01", "episodeCount": 24, "episodeLength": 25]]]
+        let kitsu = TitleRatings.kitsu(anime, id: "kitsu:12")
+        precondition(kitsu.scores[.kitsu] == "84.0%" && kitsu.facts == ["24 episodes", "25 min"])
+        precondition(TitleRatings.kitsu(anime, id: "kitsu:13") == TitleRatings())
+        precondition(TitleRatings.animeID("kitsu:12/../../") == nil)
+        precondition(TitleRatings.addon(["language": "Korean, English"]).language == "Korean")
         let maze: TitleRatings.Object = ["id": 42, "externals": ["imdb": id], "rating": ["average": 7.9], "network": ["name": "Channel"]]
         precondition(TitleRatings.tvmaze(maze, id: "wrong") == TitleRatings())
         result.merge(.tvmaze(maze, id: id))

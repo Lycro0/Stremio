@@ -219,6 +219,7 @@ struct SkipButton: View {
             .shadow(color: Self.accent.opacity(0.35), radius: 6)
         }
         .buttonStyle(.plain)
+        .keyboardShortcut(.return, modifiers: [])
         .accessibilityLabel(title)
     }
 }

@@ -129,8 +129,34 @@ struct ViewerPicker: View {
         self.showSettings = showSettings
     }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    // Fixed title from the studio, independent of all viewers and their watch history.
-    private static let studio = "https://www.dreamworks.com/storage/movies/how-to-train-your-dragon/how-to-train-your-dragon-"
+    // Pick once before sign-in. No profile or history data goes to the studio.
+    private static let features: [(title: String, year: String)] = [
+        ("Shrek", "2001"),
+        ("Shrek 2", "2004"),
+        ("The Croods", "2013"),
+        ("Rise of the Guardians", "2012"),
+        ("Kung Fu Panda", "2008"),
+        ("Kung Fu Panda 2", "2011"),
+        ("Madagascar", "2005"),
+        ("Trolls", "2016"),
+        ("Home", "2015"),
+        ("How to Train Your Dragon", "2010"),
+        ("How to Train Your Dragon 2", "2014"),
+        ("Megamind", "2010"),
+        ("The Boss Baby", "2017"),
+        ("Abominable", "2019"),
+        ("Spirit Stallion of the Cimarron", "2002"),
+        ("The Prince of Egypt", "1998"),
+        ("Puss in Boots", "2011"),
+        ("Monsters vs Aliens", "2009"),
+        ("Bee Movie", "2007"),
+    ]
+    @State private var feature = Int.random(in: 0..<ViewerPicker.features.count)
+    private var film: (title: String, year: String) { Self.features[feature] }
+    private var studio: String {
+        let slug = film.title.lowercased().replacingOccurrences(of: " ", with: "-")
+        return "https://www.dreamworks.com/storage/movies/\(slug)/\(slug)-"
+    }
     @State private var posterVisible = false
     @State private var logoVisible = false
     @State private var selected: String?
@@ -294,14 +320,14 @@ struct ViewerPicker: View {
                                         if !posterVisible || !logoVisible {
                                             StremioMark().frame(height: 52).foregroundStyle(.white)
                                         }
-                                        CachedArtwork(url: URL(string: Self.studio + "logo.png"),
+                                        CachedArtwork(url: URL(string: studio + "logo.png"),
                                                       name: "", slot: .logo, fit: true, onLoaded: { logoVisible = true })
                                             .opacity(posterVisible && logoVisible ? 1 : 0)
                                     }
                                     .frame(width: min(236, bounds.size.width * 0.5), height: 72)
                                     .accessibilityElement(children: .ignore)
-                                    .accessibilityLabel(posterVisible && logoVisible ? "How to Train Your Dragon" : "Stremio")
-                                    Text(posterVisible && logoVisible ? "DreamWorks Animation  ·  2010" : "B Y   L Y C R O")
+                                    .accessibilityLabel(posterVisible && logoVisible ? film.title : "Stremio")
+                                    Text(posterVisible && logoVisible ? "DreamWorks Animation  ·  " + film.year : "B Y   L Y C R O")
                                         .font(.caption2.weight(.medium)).padding(.top, 8).padding(.bottom, 28)
                                 }
                                 grid(width: bounds.size.width)
@@ -311,7 +337,7 @@ struct ViewerPicker: View {
                             GeometryReader { geo in
                                 ZStack(alignment: .top) {
                                     Color.black
-                                    CachedArtwork(url: URL(string: Self.studio + "hero-image-mobile.jpg"),
+                                    CachedArtwork(url: URL(string: studio + "hero-image-mobile.jpg"),
                                                   name: "", slot: .billboard, onLoaded: { posterVisible = true })
                                         .frame(width: geo.size.width, height: geo.size.height * 0.77).clipped()
                                         .mask(LinearGradient(stops: [

@@ -35,6 +35,13 @@ struct AppShell: View {
                 }
             if shell.tab == 1 && shell.detailDepth == 0 { capsule }
         }
+        .background {
+            if shell.detailDepth == 0 {
+                Button("Search") { shell.tab = 2; shell.focusSearch += 1 }
+                    .keyboardShortcut("k", modifiers: .control)
+                    .opacity(0).accessibilityHidden(true)
+            }
+        }
         .environmentObject(shell)
         .environmentObject(tracker)
         .onReceive(NotificationCenter.default.publisher(for:.playbackSessionExpired)) { _ in

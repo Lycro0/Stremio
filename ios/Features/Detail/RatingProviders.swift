@@ -19,12 +19,14 @@ enum RatingKeys: String, CaseIterable {
 }
 
 struct RatingSettings: View {
+    @AppStorage("ratings.kitsu") private var kitsu = true
     @AppStorage("ratings.tvmaze") private var tvmaze = true
 
     var body: some View {
         Form {
             Section {
-                Toggle("TVmaze ratings and network", isOn: $tvmaze)
+                Toggle("TVmaze ratings, language and schedule", isOn: $tvmaze)
+                Toggle("Kitsu anime ratings and details", isOn: $kitsu)
                 Link("TVmaze · CC BY-SA", destination: URL(string: "https://www.tvmaze.com/api")!)
             } footer: {
                 Text("TVmaze receives the IMDb ID of series you open. No key needed.")
@@ -90,8 +92,13 @@ actor RatingsClient {
 
     private var cache: [String: (Date, TitleRatings)] = [:]
 
-    func load(title: Title, viewer: String, maze: Bool) async -> TitleRatings {
+    func load(title: Title, viewer: String, maze: Bool, kitsu: Bool) async -> TitleRatings {
         let id = title.id
+        if let number = TitleRatings.animeID(id) {
+            return await request(kitsu, "https://kitsu.io/api/edge/anime/" + number, [:], viewer, id) {
+                .kitsu($0, id: id)
+            }
+        }
         guard CinemaCredit.supports(title.type, id), !Task.isCancelled else { return TitleRatings() }
         let series = title.type == "series"
         let mdb = RatingKeys.mdb.read(viewer)
@@ -117,7 +124,7 @@ actor RatingsClient {
         guard enabled, !Task.isCancelled, var components = URLComponents(string: endpoint) else { return TitleRatings() }
         let key = viewer + endpoint + id
         if let (date, cached) = cache[key], date.timeIntervalSinceNow > -1800 { return cached }
-        components.queryItems = params.map { URLQueryItem(name: $0.key, value: $0.value) }
+        if !params.isEmpty { components.queryItems = params.map { URLQueryItem(name: $0.key, value: $0.value) } }
         guard let url = components.url else { return TitleRatings() }
         do {
             let (bytes, response) = try await session.bytes(from: url)
@@ -140,7 +147,20 @@ actor RatingsClient {
     }
 }
 
+@MainActor enum OriginalLanguage {
+    private static var languages = [String: String]()
+    static func remember(_ language: String?, id: String) {
+        guard let language, !language.isEmpty else { return }
+        if languages.count >= 128, let first = languages.keys.first { languages[first] = nil }
+        languages[ViewerPrefs.selectedID + "/" + id] = SubLang.normalize(language)
+    }
+    static func get(_ id: String) -> String {
+        languages[ViewerPrefs.selectedID + "/" + id] ?? ""
+    }
+}
+
 struct RatingStrip: View {
+    @AppStorage("ratings.kitsu") private var kitsu = true
     let addon: TitleRatings
     let title: Title
     @AppStorage("ratings.tvmaze") private var maze = true
@@ -167,11 +187,13 @@ struct RatingStrip: View {
                             Text(source.rawValue).foregroundColor(color(source))
                             Text(score).foregroundColor(.white)
                         }.accessibilityElement(children: .combine)
-                        if source == .tvmaze, let url = combined.attribution {
+                        if source == .tvmaze || source == .kitsu, let url = combined.attribution {
                             Link(destination: url) { badge }
                         } else { badge }
                     }
                 }
+                if let language = combined.language { Text(SubLang.display(language)) }
+                ForEach(combined.facts, id: \.self) { fact in Text(fact).foregroundStyle(.secondary) }
                 if let name = combined.network, let url = combined.attribution {
                     Link(destination: url) {
                         Text(combined.scores[.tvmaze] == nil ? "TVmaze · " + name : name)
@@ -179,10 +201,14 @@ struct RatingStrip: View {
                 }
             }.font(.caption.bold().monospacedDigit())
         }
-        .task(id: title.catalogIdentity + String(maze)) {
+        .task(id: title.catalogIdentity + String(maze) + String(kitsu)) {
             extras = TitleRatings()
-            let ratings = await RatingsClient.shared.load(title: title, viewer: ViewerPrefs.selectedID, maze: maze)
-            if !Task.isCancelled { extras = ratings }
+            OriginalLanguage.remember(addon.language, id: title.id)
+            let ratings = await RatingsClient.shared.load(title: title, viewer: ViewerPrefs.selectedID, maze: maze, kitsu: kitsu)
+            if !Task.isCancelled {
+                extras = ratings
+                OriginalLanguage.remember(addon.language ?? ratings.language, id: title.id)
+            }
         }
     }
 }

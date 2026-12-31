@@ -326,52 +326,27 @@ impl AppConfig {
     }
 }
 
-pub async fn init_config() {
-    let mut config = AppConfig::default();
-
-    // 1. Try to load from database settings table
-    let mut loaded_from_db = false;
-    if let Ok(conn) = crate::db::get_conn().await
-        && let Ok(mut rows) = conn
-            .query("SELECT value FROM settings WHERE key = 'app_config'", ())
-            .await
-        && let Ok(Some(row)) = rows.next().await
-        && let Ok(val_str) = row.get::<String>(0)
-        && let Ok(parsed) = serde_json::from_str::<AppConfig>(&val_str)
-    {
-        config = parsed;
-        loaded_from_db = true;
+fn restored_config(primary: Option<&str>, backup: Option<&str>) -> anyhow::Result<AppConfig> {
+    if primary.is_none() && backup.is_none() {
+        return Ok(AppConfig::default());
     }
-
-    // A clean install starts from database-backed defaults. Legacy working-
-    // directory files are intentionally left untouched for manual recovery.
-    if !loaded_from_db
-        && let Ok(conn) = crate::db::get_conn().await
-        && let Ok(serialized) = serde_json::to_string(&config)
-    {
-        let _ = conn
-            .execute(
-                "INSERT OR REPLACE INTO settings (key, value) VALUES ('app_config', ?)",
-                [serialized],
-            )
-            .await;
+    for raw in [primary, backup].into_iter().flatten() {
+        if let Ok(value) = serde_json::from_str::<AppConfig>(raw) {
+            return Ok(value);
+        }
+        tracing::warn!("could not read app preferences, trying previous snapshot");
     }
+    anyhow::bail!("Could not read app preferences. Existing data was preserved for recovery.")
+}
 
-    let migrated = config.migrate();
-    if migrated
-        && loaded_from_db
-        && let Ok(conn) = crate::db::get_conn().await
-        && let Ok(serialized) = serde_json::to_string(&config)
-    {
-        let _ = conn
-            .execute(
-                "INSERT OR REPLACE INTO settings (key, value) VALUES ('app_config', ?)",
-                [serialized],
-            )
-            .await;
-    }
-
+pub async fn init_config() -> anyhow::Result<()> {
+    let primary = crate::db::get_setting("app_config").await?;
+    let backup = crate::db::get_setting("app_config_previous").await?;
+    let mut config = restored_config(primary.as_deref(), backup.as_deref())?;
+    config.migrate();
     let _ = APP_CONFIG.set(RwLock::new(config));
+    // Startup also migrates legacy keys to secure storage before the first write.
+    Ok(())
 }
 
 pub fn load_config() -> AppConfig {
@@ -427,14 +402,28 @@ pub async fn flush() -> anyhow::Result<()> {
         return Ok(());
     }
     DIRTY.store(false, std::sync::atomic::Ordering::SeqCst);
-    let serialized = serde_json::to_string(&load_config())?;
-    let conn = crate::db::get_conn().await?;
-    conn.execute(
-        "INSERT OR REPLACE INTO settings (key, value) VALUES ('app_config', ?)",
-        [serialized],
-    )
-    .await?;
-    Ok(())
+    let mut current = load_config();
+    current.tidb_api_key.clear();
+    let serialized = serde_json::to_string(&current)?;
+    let previous = crate::db::get_setting("app_config").await?;
+    if let Some(mut old) = previous
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<AppConfig>(s).ok())
+    {
+        old.tidb_api_key.clear();
+        let backup = serde_json::to_string(&old)?;
+        if serialized != backup {
+            return crate::db::set_settings(&[
+                ("app_config_previous", &backup),
+                ("app_config", &serialized),
+            ])
+            .await;
+        }
+        if previous.as_deref() == Some(serialized.as_str()) {
+            return Ok(());
+        }
+    }
+    crate::db::set_setting("app_config", &serialized).await
 }
 
 pub fn parse_color(hex: &str) -> Option<slint::Color> {
@@ -462,6 +451,23 @@ pub fn parse_color(hex: &str) -> Option<slint::Color> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upgrades_and_recovery_keep_custom_preferences() {
+        let old = r#"{"config_version":6,"hardware_acceleration":false,"hover_trailer_preview_delay_ms":810}"#;
+        let mut saved = restored_config(Some(old), None).unwrap();
+        assert!(saved.original_audio && saved.random_home);
+        saved.player_defaults.speed = Some(1.25);
+        saved.random_discover = false;
+        let encoded = serde_json::to_string(&saved).unwrap();
+        for primary in [Some(encoded.as_str()), Some("{"), None] {
+            let cfg = restored_config(primary, Some(&encoded)).unwrap();
+            assert!(!cfg.hardware_acceleration && !cfg.random_discover);
+            assert_eq!(cfg.hover_trailer_preview_delay_ms, 810);
+            assert_eq!(cfg.player_defaults.speed, Some(1.25));
+        }
+        assert!(restored_config(Some("{"), None).is_err());
+    }
 
     #[test]
     fn invalid_color_channels_do_not_panic() {

@@ -348,6 +348,8 @@ struct ExternalCaptions: View {
                     guard !Task.isCancelled, selected?.id == file.id else { return }
                     loading = false
                     guard !parsed.isEmpty, claim(true) else { message = "No usable captions found."; return }
+                    let code = SubLang.normalize(file.lang)
+                    if PlayerPrefs.remember && code.count == 2 { preferredLang = code }
                     rate = .original
                     cues = parsed
                     activeURL = file.url
