@@ -15,7 +15,7 @@ jobs:
       - name: Verify TV signature and reproduce the payload
         run: |
           set -euo pipefail
-          sdkmanager "build-tools;35.0.0" "platforms;android-35" >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0" "platforms;android-35" >/dev/null
           apk=Stremio-TV-4.2.0.apk
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/apksigner" verify --verbose --print-certs "$apk" | tee signature
