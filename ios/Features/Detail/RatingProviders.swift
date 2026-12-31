@@ -177,6 +177,24 @@ actor RatingsClient {
     }
 }
 
+// XcodeGen copies these PNGs as individual resources, outside Assets.xcassets.
+// Resolve them once by filename so SwiftUI never treats them as asset names.
+private enum RatingArtwork {
+    static let images: [String: UIImage] = {
+        var images = [String: UIImage]()
+        for source in TitleRatings.Source.allCases {
+            for score in ["0%", "100%"] {
+                let key = source.icon(for: score)
+                guard images[key] == nil,
+                      let path = Bundle.main.path(forResource: "rating-" + key, ofType: "png"),
+                      let image = UIImage(contentsOfFile: path) else { continue }
+                images[key] = image.withRenderingMode(.alwaysOriginal)
+            }
+        }
+        return images
+    }()
+}
+
 struct RatingStrip: View {
     @AppStorage("ratings.kitsu") private var kitsu = true
     let addon: TitleRatings
@@ -222,11 +240,15 @@ struct RatingStrip: View {
                     ForEach(TitleRatings.Source.allCases, id: \.self) { source in
                         if let score = info.scores[source] {
                             let badge = HStack(spacing: 4) {
-                                Image("rating-" + source.icon(for: score))
-                                    .renderingMode(.original).resizable().scaledToFit()
-                                    .frame(width: source == .imdb ? 34 : 19, height: 19)
-                                    .clipShape(RoundedRectangle(cornerRadius: 3))
-                                if source == .users { Text("Users").font(.caption2) }
+                                if let image = RatingArtwork.images[source.icon(for: score)] {
+                                    Image(uiImage: image).renderingMode(.original).resizable()
+                                        .aspectRatio(contentMode: .fit)
+                                        .frame(width: source == .imdb ? 34 : 19, height: 19)
+                                        .clipShape(RoundedRectangle(cornerRadius: 3))
+                                    if source == .users { Text("Users").font(.caption2) }
+                                } else {
+                                    Text(source.rawValue).font(.caption2.bold()).foregroundColor(.white)
+                                }
                                 Text(compact ? String(score.split(separator: "/").first ?? "") : score).foregroundColor(.white)
                             }.accessibilityElement(children: .ignore).accessibilityLabel(source.rawValue + " " + score)
                             if let url = link(source) { Link(destination: url) { badge } } else { badge }

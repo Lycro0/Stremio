@@ -32,6 +32,9 @@ xcodebuild -quiet -project "$work/ios/StremioOLED.xcodeproj" -scheme StremioOLED
   ONLY_ACTIVE_ARCH=YES \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
 xcrun simctl bootstatus "$device" -b
+for icon in imdb critics-positive critics-negative audience-positive audience-negative tmdb tvmaze trakt metacritic kitsu anime ebert letterboxd; do
+  test -s "build-sim/Build/Products/Debug-iphonesimulator/StremioOLED.app/rating-$icon.png"
+done
 xcrun simctl install "$device" build-sim/Build/Products/Debug-iphonesimulator/StremioOLED.app
 bundle=net.lycro.stremiooled
 capture() {
@@ -63,7 +66,7 @@ capture search -StremioSearch
 capture clips -StremioClips
 for tab in Home Clips; do
   xcrun simctl launch --stdout="$PWD/smoke/native-$tab.log" "$device" "$bundle" "-Stremio$tab" -StremioPreviewCheck
-  sleep 6
+  sleep 10
   xcrun simctl io "$device" screenshot "smoke/native-$tab-a.png"
   sleep 4
   xcrun simctl io "$device" screenshot "smoke/native-$tab-b.png"
