@@ -4,13 +4,17 @@ mkdir -p smoke
 device=net.lycro.stremio.tv
 apk=Stremio-TV-4.2.0.apk
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-sdkmanager 'system-images;android-30;android-tv;x86' 'emulator' >smoke/sdk.txt
-echo no | avdmanager create avd -n tv -k 'system-images;android-30;android-tv;x86' --device tv_1080p || echo no | avdmanager create avd -n tv -k 'system-images;android-30;android-tv;x86'
-emulator -avd tv -no-snapshot -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on >smoke/emulator.log 2>&1 &
+sdkmanager 'system-images;android-30;default;x86_64' 'emulator' >smoke/sdk.txt
+echo no | avdmanager create avd -n tv -k 'system-images;android-30;default;x86_64' --device tv_1080p || echo no | avdmanager create avd -n tv -k 'system-images;android-30;default;x86_64'
+emulator -avd tv -skin 1920x1080 -no-snapshot -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on >smoke/emulator.log 2>&1 &
 trap 'adb logcat -d -s AndroidRuntime:E > smoke/crash.log || true; adb emu kill || true' EXIT
 timeout 180 adb wait-for-device
 timeout 300 bash -c 'until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done'
 sleep 10
+adb shell wm size 1920x1080
+adb shell wm density 320
+adb shell settings put system accelerometer_rotation 0
+adb shell settings put secure show_ime_with_hard_keyboard 0
 adb install -r "$apk"
 adb shell am start -W -n "$device/.MainActivity"
 sleep 8
