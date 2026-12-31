@@ -20,25 +20,31 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Require two successful builds and identical source trees
+      - name: Require three successful builds and identical source trees
         env:
           DESKTOP: "07c354925a7b381d8dc3e396d832dbe4336282b4"
           TV: "6515210f7c5157f1ed50c61385565b6cd3ff01b2"
+          APPLE: "c44ab7c4db5660c95c8792406b3427f0f5b025c3"
         run: |
           set -euo pipefail
-          git diff --exit-code "$DESKTOP" HEAD -- . ':!tv' ':!docs' ':!README.md' ':!.github/workflows/tv-420.yml' ':!.github/workflows/publish-420.yml' ':!scripts/test_billboard_timing.py'
+          git diff --exit-code "$DESKTOP" HEAD -- . ':!tv' ':!ios' ':!scripts/ios_simulator.sh' ':!.github/workflows/ios-420.yml' ':!docs' ':!README.md' ':!.github/workflows/tv-420.yml' ':!.github/workflows/publish-420.yml' ':!scripts/test_billboard_timing.py'
+          git diff --exit-code "$APPLE" HEAD -- ios scripts/ios_simulator.sh scripts/xcodegen.sh app/ui/assets/images .github/workflows/ios-420.yml
           git diff --exit-code "$TV" HEAD -- tv app/ui/assets/images .github/workflows/tv-420.yml
           successful_run() {
             path="repos/$GH_REPO/actions/runs?event=push&branch=release%2F$1&head_sha=$2"
             gh api "$path" | jq -er --arg workflow ".github/workflows/$3.yml" '[.workflow_runs[] | select(.path == $workflow)][0] | select(.conclusion == "success") | .id'
           }
           id=$(successful_run stremio-4.2.0 "$DESKTOP" release-420)
+          apple=$(successful_run iphone-4.2.0 "$APPLE" ios-420)
           tv=$(successful_run tv-4.2.0 "$TV" tv-420)
           gh api "repos/$GH_REPO/actions/runs/$id/jobs" | jq -e '
             [.jobs[] | select(.conclusion == "success") | .name] |
             contains(["Windows x64", "iphone", "iPhone Simulator", "candidate"])'
+          gh api "repos/$GH_REPO/actions/runs/$apple/jobs" | jq -e '
+            [.jobs[] | select(.conclusion == "success") | .name] | contains(["iphone", "iPhone Simulator"])'
           gh api "repos/$GH_REPO/actions/runs/$tv/jobs" | jq -e 'any(.jobs[]; .name == "tv" and .conclusion == "success")'
-          gh run download "$id" --name windows-installer --name iphone --name checksums --dir artifacts
+          gh run download "$id" --name windows-installer --name checksums --dir artifacts
+          gh run download "$apple" --name iphone --dir artifacts/iphone
           gh run download "$tv" --name tv --dir artifacts/tv
           git show "$TV:Stremio-TV-4.2.0.apk" | cmp - artifacts/tv/Stremio-TV-4.2.0.apk
       - name: Verify checksums and publish all five assets together
@@ -48,6 +54,9 @@ jobs:
           exe=StremioSetup-v4.2.0-x64.exe
           zip=stremio-native-v4.2.0-x86_64-pc-windows-msvc.zip
           ipa=Stremio-4.2.0.ipa
+          sed -i '/  Stremio-4\.2\.0\.ipa$/d' checksums/SHA256SUMS.txt
+          (cd iphone && sha256sum --check ipa.sha256)
+          cat iphone/ipa.sha256 >> checksums/SHA256SUMS.txt
           sha256sum "windows-installer/$exe" "windows-installer/$zip" "iphone/$ipa" |
             sed -E 's@  (windows-installer|iphone)/@  @' | cmp - checksums/SHA256SUMS.txt
           apk=Stremio-TV-4.2.0.apk
