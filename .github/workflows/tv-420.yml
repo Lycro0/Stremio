@@ -29,7 +29,7 @@ jobs:
         run: |
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
-          bash tv/smoke.sh
+          timeout --kill-after=20s 720 bash -x tv/smoke.sh
       - uses: actions/upload-artifact@v7
         if: always()
         with:
