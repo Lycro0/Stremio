@@ -260,6 +260,9 @@ public final class MainActivity extends Activity {
             }));
         }
         append(info,controls);
+        // Some launchers leave the window in touch mode. The first remote
+        // direction should move the highlight instead of just acquiring one.
+        nav.getChildAt(1).setFocusableInTouchMode(true);
         show(scroll,false);
         nav.getChildAt(1).requestFocus();
         for (String type : new String[]{"movie","series"}) {

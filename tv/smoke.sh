@@ -42,27 +42,32 @@ capture() {
   grep -Fq "$2" "smoke/$1.xml"
 }
 key() {
-  adb shell input keyevent "$@"
-  sleep 1
+  for code in "$@"; do
+    adb shell input keyevent "$code"
+    sleep 1
+  done
 }
 capture home "Popular films"
 key DPAD_RIGHT DPAD_CENTER
-capture search "Film or series title"
+capture search "Find titles"
 key BACK
 # An open software keyboard may consume the first Back.
 if adb shell dumpsys window | grep 'mCurrentFocus=' | grep -q "$device"; then
   timeout 30 adb shell uiautomator dump /sdcard/tree.xml
-  if adb shell cat /sdcard/tree.xml | grep -q 'Film or series title'; then key BACK; fi
+  if adb shell cat /sdcard/tree.xml | grep -q 'Find titles'; then key BACK; fi
 fi
 capture returned "Popular films"
 key DPAD_RIGHT DPAD_CENTER
-capture library "My List"
+capture library "Save titles from their details page"
 key BACK DPAD_RIGHT DPAD_CENTER
 capture source "Streaming source"
 adb shell am force-stop "$device"
 adb shell am start -W -n "$device/.MainActivity"
 sleep 6
 capture cold "Popular films"
+key DPAD_DOWN DPAD_CENTER
+sleep 4
+capture detail "Trailer"
 adb logcat -d -s AndroidRuntime:E > smoke/crash.log
 ! grep -q 'FATAL EXCEPTION' smoke/crash.log
 echo "Android TV installation, launcher, remote navigation and restart passed"
