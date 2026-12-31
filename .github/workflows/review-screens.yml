@@ -1,0 +1,45 @@
+name: Split iOS 4.0 simulator screenshots for review
+on:
+  push:
+    branches: [validation/screens-52869570779]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  screens:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: simulator-smoke
+          github-token: ${{ github.token }}
+          run-id: 52869570779
+          path: screenshots
+      - uses: actions/upload-artifact@v7
+        with:
+          name: launch
+          retention-days: 2
+          path: |
+            screenshots/intro-*.png
+            screenshots/profiles.png
+            screenshots/switcher.png
+            screenshots/plain.png
+            screenshots/pending.png
+      - uses: actions/upload-artifact@v7
+        with:
+          name: browsing
+          retention-days: 2
+          path: |
+            screenshots/home.png
+            screenshots/series.png
+            screenshots/search.png
+            screenshots/detail.png
+      - uses: actions/upload-artifact@v7
+        with:
+          name: more
+          retention-days: 2
+          path: |
+            screenshots/library.png
+            screenshots/accessible.png
+            screenshots/offline.png
+            screenshots/clips.png
