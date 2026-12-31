@@ -1,6 +1,6 @@
 # Stremio Native OLED
 
-Independent Windows x64 and iPhone builds by Lycro0. Distributed under GPL-3.0.
+Independent Windows x64, iPhone and Android TV builds by Lycro0. Distributed under GPL-3.0.
 
 [Download the latest stable release](https://github.com/Lycro0/Stremio/releases/latest) | [Build status](https://github.com/Lycro0/Stremio/actions/workflows/release-420.yml)
 
@@ -8,7 +8,11 @@ Run the unsigned StremioSetup EXE to update the existing Stremio Native installa
 
 Discord activity uses MPV events for episode changes, pause, resume, buffering, seeks and speed changes. While paused, activity shows a fixed position without a running timer. Enable Discord Rich Presence in settings and use the Discord desktop client.
 
-## Browsing in 4.1
+## Browsing in 4.2
+
+Home keeps the selected feature in place while new catalogues arrive and gives playing previews about 20 seconds. Personalization favors lists containing saved or watched titles. Switch it off in Settings for an even mix. Full dates and rating icons are shown when the source has the information.
+
+See [TV installation and playback](tv/README.md) for the new Fire OS and Android TV edition.
 
 iPhone Home now has a full-width cinematic feature with native muted previews, ratings, a synopsis and swipe navigation. In Clips tap the video to pause, use the expand control to change the crop or drag the timeline to seek. Preloading, looping and display options live in Settings.
 
