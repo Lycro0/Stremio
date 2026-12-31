@@ -191,7 +191,9 @@ fileprivate struct HomeMeta {
         }
         runtime = meta["runtime"] as? String ?? ""
         tagline = meta["tagline"] as? String ?? ""
-        if let videos = meta["videos"] as? [API.Object] {
+        if let n = meta["catalogSeasons"] as? Int, let total = meta["catalogEpisodes"] as? Int, n > 0 {
+            count = "\(n) season" + (n == 1 ? "" : "s") + "  ·  \(total) episodes"
+        } else if let videos = meta["videos"] as? [API.Object] {
             let seasons = videos.compactMap { $0["season"] as? Int }.filter { $0 > 0 }
             let n = Set(seasons).count
             if n > 0 { count = "\(n) season" + (n == 1 ? "" : "s") + "  ·  \(seasons.count) episodes" }
@@ -234,9 +236,9 @@ extension HomeLoader {
         if DemoCatalog.enabled { return HomeMeta(DemoCatalog.meta(title)) }
         let fallback = API.cinema.appendingPathComponent("manifest.json")
         let providers = providers.contains(fallback) ? [fallback] + providers.filter { $0 != fallback } : providers
-        for manifest in providers {
+        for manifest in providers.prefix(2) {
             if Task.isCancelled { return nil }
-            guard let item = try? await StremioServices.client.metadata(title, manifest: manifest) else { continue }
+            guard let item = try? await PreviewCatalog.metadata(title, from: manifest) else { continue }
             var parsed = HomeMeta(item.raw)
             parsed.preview.merge(item)
             if parsed.preview.restricted { return nil }
@@ -714,6 +716,9 @@ struct HomeView: View {
 
     private var heroCarousel: some View {
         let items = heroItems
+        let current = trailer(heroIndex)
+        let next = warmNext ? trailer((heroIndex + 1) % max(1, items.count)) : nil
+        let ready = items.map { heroMeta[$0.catalogIdentity]?.preview.direct }
         return VStack(spacing: 12) {
             Color.clear.frame(height: min(530, max(420, UIScreen.main.bounds.width * 1.17)))
                 .overlay {
@@ -721,7 +726,7 @@ struct HomeView: View {
                         ForEach(Array(items.enumerated()), id: \.element.catalogIdentity) { index, title in
                             HomeHeroCard(title: title, meta: heroMeta[title.catalogIdentity],
                                          resume: resume.first { $0.title.catalogIdentity == title.catalogIdentity && !$0.upNext },
-                                         player: index == heroIndex ? trailer(index).flatMap { trailers.players[$0] } : nil,
+                                         player: index == heroIndex ? current.flatMap { trailers.players[$0] } : nil,
                                          index: index, total: items.count, muted: $heroMuted, saved: $saved)
                                 .tag(index)
                         }
@@ -735,7 +740,7 @@ struct HomeView: View {
                         heroVisible = false
                         trailers.configure(current: nil, next: nil, playing: false, muted: true)
                     }
-                    .task(id: heroItems.map { heroMeta[$0.catalogIdentity]?.preview.direct }) {
+                    .task(id: ready) {
                         guard heroIndex == 0 else { return }
                         do { try await Task.sleep(nanoseconds: 350_000_000) } catch { return }
                         choosePlayable()
@@ -743,7 +748,7 @@ struct HomeView: View {
                     .onChange(of: heroIndex) { _ in heroMuted = true }
                     .onChange(of: heroMuted) { _ in syncTrailers() }
                     .onChange(of: heroActive) { if !$0 { heroMuted = true } }
-                    .task(id: [trailer(heroIndex), warmNext ? trailer((heroIndex + 1) % max(1, items.count)) : nil]) {
+                    .task(id: [current, next]) {
                         syncTrailers()
                     }
                     .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { event in
@@ -759,8 +764,8 @@ struct HomeView: View {
                         catch { return }
                         guard !Task.isCancelled else { return }
                         let n = max(1, heroItems.count)
-                        let next = (1..<n).map { (heroIndex + $0) % n }.first { trailer($0) != nil }
-                        withAnimation { heroIndex = next ?? (heroIndex + 1) % n }
+                        let upcoming = (1..<n).map { (heroIndex + $0) % n }.first { trailer($0) != nil }
+                        withAnimation { heroIndex = upcoming ?? (heroIndex + 1) % n }
                     }
                 }
                 .clipped()
@@ -937,6 +942,8 @@ struct HomeView: View {
                         Text(heading).font(CinemaType.shelf).tracking(-0.3)
                             .multilineTextAlignment(.leading).lineLimit(2)
                         Spacer()
+                        Label("See all", systemImage: "chevron.right").labelStyle(.iconOnly)
+                            .font(.caption.bold()).foregroundStyle(.secondary)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityHint("See all from " + row.addon)
             }.padding(.horizontal, gutter)
@@ -1053,7 +1060,7 @@ struct HomeView: View {
         let items = heroItems
         if heroIndex >= max(items.count, 1) { heroIndex = 0 }
         let active = Set(items.map(\.catalogIdentity))
-        heroMeta = heroMeta.filter { active.contains($0.key) }
+        heroMeta = heroMeta.filter { active.contains($0.key) && (!disableIndex || $0.value.preview.review.page == nil) }
         let jobs = items.map { ($0, HomeLoader.metaProviders(profile, $0), heroMeta[$0.catalogIdentity]) }
         var requested = Set<String>()
         await withTaskGroup(of: (String, HomeMeta?).self) { group in
@@ -1068,7 +1075,7 @@ struct HomeView: View {
                 if let meta {
                     if meta.preview.restricted { heroMeta[id] = nil; continue }
                     heroMeta[id] = meta
-                    if let title = items.first(where: { $0.catalogIdentity == id }), !disableIndex,
+                    if let title = items.first(where: { $0.catalogIdentity == id }), !disableIndex, !DemoCatalog.enabled,
                        meta.preview.review.page == nil, !meta.preview.year.isEmpty, requested.insert(id).inserted {
                         group.addTask {
                             var updated = meta

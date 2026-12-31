@@ -158,15 +158,19 @@ fn project_spotlight(
         }
         crate::cinema::spotlight(ui, &card.media_type, &card.id);
         let year = meta.map(crate::playback::preview_year).unwrap_or_default();
-        crate::ratings::billboard(ui, card.title.to_string(), year, card.media_type == "series", card.id.starts_with("kitsu:"));
+        crate::ratings::billboard(ui, card.title.to_string(), year, card.media_type.as_str() == "series", card.id.starts_with("kitsu:"));
         if ui.get_warm_trailers() && ui.get_direct_trailers() && ui.get_banner_trailers() {
             let pool = ui.get_spotlight_pool();
             if pool.row_count() > 1 && let Some(next) = pool.row_data((ui.get_spotlight_index() as usize + 1) % pool.row_count())
                 && let Some(info) = find_preview(board, &next.id, &next.media_type) {
                 let title = next.title.to_string();
                 let year = crate::playback::preview_year(info);
-                let series = next.media_type == "series";
-                tokio::spawn(async move { media_integrations::reviews::lookup(&title, &year, series).await; });
+                let series = next.media_type.as_str() == "series";
+                tokio::spawn(async move {
+                    if let Some(master) = media_integrations::reviews::lookup(&title, &year, series).await.trailer {
+                        media_integrations::reviews::preview_stream(master).await;
+                    }
+                });
             }
         }
     } else {

@@ -3,9 +3,11 @@ use std::{
     time::Duration,
 };
 
+use futures::{FutureExt, StreamExt, stream::FuturesUnordered};
 use moka::future::Cache;
 use reqwest::Client;
 use serde::Deserialize;
+use slint::ComponentHandle;
 
 use crate::MainWindow;
 
@@ -82,40 +84,40 @@ pub fn fetch_and_project(
 
         let mut ratings = MediaRatings::default();
 
-        let (ani_res, kit_res, rt_res, mc_res, lb_res) = tokio::join!(
+        let mut requests = FuturesUnordered::new();
+        requests.push(
             async {
-                if is_anime {
-                    fetch_anilist_rating(&title).await
-                } else {
-                    None
-                }
-            },
-            async {
-                if is_anime && !media_id.starts_with("kitsu:") {
-                    fetch_kitsu_rating(&title).await
-                } else {
-                    None
-                }
-            },
-            fetch_rotten_tomatoes_rating(&title, year.as_deref(), is_series),
-            fetch_metacritic_rating(&title, is_series),
-            async {
-                if !is_series {
-                    fetch_letterboxd_rating(&title).await
-                } else {
-                    None
-                }
+                (
+                    "rt",
+                    fetch_rotten_tomatoes_rating(&title, year.as_deref(), is_series).await,
+                )
             }
+            .boxed(),
         );
-        ratings.anilist = ani_res;
-        ratings.kitsu = kit_res;
-        ratings.rotten_tomatoes = rt_res;
-        ratings.metacritic = mc_res;
-        ratings.letterboxd = lb_res;
-
-        let ratings_arc = Arc::new(ratings);
-        RATINGS_CACHE.insert(cache_key, ratings_arc.clone()).await;
-        project_if_current(&ui_weak, &media_id, &ratings_arc);
+        requests.push(async { ("mc", fetch_metacritic_rating(&title, is_series).await) }.boxed());
+        if is_anime {
+            requests.push(async { ("ani", fetch_anilist_rating(&title).await) }.boxed());
+            if !media_id.starts_with("kitsu:") {
+                requests.push(async { ("kitsu", fetch_kitsu_rating(&title).await) }.boxed());
+            }
+        }
+        if !is_series {
+            requests.push(async { ("lb", fetch_letterboxd_rating(&title).await) }.boxed());
+        }
+        while let Some((provider, score)) = requests.next().await {
+            let Some(score) = score else { continue };
+            let slot = match provider {
+                "rt" => &mut ratings.rotten_tomatoes,
+                "mc" => &mut ratings.metacritic,
+                "lb" => &mut ratings.letterboxd,
+                "ani" => &mut ratings.anilist,
+                "kitsu" => &mut ratings.kitsu,
+                _ => continue,
+            };
+            *slot = Some(score);
+            project_if_current(&ui_weak, &media_id, &ratings);
+        }
+        RATINGS_CACHE.insert(cache_key, Arc::new(ratings)).await;
     });
 }
 
@@ -146,7 +148,9 @@ fn project_if_current(ui_weak: &slint::Weak<MainWindow>, target_id: &str, rating
         {
             return;
         }
-        if let Some(ui) = weak.upgrade() {
+        if let Some(ui) = weak.upgrade()
+            && ui.get_extra_ratings()
+        {
             ui.set_detail_rt_rating(rt.into());
             ui.set_detail_metacritic_rating(mc.into());
             ui.set_detail_letterboxd_rating(lb.into());
@@ -191,7 +195,7 @@ pub fn billboard(ui: &MainWindow, title: String, year: String, series: bool, ani
     tokio::spawn(async move {
         let data = media_integrations::reviews::lookup(&title, &year, series).await;
         let _ = weak.upgrade_in_event_loop(move |ui| {
-            if ui.get_feature_id() != key.as_str() {
+            if ui.get_feature_id().as_str() != key.as_str() {
                 return;
             }
             if show && ui.get_extra_ratings() {
@@ -202,11 +206,6 @@ pub fn billboard(ui: &MainWindow, title: String, year: String, series: bool, ani
                     ui.set_spotlight_audience(format!("Fans  {value}").into());
                 }
                 ui.set_spotlight_certificate(data.certificate.unwrap_or_default().into());
-            }
-            if ui.get_direct_trailers()
-                && let Some(url) = data.trailer
-            {
-                ui.set_spotlight_trailer(url.into());
             }
         });
     });
@@ -228,7 +227,7 @@ pub fn billboard(ui: &MainWindow, title: String, year: String, series: bool, ani
         };
         if let Some(score) = score {
             let _ = weak.upgrade_in_event_loop(move |ui| {
-                if ui.get_extra_ratings() && ui.get_feature_id() == key.as_str() {
+                if ui.get_extra_ratings() && ui.get_feature_id().as_str() == key.as_str() {
                     ui.set_spotlight_more(score.into());
                 }
             });

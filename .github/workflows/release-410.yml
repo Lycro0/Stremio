@@ -100,7 +100,7 @@ jobs:
           $env:PATH = "$PWD/target/release;$PWD/target/release/msvc-runtime;$env:PATH"
           cargo test --locked --release --lib -p playback-mpv preview::tests
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked --release --lib -p media-integrations cinema::tests
+          cargo test --locked --release --lib -p media-integrations
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked --release -p stremio-native --no-run --message-format=json-render-diagnostics > compiled.jsonl
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

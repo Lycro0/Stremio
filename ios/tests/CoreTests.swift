@@ -42,6 +42,15 @@ import Foundation
         precondition(WatchValues.remaining(milliseconds: 60000) == "1 min left")
         precondition(WatchValues.remaining(milliseconds: 60001) == "2 min left")
         print("Watch value tests passed")
+        let feature: API.Object = ["type": "series", "id": "tt21344706", "name": "The Glory",
+            "year": "2022", "description": "Synopsis", "background": "https://example.org/image",
+            "videos": [["season": 0], ["season": 1], ["season": 1]], "private": "discard"]
+        CatalogPreviews.store(feature)
+        let example = Title(feature)!
+        let cached = CatalogPreviews.read(example, from: API.cinema.appendingPathComponent("manifest.json"))
+        precondition(cached?.raw["catalogEpisodes"] as? Int == 2 && cached?.raw["catalogSeasons"] as? Int == 1)
+        precondition(cached?.raw["private"] == nil && cached?.raw["videos"] == nil)
+        precondition(CatalogPreviews.read(example, from: DemoCatalog.manifest) == nil)
         let client: any AddonClient = DemoCatalog()
         let manifest = DemoCatalog.manifest
         let addon = try await client.addon(at: manifest)

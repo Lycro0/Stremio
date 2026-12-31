@@ -194,7 +194,7 @@ pub fn spotlight(ui: &MainWindow, kind: &str, id: &str) {
             tokio::spawn(async move {
                 let (score, tagline) = media_integrations::reviews::community(number, series).await;
                 let _ = weak.upgrade_in_event_loop(move |ui| {
-                    if ui.get_extra_ratings() && ui.get_feature_id() == expected.as_str() {
+                    if ui.get_extra_ratings() && ui.get_feature_id().as_str() == expected.as_str() {
                         ui.set_spotlight_community(score.into());
                         if ui.get_spotlight_tagline().is_empty() {
                             ui.set_spotlight_tagline(tagline.into());

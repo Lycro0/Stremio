@@ -119,13 +119,20 @@ impl PreviewPlayer {
                 let state = self.state.clone();
                 let weak = ui.as_weak();
                 tokio::spawn(async move {
-                    let limit = if source.url.is_empty() { 3500 } else { 850 };
-                    let result = tokio::time::timeout(
+                    let limit = if source.url.is_empty() { 3500 } else { 2600 };
+                    let mut result = tokio::time::timeout(
                         std::time::Duration::from_millis(limit),
                         media_integrations::reviews::lookup(&title, &year, series),
                     )
                     .await
                     .unwrap_or_default();
+                    if let Some(master) = result.trailer.take() {
+                        if lock_state(&state).generation != source.generation {
+                            return;
+                        }
+                        result.trailer =
+                            Some(media_integrations::reviews::preview_stream(master).await);
+                    }
                     let _ = weak.upgrade_in_event_loop(move |ui| {
                         let mut current = lock_state(&state);
                         if current.generation != source.generation {

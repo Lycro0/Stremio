@@ -60,8 +60,11 @@ struct ReviewPage: Equatable {
                 result.audience = value
                 result.audienceCount = audience["bandedRatingCount"] as? String
             }
-            if let cta = scores["cta"] as? Object, let service = cta["buttonText"] as? String,
-               service.hasPrefix("Stream Now on ") { result.service = String(service.dropFirst(14).prefix(40)) }
+            if let cta = scores["cta"] as? Object, let service = cta["affiliate"] as? String {
+                result.service = ["netflix": "Netflix", "hulu": "Hulu", "disney-plus": "Disney+",
+                                  "paramount-plus": "Paramount+", "apple-tv-plus": "Apple TV+",
+                                  "peacock": "Peacock", "max": "Max", "prime-video": "Prime Video"][service]
+            }
         }
         return result
     }

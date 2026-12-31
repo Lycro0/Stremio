@@ -380,6 +380,7 @@ fn configure_client(client: &MpvClient, config: &PreviewConfig) -> Result<(), Mp
         ("cache-pause-initial", "no"),
         ("network-timeout", "5"),
         ("hls-bitrate", "3000000"),
+        ("demuxer-lavf-analyzeduration", "0.25"),
         ("demuxer-max-bytes", "16777216"),
         ("demuxer-max-back-bytes", "8388608"),
         ("sws-scaler", "fast-bilinear"),

@@ -212,3 +212,108 @@ mod tests {
         );
     }
 }
+/// A preview needs one small video stream. With a master playlist FFmpeg can
+/// probe every rendition, including 1080p, before delivering the first frame.
+static VARIANTS: LazyLock<Cache<String, String>> = LazyLock::new(|| {
+    Cache::builder()
+        .max_capacity(96)
+        .time_to_live(Duration::from_secs(300))
+        .build()
+});
+
+fn rendition(base: &url::Url, playlist: &str) -> Option<String> {
+    let host = base.host_str()?;
+    if base.scheme() != "https"
+        || !(host.ends_with(".akamaized.net") || host.ends_with(".fandango.com"))
+    {
+        return None;
+    }
+    let mut best = None;
+    let mut rank = u32::MAX;
+    let mut lines = playlist.lines();
+    while let Some(line) = lines.next() {
+        let Some(stream) = line.strip_prefix("#EXT-X-STREAM-INF:") else {
+            continue;
+        };
+        let Some(path) = lines.next() else {
+            break;
+        };
+        if stream.contains("AUDIO=") || !stream.contains("avc1") {
+            continue;
+        }
+        let Some(height) = stream.split(',').find_map(|field| {
+            field
+                .strip_prefix("RESOLUTION=")?
+                .split_once('x')?
+                .1
+                .parse::<u32>()
+                .ok()
+        }) else {
+            continue;
+        };
+        let distance = height.abs_diff(540);
+        if distance < rank
+            && let Ok(url) = base.join(path)
+            && url.origin() == base.origin()
+            && url.path().ends_with(".m3u8")
+            && url.username().is_empty()
+            && url.password().is_none()
+        {
+            best = Some(url.to_string());
+            rank = distance;
+        }
+    }
+    best
+}
+
+pub async fn preview_stream(master: String) -> String {
+    if !master.starts_with("https://link.theplatform.com/s/NGweTC/media/") {
+        return master;
+    }
+    VARIANTS
+        .optionally_get_with(master.clone(), async {
+            let _permit = REQUEST_PERMITS.acquire().await.ok()?;
+            let mut response = HTTP_CLIENT
+                .as_ref()
+                .ok()?
+                .get(&master)
+                .timeout(Duration::from_secs(2))
+                .send()
+                .await
+                .ok()?
+                .error_for_status()
+                .ok()?;
+            let mut bytes = Vec::new();
+            while let Some(chunk) = response.chunk().await.ok()? {
+                if bytes.len() + chunk.len() > 65536 {
+                    return None;
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            rendition(response.url(), std::str::from_utf8(&bytes).ok()?)
+        })
+        .await
+        .unwrap_or(master)
+}
+
+#[cfg(test)]
+#[test]
+fn preview_picks_one_safe_muxed_rendition() {
+    let base = url::Url::parse("https://vs-prodamdfandango.akamaized.net/film/index.m3u8").unwrap();
+    let list = "#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080,CODECS=avc1\nhigh.m3u8\n#EXT-X-STREAM-INF:RESOLUTION=960x540,CODECS=avc1\nsmall.m3u8";
+    assert_eq!(
+        rendition(&base, list).unwrap(),
+        "https://vs-prodamdfandango.akamaized.net/film/small.m3u8"
+    );
+    for other in [
+        "https://example.org/unsafe.m3u8",
+        "http://vs-prodamdfandango.akamaized.net/path.m3u8",
+        "file:///tmp/file.m3u8",
+    ] {
+        assert!(
+            rendition(&base, &list.replace("small.m3u8", other))
+                .unwrap()
+                .ends_with("high.m3u8")
+        );
+    }
+}

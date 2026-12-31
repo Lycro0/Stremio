@@ -2,6 +2,26 @@ import SwiftUI
 import AVFoundation
 import Combine
 
+/// Preview requests have a shorter lifetime than a full detail or playback request.
+enum PreviewCatalog {
+    static func metadata(_ title: Title, from manifest: URL) async throws -> MetaItem {
+        if !Parental.enabled, let cached = CatalogPreviews.read(title, from: manifest) { return cached }
+        return try await bounded { try await StremioServices.client.metadata(title, manifest: manifest) }
+    }
+
+    static func bounded<Value>(_ fetch: @escaping @Sendable () async throws -> Value) async throws -> Value {
+        try await withThrowingTaskGroup(of: Value.self) { group in
+            group.addTask { try await fetch() }
+            group.addTask {
+                try await Task.sleep(nanoseconds: 3_000_000_000)
+                throw URLError(.timedOut)
+            }
+            defer { group.cancelAll() }
+            guard let value = try await group.next() else { throw CancellationError() }
+            return value
+        }
+    }
+}
 
 struct ClipPreview {
     var background: URL?
@@ -100,7 +120,6 @@ struct ClipPreview {
                 item.preferredPeakBitRate = 3_500_000
                 let player = AVPlayer(playerItem: item)
                 player.isMuted = true
-                player.automaticallyWaitsToMinimizeStalling = false
                 players[url] = player
                 observations[url] = player.publisher(for: \.status)
                     .receive(on: DispatchQueue.main).sink { [weak self] status in
@@ -116,7 +135,7 @@ struct ClipPreview {
             if playing && url == current {
                 if player.rate == 0 {
                     player.cancelPendingPrerolls()
-                    if player.status == .readyToPlay { player.playImmediately(atRate: 1) }
+                    if player.currentItem?.isPlaybackBufferEmpty == false && player.status == .readyToPlay { player.playImmediately(atRate: 1) }
                     else { player.play() }
                 }
             } else { player.pause() }
@@ -171,6 +190,12 @@ struct NativeTrailer: View {
         .onChange(of: playing) { _ in sync() }
         .onChange(of: muted) { _ in sync() }
         .onChange(of: playback.failed) { if $0.contains(url) { failure() } }
+        .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { event in
+            guard let player = playback.players[url], let item = event.object as? AVPlayerItem,
+                  item === player.currentItem, playing else { return }
+            player.seek(to: .zero)
+            player.play()
+        }
         .onDisappear { playback.configure(current: nil, next: nil, playing: false, muted: true) }
     }
     private func sync() { playback.configure(current: url, next: nil, playing: playing, muted: muted) }
@@ -439,9 +464,9 @@ private struct ClipArtwork: View {
             providers.remove(at: index)
             providers.insert(fallback, at: 0)
         }
-        for provider in providers {
+        for provider in providers.prefix(2) {
             if Task.isCancelled { return }
-            guard let item = try? await StremioServices.client.metadata(title, manifest: provider) else { continue }
+            guard let item = try? await PreviewCatalog.metadata(title, from: provider) else { continue }
             found = true
             result.merge(item)
             if result.restricted || result.direct != nil || !result.year.isEmpty { break }
@@ -465,26 +490,28 @@ private struct ClipArtwork: View {
         let fallback = API.cinema.appendingPathComponent("manifest.json")
         var candidates = [Title]()
         await withTaskGroup(of: [Title].self) { group in
-        for kind in ["movie", "series"] {
-            let addon = profile.installed.first { addon in
-                addon.manifest != nil && addon.catalogs.contains {
-                    $0.type == kind && $0.canBrowse && $0.defaultGenre == nil
+            for kind in ["movie", "series"] {
+                let addon = profile.installed.first { addon in
+                    addon.manifest != nil && addon.catalogs.contains {
+                        $0.type == kind && $0.canBrowse && $0.defaultGenre == nil
+                    }
+                }
+                let catalog = addon?.catalogs.first { $0.type == kind && $0.canBrowse && $0.defaultGenre == nil }
+                guard let target = catalog ?? Addon.Catalog(["type": kind, "id": "top", "name": "Popular"]) else { continue }
+                let request = CatalogRequest(manifest: addon?.manifest ?? fallback, catalog: target)
+                group.addTask {
+                    (try? await PreviewCatalog.bounded { try await StremioServices.client.titles(request) }) ?? []
                 }
             }
-            let catalog = addon?.catalogs.first { $0.type == kind && $0.canBrowse && $0.defaultGenre == nil }
-            guard let target = catalog ?? Addon.Catalog(["type": kind, "id": "top", "name": "Popular"]) else { continue }
-            let request = CatalogRequest(manifest: addon?.manifest ?? fallback, catalog: target)
-            group.addTask { (try? await StremioServices.client.titles(request)) ?? [] }
-        }
-        for await items in group {
-            candidates.append(contentsOf: items.prefix(10))
-        }
+            for await items in group {
+                candidates.append(contentsOf: items.prefix(10))
+            }
         }
         var seen = Set<String>()
         let pool = candidates.filter { seen.insert($0.catalogIdentity).inserted }.shuffled()
         // Fill the feed with playable titles first. Publish the first match without
         // waiting for a whole batch or for the remaining catalog.
-        var fallback = [Title]()
+        var unavailable = [Title]()
         for start in stride(from: 0, to: pool.count, by: 3) {
             if Task.isCancelled { return }
             await withTaskGroup(of: Title.self) { group in
@@ -496,13 +523,13 @@ private struct ClipArtwork: View {
                     if info.direct != nil {
                         titles.append(title)
                         loading = false
-                    } else { fallback.append(title) }
+                    } else { unavailable.append(title) }
                 }
             }
             if !canPreload && !titles.isEmpty { break }
-            if titles.isEmpty && fallback.count >= 3 { titles = fallback; loading = false }
+            if titles.isEmpty && unavailable.count >= 3 { titles = unavailable; loading = false }
         }
-        if titles.isEmpty { titles = fallback }
+        if titles.isEmpty { titles = unavailable }
         else if !canPreload { titles += pool.filter { !titles.contains($0) && previews[$0.catalogIdentity] == nil } }
     }
 }

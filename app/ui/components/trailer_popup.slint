@@ -27,6 +27,7 @@ export component TrailerHoverPopup inherits Rectangle {
     in property <string> year: "";
     in property <string> runtime: "";
     in property <string> rating: "";
+    in property <string> reviews: "";
     in property <string> description: "";
     in property <string> genres;
     in property <bool> in-library: false;
@@ -273,6 +274,13 @@ export component TrailerHoverPopup inherits Rectangle {
                     color: Theme.text-secondary;
                     font-size: 0.94 * root.unit;
                     wrap: word-wrap;
+                }
+                if root.reviews != "" : Text {
+                    text: root.reviews;
+                    color: #ffca75;
+                    font-weight: 700;
+                    font-size: root.unit * 0.9;
+                    overflow: elide;
                 }
                 if root.genres != "" : Text {
                     text: root.genres;
