@@ -6,7 +6,16 @@ apk=Stremio-TV-4.2.0.apk
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 timeout 300 sdkmanager 'system-images;android-30;default;x86_64' 'emulator' >smoke/sdk.txt
 echo 'Android emulator package installed'
-echo no | avdmanager create avd -n tv -k 'system-images;android-30;default;x86_64' --device tv_1080p || echo no | avdmanager create avd -n tv -k 'system-images;android-30;default;x86_64'
+export ANDROID_USER_HOME="$RUNNER_TEMP/android"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+echo no | avdmanager create avd -n tv -p "$ANDROID_AVD_HOME/tv.avd" -k 'system-images;android-30;default;x86_64' --device tv_1080p
+avdmanager list avd
+test -s "$ANDROID_AVD_HOME/tv.avd/config.ini"
+if [ ! -s "$ANDROID_AVD_HOME/tv.ini" ]; then
+    printf 'avd.ini.encoding=UTF-8\npath=%s/tv.avd\ntarget=android-30\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/tv.ini"
+fi
+emulator -list-avds
 emulator -avd tv -skin 1920x1080 -no-snapshot -no-window -no-audio -no-boot-anim -gpu swiftshader -no-metrics -no-snapshot-save -no-snapshot-load -accel on >smoke/emulator.log 2>&1 &
 emupid=$!
 trap 'timeout 8 adb logcat -d -s AndroidRuntime:E > smoke/crash.log || true; timeout 8 adb emu kill || true; tail -35 smoke/emulator.log' EXIT
