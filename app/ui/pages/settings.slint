@@ -224,6 +224,8 @@ export component SettingsPage inherits Rectangle {
     in property <bool> title-facts;
     in property <bool> remember-player;
     in property <bool> original-audio;
+    in property <bool> extra-ratings;
+    in property <bool> auto-skip-openings;
     in property <bool> cinema-enabled;
     callback change-cinema-enabled(bool);
     in-out property <bool> hide-spoilers: false;
@@ -821,6 +823,17 @@ export component SettingsPage inherits Rectangle {
                             unit: root.unit; accessible-name: @tr("Muted Home trailers");
                             checked: root.banner-trailers;
                             toggled => { root.option-changed("banner_trailers",self.checked); }
+                        }
+                    }
+                    SettingsOption {
+                        unit: root.unit;
+                        label: @tr("Additional ratings");
+                        description: @tr("Look up the title on Rotten Tomatoes, Metacritic, Letterboxd and anime sites.");
+                        ToggleSwitch {
+                            accessible-name: @tr("Additional ratings");
+                            unit: root.unit;
+                            checked: root.extra-ratings;
+                            toggled => { root.option-changed("extra_ratings", self.checked); }
                         }
                     }
                     SettingsOption {
@@ -1607,6 +1620,17 @@ export component SettingsPage inherits Rectangle {
                             text: root.tidb-api-key;
                             placeholder-text: @tr("Leave empty for free tier");
                             accepted => { root.change-tidb-api-key(self.text); }
+                        }
+                    }
+                    SettingsOption {
+                        unit: root.unit;
+                        label: @tr("Automatically skip intros and recaps");
+                        description: @tr("Skip each enabled opening once. Rewind to watch it again.");
+                        ToggleSwitch {
+                            accessible-name: @tr("Automatically skip intros and recaps");
+                            unit: root.unit;
+                            checked: root.auto-skip-openings;
+                            toggled => { root.option-changed("auto_skip_openings", self.checked); }
                         }
                     }
                     SettingsOption {

@@ -20,6 +20,11 @@ use crate::{MainWindow, media_session::MediaSession};
 #[serde(rename_all = "kebab-case")]
 pub enum HotkeyAction {
     Search,
+    BrowseHome,
+    BrowseClips,
+    BrowseLibrary,
+    BrowseDiscover,
+    BrowseSettings,
     SkipSegment,
     ToggleFullscreen,
     TogglePause,
@@ -127,6 +132,7 @@ pub enum HotkeyValidationError {
         second: HotkeyAction,
     },
     EmptyKey(HotkeyAction),
+    Storage,
 }
 
 impl HotkeyConfig {
@@ -139,6 +145,15 @@ impl HotkeyConfig {
             chord,
             behavior: HotkeyBehavior::Press,
         };
+        let browse = |action, key: &str| HotkeyBinding {
+            action,
+            context: HotkeyContext::Global,
+            chord: KeyChord {
+                ctrl: true,
+                ..KeyChord::new(key)
+            },
+            behavior: HotkeyBehavior::Press,
+        };
         let mut bindings = vec![
             HotkeyBinding {
                 action: HotkeyAction::Search,
@@ -149,6 +164,11 @@ impl HotkeyConfig {
                 },
                 behavior: HotkeyBehavior::Press,
             },
+            browse(HotkeyAction::BrowseHome, "1"),
+            browse(HotkeyAction::BrowseClips, "2"),
+            browse(HotkeyAction::BrowseLibrary, "4"),
+            browse(HotkeyAction::BrowseDiscover, "d"),
+            browse(HotkeyAction::BrowseSettings, ","),
             player(HotkeyAction::SkipSegment, KeyChord::new("enter")),
             HotkeyBinding {
                 action: HotkeyAction::ToggleFullscreen,
@@ -278,6 +298,8 @@ impl std::fmt::Display for HotkeyValidationError {
                 action_label(*first),
                 action_label(*second)
             ),
+            Self::Storage => formatter
+                .write_str("Unable to save shortcuts. Check free space and folder permissions."),
             Self::EmptyKey(action) => {
                 write!(formatter, "{} requires a key", action_label(*action))
             }
@@ -438,7 +460,8 @@ fn begin_hold_action(ui: &MainWindow, action: HotkeyAction) -> bool {
 
 fn active_context(binding: &HotkeyBinding, playing: bool) -> bool {
     if playing {
-        return binding.action != HotkeyAction::Search;
+        return binding.context == HotkeyContext::Player
+            || binding.action == HotkeyAction::ToggleFullscreen;
     }
     // Plain characters belong to search, profile and other text fields.
     // F11 remains available everywhere, including before a profile opens.
@@ -539,7 +562,13 @@ fn normalized_key(key: &winit::keyboard::Key) -> Option<String> {
 
 fn invoke_action(ui: &MainWindow, action: HotkeyAction, last_subtitle_index: &mut i32) {
     match action {
-        HotkeyAction::Search => ui.invoke_search_now(),
+        HotkeyAction::Search => ui.invoke_quick_destination(2),
+        HotkeyAction::BrowseHome => ui.invoke_quick_destination(0),
+        HotkeyAction::BrowseClips => ui.invoke_quick_destination(1),
+        HotkeyAction::BrowseLibrary => ui.invoke_quick_destination(3),
+        HotkeyAction::BrowseDiscover => ui.invoke_quick_destination(4),
+        HotkeyAction::BrowseSettings => ui.invoke_quick_destination(5),
+
         HotkeyAction::SkipSegment => {
             if ui.get_player_show_skip_button() {
                 ui.invoke_player_skip_segment();
@@ -706,7 +735,7 @@ pub fn install_platform_shortcuts(ui: &MainWindow, media_session: Arc<MediaSessi
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .clone();
                 next.rebind(action, chord)?;
-                save_config(&next).map_err(|_| HotkeyValidationError::EmptyKey(action))?;
+                save_config(&next).map_err(|_| HotkeyValidationError::Storage)?;
                 *config
                     .write()
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) = next;
@@ -934,6 +963,9 @@ fn project_hotkeys(ui: &MainWindow, config: &Arc<RwLock<HotkeyConfig>>) {
     if let Some(item) = items.iter().find(|i| i.id.as_str() == "search") {
         ui.set_search_binding(item.binding.clone());
     }
+    if let Some(item) = items.iter().find(|i| i.id.as_str() == "skip-segment") {
+        ui.set_skip_binding(item.binding.clone());
+    }
     ui.set_hotkey_items(slint::ModelRc::new(slint::VecModel::from(items)));
 }
 
@@ -978,11 +1010,21 @@ fn parse_chord(value: &str, action: HotkeyAction) -> Result<KeyChord, HotkeyVali
     }
     if is_reserved(&chord)
         || (chord.key == "f11" && !chord.ctrl && !chord.alt && !chord.shift)
-        || (action == HotkeyAction::Search
-            && !chord.ctrl
+        || (matches!(
+            action,
+            HotkeyAction::Search
+                | HotkeyAction::BrowseHome
+                | HotkeyAction::BrowseClips
+                | HotkeyAction::BrowseLibrary
+                | HotkeyAction::BrowseDiscover
+                | HotkeyAction::BrowseSettings
+        ) && !chord.ctrl
             && !chord.alt
             && !chord.meta
-            && chord.key.chars().count() == 1)
+            && !chord
+                .key
+                .strip_prefix('f')
+                .is_some_and(|number| number.parse::<u8>().is_ok()))
     {
         return Err(HotkeyValidationError::Reserved(chord));
     }
@@ -1029,6 +1071,12 @@ fn format_chord(chord: &KeyChord) -> String {
 fn action_id(action: HotkeyAction) -> &'static str {
     match action {
         HotkeyAction::Search => "search",
+        HotkeyAction::BrowseHome => "browse-home",
+        HotkeyAction::BrowseClips => "browse-clips",
+        HotkeyAction::BrowseLibrary => "browse-library",
+        HotkeyAction::BrowseDiscover => "browse-discover",
+        HotkeyAction::BrowseSettings => "browse-settings",
+
         HotkeyAction::SkipSegment => "skip-segment",
         HotkeyAction::ToggleFullscreen => "toggle-fullscreen",
         HotkeyAction::TogglePause => "toggle-pause",
@@ -1070,6 +1118,12 @@ fn action_from_id(value: &str) -> Option<HotkeyAction> {
 fn action_label(action: HotkeyAction) -> &'static str {
     match action {
         HotkeyAction::Search => "Search",
+        HotkeyAction::BrowseHome => "Open Home",
+        HotkeyAction::BrowseClips => "Open Clips",
+        HotkeyAction::BrowseLibrary => "Open Library",
+        HotkeyAction::BrowseDiscover => "Open Discover",
+        HotkeyAction::BrowseSettings => "Open Settings",
+
         HotkeyAction::SkipSegment => "Skip intro, recap or credits / watch next",
         HotkeyAction::ToggleFullscreen => "Toggle fullscreen",
         HotkeyAction::TogglePause => "Play / pause",
@@ -1180,6 +1234,22 @@ mod tests {
             let entry = config.bindings.iter().find(|b| b.action == action).unwrap();
             assert_eq!(format_chord(&entry.chord), expected);
             assert_eq!(parse_chord(expected, action).unwrap(), entry.chord);
+        }
+    }
+
+    #[test]
+    fn default_shortcuts_round_trip_and_browsing_never_interrupts_a_video() {
+        for binding in HotkeyConfig::defaults().bindings {
+            let id = action_id(binding.action);
+            assert_eq!(action_from_id(id), Some(binding.action));
+            assert_eq!(
+                parse_chord(&format_chord(&binding.chord), binding.action).unwrap(),
+                binding.chord
+            );
+            if id.starts_with("browse-") || id == "search" {
+                assert!(active_context(&binding, false));
+                assert!(!active_context(&binding, true));
+            }
         }
     }
 

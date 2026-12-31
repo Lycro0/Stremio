@@ -1198,6 +1198,9 @@ struct Cinema: View {
     @State private var showStats = false
     @State private var showSubtitleStyle = false
     @State private var upNextDismissed = false
+    @AppStorage("keys.play") private var playKey = "Space"
+    @AppStorage("keys.rewind") private var rewindKey = "Left"
+    @AppStorage("keys.forward") private var forwardKey = "Right"
     @AppStorage("sub.placement") private var placement = "Inside"
     @AppStorage("sub.bottomOffset") private var inset = 0.0
     @AppStorage("sub.adjustment") private var adjustment = 0.0
@@ -1265,6 +1268,13 @@ struct Cinema: View {
                 LinearGradient(colors: [.black.opacity(0.85), .black.opacity(0.24), .black.opacity(0.24), .black.opacity(0.9)],
                                startPoint: .top, endPoint: .bottom)
                     .ignoresSafeArea().allowsHitTesting(false)
+            }
+            if !locked && openMenus == 0 && !endedWithoutAdvance && !showSubtitleStyle {
+                HStack {
+                    Button("Play or pause") { session.togglePlay(); scheduleHide() }.externalKey(playKey)
+                    Button("Back 10 seconds") { session.skip(-10); scheduleHide() }.externalKey(rewindKey)
+                    Button("Forward 10 seconds") { session.skip(10); scheduleHide() }.externalKey(forwardKey)
+                }.opacity(0).accessibilityHidden(true).allowsHitTesting(false)
             }
             captionPlane
             if session.buffering {

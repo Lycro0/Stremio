@@ -69,7 +69,7 @@ pub fn fetch_and_project(
         }
     });
 
-    if title.trim().is_empty() {
+    if title.trim().is_empty() || !crate::config::with_config(|c| c.extra_ratings) {
         return;
     }
 
@@ -91,7 +91,7 @@ pub fn fetch_and_project(
                 }
             },
             async {
-                if is_anime {
+                if is_anime && !media_id.starts_with("kitsu:") {
                     fetch_kitsu_rating(&title).await
                 } else {
                     None

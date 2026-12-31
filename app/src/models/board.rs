@@ -261,6 +261,14 @@ pub fn setup(
                     crate::config::edit(|cfg| cfg.remember_player = value);
                     ui.set_remember_player(value);
                 }
+                "auto_skip_openings" => {
+                    crate::config::edit(|cfg| cfg.auto_skip_openings = value);
+                    ui.set_auto_skip_openings(value);
+                }
+                "extra_ratings" => {
+                    crate::config::edit(|cfg| cfg.extra_ratings = value);
+                    ui.set_extra_ratings(value);
+                }
                 "original_audio" => {
                     crate::config::edit(|cfg| cfg.original_audio = value);
                     ui.set_original_audio(value);
@@ -891,6 +899,40 @@ fn section_data_fingerprint(section: &BoardSection) -> SyncFingerprint {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shuffled_features_ignore_history_saved_titles_and_duplicates() {
+        let row = |watching, ids: &[&str]| BoardSection {
+            is_continue_watching: watching,
+            items: slint::ModelRc::new(slint::VecModel::from(
+                ids.iter()
+                    .map(|&id| MediaCardItem {
+                        id: id.into(),
+                        media_type: "series".into(),
+                        ..Default::default()
+                    })
+                    .collect::<Vec<_>>(),
+            )),
+            ..Default::default()
+        };
+        let rows = [
+            row(true, &["resume"]),
+            row(false, &["fresh", "saved"]),
+            row(false, &["fresh", "other"]),
+        ];
+        let excluded = std::collections::HashSet::from(["saved".to_owned()]);
+        let ids = || {
+            fresh_sections(&rows, &excluded)
+                .1
+                .into_iter()
+                .map(|c| c.id.to_string())
+                .collect::<Vec<_>>()
+        };
+        let first = ids();
+        assert_eq!(first, ids());
+        assert_eq!(first.len(), 2);
+        assert!(first.iter().all(|id| id == "fresh" || id == "other"));
+    }
 
     #[test]
     fn watch_context_requires_matching_series_and_valid_progress() {

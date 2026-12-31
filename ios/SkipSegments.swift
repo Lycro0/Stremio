@@ -186,6 +186,7 @@ enum SkipSegments {
 
 /// "Skip Intro" / "Skip Recap" / "Skip Credits" pill, OLED black with red accent.
 struct SkipButton: View {
+    @AppStorage("keys.skip") private var skipKey = "Return"
     let segment: SkipSegment
     let action: () -> Void
 
@@ -219,7 +220,7 @@ struct SkipButton: View {
             .shadow(color: Self.accent.opacity(0.35), radius: 6)
         }
         .buttonStyle(.plain)
-        .keyboardShortcut(.return, modifiers: [])
+        .externalKey(skipKey)
         .accessibilityLabel(title)
     }
 }

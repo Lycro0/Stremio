@@ -456,6 +456,8 @@ struct SessionState {
     audio_override: Option<u64>,
     caption_override: Option<u64>,
     last_skip_button_state: Option<SkipButtonState>,
+    skipped_intro: Option<u64>,
+    skipped_recap: Option<u64>,
     video_hash_resolved: bool,
     cached_video_hash: Option<String>,
     episode_selector_meta_id: Option<String>,
@@ -3908,6 +3910,7 @@ fn dispatch_state_to_core(
     let mut time_action = None;
     let mut video_params_action = None;
     let skip_button_state;
+    let mut automatic = None;
     {
         let mut current = lock_session(session);
         if let Some(resolved_hash) = core_projection
@@ -3982,6 +3985,21 @@ fn dispatch_state_to_core(
         } else {
             SkipButtonState::Hidden
         };
+        // Skip only once per source. Seeking back lets the viewer watch it.
+        if !state.paused && !state.seeking && crate::config::with_config(|c| c.auto_skip_openings) {
+            let generation = current.playback_generation;
+            let marker = match next_skip_button_state {
+                SkipButtonState::Intro => Some(&mut current.skipped_intro),
+                SkipButtonState::Recap => Some(&mut current.skipped_recap),
+                _ => None,
+            };
+            if let Some(marker) = marker
+                && *marker != Some(generation)
+            {
+                *marker = Some(generation);
+                automatic = Some((generation, next_skip_button_state));
+            }
+        }
         skip_button_state = (current.last_skip_button_state != Some(next_skip_button_state))
             .then_some(next_skip_button_state);
         if skip_button_state.is_some() {
@@ -3997,6 +4015,23 @@ fn dispatch_state_to_core(
     }
     if let Some(action) = video_params_action {
         dispatch_player(core, action);
+    }
+    if let Some((generation, kind)) = automatic {
+        let weak = ui.clone();
+        let session = session.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            let valid = {
+                let current = lock_session(&session);
+                current.playback_generation == generation
+                    && current.last_skip_button_state == Some(kind)
+            };
+            if valid
+                && let Some(ui) = weak.upgrade()
+                && ui.get_show_player()
+            {
+                ui.invoke_player_skip_segment();
+            }
+        });
     }
     if let Some(skip_button_state) = skip_button_state {
         let ui = ui.clone();

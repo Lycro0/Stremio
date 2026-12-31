@@ -416,6 +416,8 @@ async fn finish_startup(
     ui.set_title_facts(config.title_facts);
     ui.set_remember_player(config.remember_player);
     ui.set_original_audio(config.original_audio);
+    ui.set_auto_skip_openings(config.auto_skip_openings);
+    ui.set_extra_ratings(config.extra_ratings);
 
     ui.set_settings_tidb_api_key(if secure_settings::has_tidb_api_key() {
         "••••••••••••".into()

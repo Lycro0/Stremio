@@ -5,6 +5,7 @@ private let extrasAccent = NetflixTheme.accent
 // MARK: - Up Next
 
 struct UpNextCard: View {
+    @AppStorage("keys.skip") private var skipKey = "Return"
     let title: String
     let subtitle: String?
     let thumbnail: URL?
@@ -50,7 +51,7 @@ struct UpNextCard: View {
                         .background(Capsule().fill(extrasAccent.opacity(0.25)))
                         .frame(minHeight: 44)
                     }
-                    .keyboardShortcut(.return, modifiers: [])
+                    .externalKey(skipKey)
                     Button("Cancel", action: onCancel)
                         .frame(minHeight: 44)
                         .font(.caption.weight(.semibold))

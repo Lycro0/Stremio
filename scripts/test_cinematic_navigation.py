@@ -52,11 +52,44 @@ def fixture(directory):
                 %s
             }
         """ % observe))
+    # Write a stale drag position, then advance the live clock independently.
+    # The red fill and thumb share value-position. Never drive that from buffer.
+    slider = ui / "components/slider.slint"
+    slider.write_text(slider.read_text().replace("private property <float> value-position:",
+                                                 "out property <float> value-position:"))
+    probe = ui / "timeline_probe.slint"
+    probe.write_text("""
+        import { Slider } from "components/slider.slint";
+        export component TimelineProbe inherits Window {
+            in-out property <float> progress;
+            out property <float> shown: bar.value-position;
+            bar := Slider {
+                maximum: 1;
+                live-timeline: true;
+                buffered: 0.99;
+                live-value: root.progress;
+            }
+            public function scrub() { bar.set-value(0.015); }
+        }
+    """)
+    timeline = slint.load_file(str(probe)).TimelineProbe()
+    timeline.scrub()
+    for fraction in (3070 / 3220, 0, 0.23, 1):
+        timeline.progress = fraction
+        assert abs(timeline.shown - fraction) < 0.00001, (timeline.shown, fraction)
     return slint.load_file(str(app)).MainWindow()
 
 
 def scenarios(ui):
     assert ui.scrolling_enabled
+    ui.mouse_scroll_origin = 0
+    ui.mouse_scroll_y = 400
+    ui.mouse_scroll = True
+    yield
+    assert ui.board_y < 0, "middle click must scroll the active viewport"
+    ui.mouse_scroll = False
+    ui.scroll_page(-3)
+    yield
     ui.focus_search_field()
     yield
     assert not ui.scrolling_enabled, "search must keep its editing keys"
@@ -126,7 +159,7 @@ def run(ui):
         raise failures[0]
     if checks.gi_frame is not None:
         raise RuntimeError("Window closed before navigation checks finished")
-    print("Passed scroll bounds, repeated pages, pane isolation, search and playback focus")
+    print("Passed live seek progress, scroll bounds, repeated pages, pane isolation, search and playback focus")
 
 
 if __name__ == "__main__":

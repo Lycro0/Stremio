@@ -379,6 +379,7 @@ export component PlayerPage inherits Rectangle {
     in property <float> thumbnail-aspect-ratio: 1.7778;
     in property <string> thumbnail-time-label: "00:00";
 
+    in property <string> skip-binding;
     in-out property <bool> show-skip-button: false;
     in-out property <string> skip-button-label: @tr("PLAYER_SKIP_INTRO" => "Skip Intro");
     callback skip-segment();
@@ -1229,7 +1230,7 @@ export component PlayerPage inherits Rectangle {
     if (show-skip-button) : Rectangle {
         x: parent.width - self.width - 48px;
         y: parent.height - self.height - (controls-visible ? 230px : 120px);
-        width: 170px;
+        width: min(parent.width - 64px, max(170px, skip-label.preferred-width + 44px));
         height: 48px;
         background: touch-area.has-hover ? Theme.card-background.with-alpha(0.95) : Theme.modal-background.with-alpha(0.85);
         border-radius: self.height / 2;
@@ -1244,10 +1245,10 @@ export component PlayerPage inherits Rectangle {
             clicked => { root.skip-segment(); }
         }
 
-        Text {
+        skip-label := Text {
             width: 100%;
             height: 100%;
-            text: root.skip-button-label;
+            text: root.skip-button-label + (root.skip-binding == "" ? "" : "    " + root.skip-binding);
             color: Theme.text-primary;
             font-size: 14px;
             font-weight: 600;

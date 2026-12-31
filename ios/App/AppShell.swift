@@ -15,6 +15,7 @@ final class AppShellState: ObservableObject {
 }
 
 struct AppShell: View {
+    @AppStorage("keys.search") private var searchKey = "Ctrl+K"
     @EnvironmentObject private var profile: Profile
     @Environment(\.scenePhase) private var phase
     @StateObject private var tracker = LibraryReleaseTracker()
@@ -38,7 +39,7 @@ struct AppShell: View {
         .background {
             if shell.detailDepth == 0 {
                 Button("Search") { shell.tab = 2; shell.focusSearch += 1 }
-                    .keyboardShortcut("k", modifiers: .control)
+                    .externalKey(searchKey)
                     .opacity(0).accessibilityHidden(true)
             }
         }

@@ -100,7 +100,7 @@ struct SettingsView: View {
         case downloads = "downloads offline storage files"
         case sources = "sources add-ons addons media servers jellyfin emby files network shares"
         case library = "library collections playlists parental controls family pin"
-        case browsing = "browsing ratings imdb tvmaze mdblist omdb rotten tomatoes letterboxd metacritic trakt tmdb api key appearance home hide media server icons episode spoilers clips mute sound autoplay preload accessibility reset"
+        case browsing = "keyboard shortcuts hotkeys shuffle discover browsing ratings imdb tvmaze mdblist omdb rotten tomatoes letterboxd metacritic trakt tmdb api key appearance home hide media server icons episode spoilers clips mute sound autoplay preload accessibility reset"
         case privacy = "privacy remember search history recent"
         case integrations = "integrations discord rich presence sharing"
         case direct = "advanced open a video https hls link"
@@ -175,6 +175,7 @@ struct SettingsView: View {
                 Toggle("Shuffle unseen Discover titles", isOn: $shuffleDiscover)
                 Toggle("Play muted Home trailers", isOn: $homeAutoplay)
                 Toggle("Rotate featured titles", isOn: $rotate)
+                NavigationLink("Keyboard shortcuts") { ExternalKeyboardSettings() }
                 NavigationLink("Title ratings") { RatingSettings() }
                 Toggle("Hide media server icons on Home", isOn: $hideServers)
                 Toggle("Cast portraits from Cinemeta Live and TMDB", isOn: $portraits)
@@ -328,7 +329,7 @@ struct PlayerSettingsView: View {
         Form {
             Section("Playback") {
                 Toggle("Auto-play next episode", isOn: $autoNext).tint(NetflixTheme.accent)
-                Toggle("Auto-skip intros", isOn: $skipIntroAuto).tint(NetflixTheme.accent)
+                Toggle("Auto-skip intros and recaps", isOn: $skipIntroAuto).tint(NetflixTheme.accent)
                 Toggle("Gestures (seek, brightness, volume)", isOn: $gestures).tint(NetflixTheme.accent)
                 Picker("Default speed", selection: $defaultSpeed) {
                     ForEach(Self.speeds, id: \.self) { Text(String(format: "%gx", $0)).tag($0) }
@@ -405,5 +406,59 @@ struct PlayerSettingsView: View {
         .scrollContentBackground(.hidden)
         .background(Color.black.ignoresSafeArea())
         .navigationTitle("Player")
+    }
+}
+
+/// Distinct key choices for physical keyboards. Store each choice in the
+/// viewer's defaults suite, just like the rest of the player settings.
+private struct ExternalKeyboardSettings: View {
+    @AppStorage("keys.search") private var search = "Ctrl+K"
+    @AppStorage("keys.skip") private var skip = "Return"
+    @AppStorage("keys.play") private var play = "Space"
+    @AppStorage("keys.rewind") private var rewind = "Left"
+    @AppStorage("keys.forward") private var forward = "Right"
+
+    private func choice(_ name: String, _ binding: Binding<String>, _ options: [String]) -> some View {
+        Picker(name, selection: binding) {
+            ForEach(options + ["Off"], id: \.self) { Text($0).tag($0) }
+        }
+    }
+
+    var body: some View {
+        Form {
+            Section("Browsing") {
+                choice("Search", $search, ["Ctrl+K", "Cmd+K", "Ctrl+F", "Cmd+F"])
+            }
+            Section("Playback") {
+                choice("Skip or play next", $skip, ["Return", "N", "S"])
+                choice("Play or pause", $play, ["Space", "K", "P"])
+                choice("Back 10 seconds", $rewind, ["Left", "J", "A"])
+                choice("Forward 10 seconds", $forward, ["Right", "L", "D"])
+            }
+            Button("Restore default shortcuts") {
+                search = "Ctrl+K"
+                skip = "Return"
+                play = "Space"
+                rewind = "Left"
+                forward = "Right"
+            }
+        }.navigationTitle("Keyboard shortcuts").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+extension View {
+    @ViewBuilder func externalKey(_ key: String) -> some View {
+        switch key {
+        case "Off": self
+        case "Return": keyboardShortcut(.return, modifiers: [])
+        case "Space": keyboardShortcut(.space, modifiers: [])
+        case "Left": keyboardShortcut(.leftArrow, modifiers: [])
+        case "Right": keyboardShortcut(.rightArrow, modifiers: [])
+        default:
+            let modifiers: EventModifiers = key.hasPrefix("Cmd+") ? .command : key.hasPrefix("Ctrl+") ? .control : []
+            if let letter = key.lowercased().last {
+                keyboardShortcut(KeyEquivalent(letter), modifiers: modifiers)
+            } else { self }
+        }
     }
 }
