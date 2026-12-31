@@ -1,0 +1,42 @@
+name: Stremio TV 4.2.0
+on:
+  push:
+    branches: [release/tv-4.2.0]
+permissions:
+  contents: read
+jobs:
+  tv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify TV signature and reproduce the payload
+        run: |
+          set -euo pipefail
+          sdkmanager "build-tools;35.0.0" "platforms;android-35" >/dev/null
+          apk=Stremio-TV-4.2.0.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --verbose --print-certs "$apk" | tee signature
+          grep -q 'Signer #1 certificate SHA-256 digest: 0571b61679a79f6c9ddec46e439429d3095d7c2af5a7bfb4c8b2bb839f94db8c' signature
+          "$tools/zipalign" -c 4 "$apk"
+          "$tools/aapt2" dump badging "$apk" | tee manifest
+          grep -q 'leanback-launchable-activity' manifest
+          bash tv/build.sh
+          python3 tv/verify.py "$apk"
+      - name: Test with the Android TV remote
+        run: |
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          bash tv/smoke.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: tv-smoke
+          path: smoke/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tv
+          path: Stremio-TV-4.2.0.apk
+          if-no-files-found: error
