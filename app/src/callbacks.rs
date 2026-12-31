@@ -427,9 +427,7 @@ pub fn setup_ui_callbacks(
         let ui_weak = ui_weak.clone();
         move || {
             if let Some(ui) = ui_weak.upgrade() {
-                let fs = !ui.window().is_fullscreen();
-                ui.window().set_fullscreen(fs);
-                ui.set_is_fullscreen(fs);
+                crate::window_state::toggle(&ui);
             }
         }
     });

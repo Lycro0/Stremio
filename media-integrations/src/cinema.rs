@@ -21,6 +21,8 @@ pub struct Cinema {
     pub backdrop: Option<Url>,
     pub logo: Option<Url>,
     pub summary: String,
+    pub language: String,
+    pub origin: String,
     pub facts: String,
     pub genres: String,
     pub score: String,
@@ -184,6 +186,18 @@ fn parse(meta: &Value, id: &str, kind: &str) -> Option<Cinema> {
         backdrop: art(meta, "background"),
         logo: art(meta, "logo"),
         summary: field(meta, "description", 480),
+        language: field(meta, "language", 60)
+            .split(',')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_owned(),
+        origin: ["language", "country", "status"]
+            .iter()
+            .map(|k| field(meta, k, 64))
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("   ·   "),
         facts: facts.join("   ·   "),
         genres,
         score,
@@ -200,7 +214,77 @@ static CACHE: LazyLock<Cache<String, Arc<Cinema>>> = LazyLock::new(|| {
         .build()
 });
 
+fn kitsu_id(id: &str) -> Option<&str> {
+    id.strip_prefix("kitsu:")
+        .filter(|n| !n.is_empty() && n.len() <= 9 && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn kitsu_item(data: &Value, id: &str) -> Option<Cinema> {
+    if data["type"] != "anime" || data["id"] != id {
+        return None;
+    }
+    let a = &data["attributes"];
+    let mut facts = vec![];
+    if let Some(score) = a["averageRating"]
+        .as_str()
+        .and_then(|n| n.parse::<f32>().ok())
+        .filter(|v| (0.0..=100.).contains(v))
+    {
+        facts.push(format!("Kitsu {score:.0}%"));
+    }
+    for key in ["subtype", "status", "startDate"] {
+        let value = field(a, key, 24);
+        if !value.is_empty() {
+            facts.push(value);
+        }
+    }
+    if let Some(count) = a["episodeCount"].as_u64() {
+        facts.push(format!("{count} episodes"));
+    }
+    if let Some(minutes) = a["episodeLength"].as_u64() {
+        facts.push(format!("{minutes} min"));
+    }
+    let facts = facts.join("   ·   ");
+    let trailer =
+        trailer_url(&serde_json::json!({"trailerStreams":[{"ytId":a["youtubeVideoId"]}]}));
+    Some(Cinema {
+        summary: field(a, "synopsis", 480),
+        origin: facts.clone(),
+        facts,
+        trailer,
+        certification: field(a, "ageRating", 20),
+        ..Cinema::default()
+    })
+}
+
 pub async fn title(kind: &str, id: &str) -> Option<Arc<Cinema>> {
+    if let Some(num) = kitsu_id(id)
+        && matches!(kind, "series" | "anime" | "movie")
+    {
+        return CACHE
+            .optionally_get_with(format!("anime/{id}"), async {
+                let _permit = REQUEST_PERMITS.acquire().await.ok()?;
+                let mut response = HTTP_CLIENT
+                    .as_ref()
+                    .ok()?
+                    .get(format!("https://kitsu.io/api/edge/anime/{num}"))
+                    .send()
+                    .await
+                    .ok()?
+                    .error_for_status()
+                    .ok()?;
+                let mut bytes = Vec::new();
+                while let Some(chunk) = response.chunk().await.ok()? {
+                    if bytes.len() + chunk.len() > 512 * 1024 {
+                        return None;
+                    }
+                    bytes.extend_from_slice(&chunk);
+                }
+                let raw: Value = serde_json::from_slice(&bytes).ok()?;
+                Some(Arc::new(kitsu_item(&raw["data"], num)?))
+            })
+            .await;
+    }
     if !valid_id(id) || !matches!(kind, "movie" | "series") {
         return None;
     }
@@ -246,6 +330,21 @@ mod tests {
         assert!(
             trailer_url(&serde_json::json!({"trailerStreams":[{"ytId":"a?b=cde1234"}]})).is_none()
         );
+    }
+
+    #[test]
+    fn kitsu_and_origin_metadata_require_identity() {
+        assert!(kitsu_id("kitsu:12/abc").is_none());
+        assert!(kitsu_id("kitsu:").is_none());
+        let data = json!({"type":"anime","id":"12","attributes":{"averageRating":"84.01","episodeLength":24}});
+        assert!(kitsu_item(&data, "13").is_none());
+        assert_eq!(
+            kitsu_item(&data, "12").unwrap().facts,
+            "Kitsu 84%   ·   24 min"
+        );
+        let title=parse(&json!({"id":"tt1234567","type":"series","language":"Korean, English","country":"South Korea"}),"tt1234567","series").unwrap();
+        assert_eq!(title.language, "Korean");
+        assert!(title.origin.contains("South Korea"));
     }
 
     #[test]
@@ -302,6 +401,8 @@ mod tests {
 #[derive(Clone, Debug)]
 pub struct Broadcast {
     pub network: String,
+    pub language: String,
+    pub schedule: String,
     pub href: String,
     pub rating: String,
 }
@@ -333,8 +434,30 @@ fn broadcast(meta: &Value, id: &str) -> Option<Broadcast> {
     if network.is_empty() && rating.is_empty() {
         return None;
     }
+    let days = meta["schedule"]["days"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|d| d.len() < 12)
+        .take(7)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let schedule = if days.is_empty() || meta["status"] == "Ended" {
+        String::new()
+    } else {
+        let time = field(&meta["schedule"], "time", 10);
+        let zone = field(&meta["network"]["country"], "timezone", 45);
+        [days, time, zone]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
     Some(Broadcast {
         network,
+        language: field(meta, "language", 45),
+        schedule,
         rating,
         href: format!("https://www.tvmaze.com/shows/{}", meta["id"].as_u64()?),
     })

@@ -1332,11 +1332,14 @@ pub fn setup(
         }
     });
     ui.on_settings_change_audio_language({
+        let weak=ui.as_weak();
         let runtime = runtime.clone();
         move |value| {
             let value = value.trim().to_owned();
             update_profile_settings(&runtime, |settings| {
                 settings.audio_language = (!value.is_empty()).then(|| language_code(&value));
+                crate::config::edit(|cfg|cfg.original_audio=false);
+                if let Some(ui)=weak.upgrade(){ui.set_original_audio(false);}
             });
         }
     });

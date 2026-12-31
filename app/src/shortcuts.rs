@@ -19,6 +19,8 @@ use crate::{MainWindow, media_session::MediaSession};
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HotkeyAction {
+    Search,
+    SkipSegment,
     ToggleFullscreen,
     TogglePause,
     TemporaryDoubleSpeed,
@@ -139,6 +141,16 @@ impl HotkeyConfig {
         };
         let mut bindings = vec![
             HotkeyBinding {
+                action: HotkeyAction::Search,
+                context: HotkeyContext::Global,
+                chord: KeyChord {
+                    ctrl: true,
+                    ..KeyChord::new("k")
+                },
+                behavior: HotkeyBehavior::Press,
+            },
+            player(HotkeyAction::SkipSegment, KeyChord::new("enter")),
+            HotkeyBinding {
                 action: HotkeyAction::ToggleFullscreen,
                 context: HotkeyContext::Global,
                 chord: KeyChord::new("f"),
@@ -197,7 +209,7 @@ impl HotkeyConfig {
             if is_reserved(&binding.chord) {
                 return Err(HotkeyValidationError::Reserved(binding.chord.clone()));
             }
-            let key = (binding.context, binding.chord.clone());
+            let key = binding.chord.clone();
             if let Some(first) = seen.insert(key, binding.action) {
                 return Err(HotkeyValidationError::Conflict {
                     context: binding.context,
@@ -214,8 +226,21 @@ impl HotkeyConfig {
         let defaults = Self::defaults();
         let encoded = serde_json::to_vec_pretty(&defaults)
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-        fs::write(path, encoded)?;
+        crate::window_state::write_file(path, &encoded)?;
         Ok(defaults)
+    }
+
+    fn include_new_actions(mut self) -> Self {
+        for binding in Self::defaults().bindings {
+            if !self
+                .bindings
+                .iter()
+                .any(|item| item.action == binding.action || item.chord == binding.chord)
+            {
+                self.bindings.push(binding);
+            }
+        }
+        self
     }
 
     fn rebind(
@@ -277,7 +302,7 @@ fn load_config() -> HotkeyConfig {
         .and_then(|bytes| serde_json::from_slice::<HotkeyConfig>(&bytes).ok());
     match config {
         Some(config) if config.version == HotkeyConfig::VERSION && config.validate().is_ok() => {
-            config
+            config.include_new_actions()
         }
         Some(_) => {
             tracing::warn!(path = %path.display(), "invalid hotkey configuration; using defaults");
@@ -290,7 +315,7 @@ fn load_config() -> HotkeyConfig {
 fn save_config(config: &HotkeyConfig) -> std::io::Result<()> {
     let encoded = serde_json::to_vec_pretty(config)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    fs::write(config_path(), encoded)
+    crate::window_state::write_file(&config_path(), &encoded)
 }
 
 #[derive(Default)]
@@ -382,7 +407,7 @@ impl HotkeyDispatcher {
             if self.hold_active.replace(false) {
                 let restore = self.double_speed_restore.take().unwrap_or(1.0);
                 ui.set_player_playback_speed(restore);
-                ui.invoke_player_change_speed(restore);
+                ui.invoke_player_momentary_speed(restore);
             } else if allow_tap_action && ui.get_show_player() && !ui.get_player_menu_open() {
                 self.double_speed_restore = None;
                 ui.invoke_player_toggle_pause();
@@ -404,7 +429,7 @@ fn begin_hold_action(ui: &MainWindow, action: HotkeyAction) -> bool {
     match action {
         HotkeyAction::TemporaryDoubleSpeed => {
             ui.set_player_playback_speed(2.0);
-            ui.invoke_player_change_speed(2.0);
+            ui.invoke_player_momentary_speed(2.0);
             true
         }
         _ => false,
@@ -412,12 +437,16 @@ fn begin_hold_action(ui: &MainWindow, action: HotkeyAction) -> bool {
 }
 
 fn active_context(binding: &HotkeyBinding, playing: bool) -> bool {
-    if playing { return true; }
+    if playing {
+        return binding.action != HotkeyAction::Search;
+    }
     // Plain characters belong to search, profile and other text fields.
     // F11 remains available everywhere, including before a profile opens.
     let chord = &binding.chord;
     binding.context == HotkeyContext::Global
-        && (chord.ctrl || chord.alt || chord.meta
+        && (chord.ctrl
+            || chord.alt
+            || chord.meta
             || (chord.key.chars().count() != 1 && chord.key != "space"))
 }
 
@@ -473,13 +502,28 @@ fn normalized_key(key: &winit::keyboard::Key) -> Option<String> {
         Key::Character(character) => Some(character.to_lowercase()),
         Key::Named(named) => Some(
             match named {
+                NamedKey::Enter => "enter",
+                NamedKey::Tab => "tab",
+                NamedKey::Backspace => "backspace",
                 NamedKey::Space => "space",
                 NamedKey::Escape => "escape",
                 NamedKey::ArrowLeft => "arrow-left",
                 NamedKey::ArrowRight => "arrow-right",
                 NamedKey::ArrowUp => "arrow-up",
                 NamedKey::ArrowDown => "arrow-down",
+                NamedKey::F1 => "f1",
+                NamedKey::F2 => "f2",
+                NamedKey::F3 => "f3",
                 NamedKey::F4 => "f4",
+                NamedKey::F5 => "f5",
+                NamedKey::F6 => "f6",
+                NamedKey::F7 => "f7",
+                NamedKey::F8 => "f8",
+                NamedKey::F9 => "f9",
+                NamedKey::F10 => "f10",
+                NamedKey::F11 => "f11",
+                NamedKey::F12 => "f12",
+
                 NamedKey::Delete => "delete",
                 NamedKey::MediaPlayPause => "media-play-pause",
                 NamedKey::MediaPlay => "media-play",
@@ -495,6 +539,14 @@ fn normalized_key(key: &winit::keyboard::Key) -> Option<String> {
 
 fn invoke_action(ui: &MainWindow, action: HotkeyAction, last_subtitle_index: &mut i32) {
     match action {
+        HotkeyAction::Search => ui.invoke_search_now(),
+        HotkeyAction::SkipSegment => {
+            if ui.get_player_show_skip_button() {
+                ui.invoke_player_skip_segment();
+            } else if ui.get_next_offered() && ui.get_player_has_next_episode() {
+                ui.invoke_player_next_episode();
+            }
+        }
         HotkeyAction::ToggleFullscreen => {
             if ui.get_show_player() {
                 ui.invoke_player_toggle_fullscreen();
@@ -717,6 +769,21 @@ pub fn install_platform_shortcuts(ui: &MainWindow, media_session: Arc<MediaSessi
         };
 
         match event {
+            winit::event::WindowEvent::CursorMoved { position, .. } => {
+                ui.set_mouse_scroll_y(position.y as f32 / window.scale_factor());
+                EventResult::Propagate
+            }
+            winit::event::WindowEvent::MouseInput {
+                state: winit::event::ElementState::Pressed,
+                button,
+                ..
+            } if ui.get_mouse_scroll()
+                || (*button == winit::event::MouseButton::Middle && ui.get_scrolling_enabled()) =>
+            {
+                ui.set_mouse_scroll_origin(ui.get_mouse_scroll_y());
+                ui.set_mouse_scroll(!ui.get_mouse_scroll());
+                EventResult::PreventDefault
+            }
             winit::event::WindowEvent::ModifiersChanged(modifiers) => {
                 dispatcher.modifiers = modifiers.state();
                 EventResult::Propagate
@@ -737,6 +804,7 @@ pub fn install_platform_shortcuts(ui: &MainWindow, media_session: Arc<MediaSessi
             }
             winit::event::WindowEvent::Focused(false) => {
                 ui.set_window_focused(false);
+                ui.set_mouse_scroll(false);
                 dispatcher.release_all(&ui);
                 dispatcher.modifiers = winit::keyboard::ModifiersState::empty();
                 dispatcher.ime_editing = false;
@@ -754,9 +822,7 @@ pub fn install_platform_shortcuts(ui: &MainWindow, media_session: Arc<MediaSessi
                         if ui.get_show_player() {
                             ui.invoke_player_toggle_fullscreen();
                         } else {
-                            let fullscreen = !ui.window().is_fullscreen();
-                            ui.window().set_fullscreen(fullscreen);
-                            ui.set_is_fullscreen(fullscreen);
+                            crate::window_state::toggle(&ui);
                         }
                     }
                     return EventResult::PreventDefault;
@@ -769,37 +835,37 @@ pub fn install_platform_shortcuts(ui: &MainWindow, media_session: Arc<MediaSessi
                 {
                     return EventResult::PreventDefault;
                 }
-                // Text fields elsewhere in the shell need their keystrokes, so
-                // an active IME session suppresses dispatch. The player hosts
-                // no text input, so once it is showing an IME session can only
-                // be one a field on another page left behind — honouring it
-                // there would silence every player hotkey.
-                if dispatcher.ime_editing && !ui.get_show_player() {
-                    return EventResult::Propagate;
-                }
+                use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
                 if dispatcher.modifiers.is_empty()
                     && event.state == winit::event::ElementState::Pressed
-                    && ui.get_scrolling_enabled()
                 {
-                    if event.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::ScrollLock) {
+                    if ui.get_mouse_scroll() && event.logical_key == Key::Named(NamedKey::Escape) {
+                        ui.set_mouse_scroll(false);
+                        return EventResult::PreventDefault;
+                    }
+                    if event.logical_key == Key::Named(NamedKey::ScrollLock)
+                        || event.physical_key == PhysicalKey::Code(KeyCode::ScrollLock)
+                    {
                         if !event.repeat {
-                            #[cfg(windows)]
-                            ui.set_scroll_lock(system_scroll_lock());
-                            #[cfg(not(windows))]
                             ui.set_scroll_lock(!ui.get_scroll_lock());
                         }
                         return EventResult::PreventDefault;
                     }
-                    #[cfg(windows)]
-                    if matches!(event.logical_key, winit::keyboard::Key::Named(
-                        winit::keyboard::NamedKey::ArrowUp | winit::keyboard::NamedKey::ArrowDown
-                    )) {
-                        ui.set_scroll_lock(system_scroll_lock());
-                    }
-                    if let Some(command) = scroll_command(&event.logical_key, ui.get_scroll_lock()) {
+                    // A platform IME can remain enabled after a text field loses focus.
+                    // Let the focused Slint editor decide whether to keep navigation keys.
+                    if ui.get_scrolling_enabled()
+                        && let Some(command) =
+                            scroll_command(&event.logical_key, ui.get_scroll_lock())
+                    {
                         ui.invoke_scroll_page(command);
                         return EventResult::PreventDefault;
                     }
+                }
+                if dispatcher.ime_editing
+                    && !ui.get_show_player()
+                    && dispatcher.modifiers.is_empty()
+                {
+                    return EventResult::Propagate;
                 }
                 let Some(chord) = dispatcher.chord(&event.logical_key) else {
                     return EventResult::Propagate;
@@ -810,13 +876,18 @@ pub fn install_platform_shortcuts(ui: &MainWindow, media_session: Arc<MediaSessi
                     .bindings
                     .iter()
                     .find(|binding| {
-                        binding.chord == chord
-                            && active_context(binding, ui.get_show_player())
+                        binding.chord == chord && active_context(binding, ui.get_show_player())
                     })
                     .cloned();
                 let Some(binding) = binding else {
                     return EventResult::Propagate;
                 };
+                if binding.action == HotkeyAction::SkipSegment
+                    && !ui.get_player_show_skip_button()
+                    && !ui.get_next_offered()
+                {
+                    return EventResult::Propagate;
+                }
                 if !should_dispatch(&binding, ui.get_player_menu_open()) {
                     return EventResult::Propagate;
                 }
@@ -860,6 +931,9 @@ fn project_hotkeys(ui: &MainWindow, config: &Arc<RwLock<HotkeyConfig>>) {
             binding: format_chord(&binding.chord).into(),
         })
         .collect::<Vec<_>>();
+    if let Some(item) = items.iter().find(|i| i.id.as_str() == "search") {
+        ui.set_search_binding(item.binding.clone());
+    }
     ui.set_hotkey_items(slint::ModelRc::new(slint::VecModel::from(items)));
 }
 
@@ -879,10 +953,37 @@ fn parse_chord(value: &str, action: HotkeyAction) -> Result<KeyChord, HotkeyVali
             _ => return Err(HotkeyValidationError::EmptyKey(action)),
         }
     }
-    if chord.key.is_empty() {
+    if chord.key.is_empty()
+        || (chord.key.chars().count() != 1
+            && !matches!(
+                chord.key.as_str(),
+                "space"
+                    | "enter"
+                    | "tab"
+                    | "backspace"
+                    | "escape"
+                    | "arrow-left"
+                    | "arrow-right"
+                    | "arrow-up"
+                    | "arrow-down"
+                    | "delete"
+            )
+            && !chord
+                .key
+                .strip_prefix('f')
+                .and_then(|n| n.parse::<u8>().ok())
+                .is_some_and(|n| (1..=12).contains(&n)))
+    {
         return Err(HotkeyValidationError::EmptyKey(action));
     }
-    if is_reserved(&chord) {
+    if is_reserved(&chord)
+        || (chord.key == "f11" && !chord.ctrl && !chord.alt && !chord.shift)
+        || (action == HotkeyAction::Search
+            && !chord.ctrl
+            && !chord.alt
+            && !chord.meta
+            && chord.key.chars().count() == 1)
+    {
         return Err(HotkeyValidationError::Reserved(chord));
     }
     Ok(chord)
@@ -895,6 +996,7 @@ fn normalize_config_key(value: &str) -> String {
         "up" => "arrow-up",
         "down" => "arrow-down",
         "esc" => "escape",
+        "return" => "enter",
         other => other,
     }
     .to_owned()
@@ -926,6 +1028,8 @@ fn format_chord(chord: &KeyChord) -> String {
 
 fn action_id(action: HotkeyAction) -> &'static str {
     match action {
+        HotkeyAction::Search => "search",
+        HotkeyAction::SkipSegment => "skip-segment",
         HotkeyAction::ToggleFullscreen => "toggle-fullscreen",
         HotkeyAction::TogglePause => "toggle-pause",
         HotkeyAction::TemporaryDoubleSpeed => "temporary-double-speed",
@@ -965,6 +1069,8 @@ fn action_from_id(value: &str) -> Option<HotkeyAction> {
 
 fn action_label(action: HotkeyAction) -> &'static str {
     match action {
+        HotkeyAction::Search => "Search",
+        HotkeyAction::SkipSegment => "Skip intro, recap or credits / watch next",
         HotkeyAction::ToggleFullscreen => "Toggle fullscreen",
         HotkeyAction::TogglePause => "Play / pause",
         HotkeyAction::TemporaryDoubleSpeed => "Temporary 2× speed",
@@ -1029,8 +1135,14 @@ mod tests {
             for (key, command) in [(Home, -3), (PageUp, -2), (PageDown, 2), (End, 3)] {
                 assert_eq!(scroll_command(&Named(key), locked), Some(command));
             }
-            assert_eq!(scroll_command(&Named(ArrowUp), locked), locked.then_some(-1));
-            assert_eq!(scroll_command(&Named(ArrowDown), locked), locked.then_some(1));
+            assert_eq!(
+                scroll_command(&Named(ArrowUp), locked),
+                locked.then_some(-1)
+            );
+            assert_eq!(
+                scroll_command(&Named(ArrowDown), locked),
+                locked.then_some(1)
+            );
             assert_eq!(scroll_command(&Named(ArrowLeft), locked), None);
         }
     }
@@ -1038,9 +1150,37 @@ mod tests {
     #[test]
     fn typing_f_outside_playback_never_toggles_fullscreen() {
         let config = HotkeyConfig::defaults();
-        let binding = config.bindings.iter().find(|b| b.action == HotkeyAction::ToggleFullscreen).unwrap();
+        let binding = config
+            .bindings
+            .iter()
+            .find(|b| b.action == HotkeyAction::ToggleFullscreen)
+            .unwrap();
         assert!(!active_context(binding, false));
         assert!(active_context(binding, true));
+    }
+
+    #[test]
+    fn v4_bindings_migrate_and_accept_enter() {
+        let mut config = HotkeyConfig::defaults();
+        config
+            .bindings
+            .retain(|b| !matches!(b.action, HotkeyAction::Search | HotkeyAction::SkipSegment));
+        let config = config.include_new_actions();
+        assert_eq!(
+            normalized_key(&winit::keyboard::Key::Named(
+                winit::keyboard::NamedKey::Enter
+            ))
+            .as_deref(),
+            Some("enter")
+        );
+        for (action, expected) in [
+            (HotkeyAction::Search, "Ctrl+K"),
+            (HotkeyAction::SkipSegment, "ENTER"),
+        ] {
+            let entry = config.bindings.iter().find(|b| b.action == action).unwrap();
+            assert_eq!(format_chord(&entry.chord), expected);
+            assert_eq!(parse_chord(expected, action).unwrap(), entry.chord);
+        }
     }
 
     #[test]

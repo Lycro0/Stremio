@@ -220,6 +220,7 @@ export component MetaLinks inherits Rectangle {
 export component MetaPreview inherits Rectangle {
     in property <[PersonTile]> people;
     in property <string> certificate;
+    in property <string> extra-facts;
     in property <string> tagline;
     in property <string> network;
     in property <string> network-url;
@@ -319,6 +320,12 @@ export component MetaPreview inherits Rectangle {
                 }
             }
 
+            if root.extra-facts != "" : Text {
+                text: root.extra-facts;
+                color: #dddde3;
+                font-size: root.unit;
+                wrap: word-wrap;
+            }
             if root.tagline != "" : Text {
                 text: root.tagline;
                 color: #efeff1;

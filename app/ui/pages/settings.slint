@@ -216,6 +216,14 @@ export component SettingsPage inherits Rectangle {
     in-out property <bool> tidb-show-recap: true;
     in-out property <bool> tidb-show-credits: true;
     in-out property <bool> tidb-show-preview: true;
+    callback option-changed(string,bool);
+    in property <bool> random-home;
+    in property <bool> random-discover;
+    in property <bool> rotate-home;
+    in property <bool> banner-trailers;
+    in property <bool> title-facts;
+    in property <bool> remember-player;
+    in property <bool> original-audio;
     in property <bool> cinema-enabled;
     callback change-cinema-enabled(bool);
     in-out property <bool> hide-spoilers: false;
@@ -777,6 +785,56 @@ export component SettingsPage inherits Rectangle {
                     }
                     SettingsOption {
                         unit: root.unit;
+                        label: @tr("Shuffle featured titles");
+                        description: @tr("Mix loaded film, series and anime catalogues. Exclude saved and previously played titles. Use Shuffle on Home to pick again.");
+                        ToggleSwitch {
+                            unit: root.unit; accessible-name: @tr("Shuffle featured titles");
+                            checked: root.random-home;
+                            toggled => { root.option-changed("random_home",self.checked); }
+                        }
+                    }
+                    SettingsOption {
+                        unit: root.unit;
+                        label: @tr("Shuffle Discover");
+                        description: @tr("Mix new titles within each catalogue. Turn off to see the original order and include library titles.");
+                        ToggleSwitch {
+                            unit: root.unit; accessible-name: @tr("Shuffle Discover");
+                            checked: root.random-discover;
+                            toggled => { root.option-changed("random_discover",self.checked); }
+                        }
+                    }
+                    SettingsOption {
+                        unit: root.unit;
+                        label: @tr("Rotate the Home banner");
+                        description: @tr("Advance through featured titles automatically. The arrows always work.");
+                        ToggleSwitch {
+                            unit: root.unit; accessible-name: @tr("Rotate the Home banner");
+                            checked: root.rotate-home;
+                            toggled => { root.option-changed("rotate_home",self.checked); }
+                        }
+                    }
+                    SettingsOption {
+                        unit: root.unit;
+                        label: @tr("Muted Home trailers");
+                        description: @tr("Preview available trailers while Home is visible.");
+                        ToggleSwitch {
+                            unit: root.unit; accessible-name: @tr("Muted Home trailers");
+                            checked: root.banner-trailers;
+                            toggled => { root.option-changed("banner_trailers",self.checked); }
+                        }
+                    }
+                    SettingsOption {
+                        unit: root.unit;
+                        label: @tr("Show production and broadcast details");
+                        description: @tr("Display language, country, series status and broadcast days when supplied by the provider.");
+                        ToggleSwitch {
+                            unit: root.unit; accessible-name: @tr("Show production and broadcast details");
+                            checked: root.title-facts;
+                            toggled => { root.option-changed("title_facts",self.checked); }
+                        }
+                    }
+                    SettingsOption {
+                        unit: root.unit;
                         label: @tr("Enhanced title details");
                         description: @tr("Load art, cast and network information from Cinemeta Live, TMDB and TVmaze using public title IDs.");
                         ToggleSwitch {
@@ -950,6 +1008,26 @@ export component SettingsPage inherits Rectangle {
                                 root.subtitles-offset = value;
                                 root.change-subtitles-offset(value);
                             }
+                        }
+                    }
+                    SettingsOption {
+                        unit: root.unit;
+                        label: @tr("Remember player adjustments");
+                        description: @tr("Apply changes across titles, including caption preferences, volume, speed, delays and framing.");
+                        ToggleSwitch {
+                            unit: root.unit; accessible-name: @tr("Remember player adjustments");
+                            checked: root.remember-player;
+                            toggled => { root.option-changed("remember_player",self.checked); }
+                        }
+                    }
+                    SettingsOption {
+                        unit: root.unit;
+                        label: @tr("Prefer original audio");
+                        description: @tr("Use original track flags and title language before the preferred dub. Choosing a language manually overrides this setting.");
+                        ToggleSwitch {
+                            unit: root.unit; accessible-name: @tr("Prefer original audio");
+                            checked: root.original-audio;
+                            toggled => { root.option-changed("original_audio",self.checked); }
                         }
                     }
                     SettingsOption {
@@ -1647,7 +1725,7 @@ export component SettingsPage inherits Rectangle {
                     title: @tr("SETTINGS_NAV_SHORTCUTS" => "Shortcuts");
                     if (root.hotkey-items.length > 0) : HotkeyEditor {
                         width: 100%;
-                        height: 480px;
+                        unit: root.unit;
                         items: root.hotkey-items;
                         conflict: root.hotkey-conflict;
                         rebind(id, binding) => { root.hotkey-rebind(id, binding); }

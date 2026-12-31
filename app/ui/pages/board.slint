@@ -96,6 +96,8 @@ export component BoardPage inherits Rectangle {
     in property <bool> rotate-allowed;
     in property <image> trailer-frame;
     in property <bool> trailer-visible;
+    in property <bool> shuffled;
+    in property <[MediaCardItem]> pool;
     in property <int> spotlight-index;
     in property <int> spotlight-row;
     in-out property <length> home-scroll-y;
@@ -232,21 +234,23 @@ export component BoardPage inherits Rectangle {
                 x: 4px;
                 width: max(0px, parent.width - 8px);
                 height: parent.hero-height;
-                private property <bool> ready: root.spotlight-row >= 0 && root.spotlight-row < root.sections.length
+                private property <bool> ready: root.shuffled
+                    ? root.spotlight-index >= 0 && root.spotlight-index < root.pool.length
+                    : root.spotlight-row >= 0 && root.spotlight-row < root.sections.length
                     && root.spotlight-index >= 0 && root.spotlight-index < root.sections[root.spotlight-row].items.length;
                 if ready : Billboard {
                     width: parent.width;
                     height: parent.height;
                     unit: root.unit;
-                    card: root.sections[root.spotlight-row].items[root.spotlight-index];
+                    card: root.shuffled ? root.pool[root.spotlight-index] : root.sections[root.spotlight-row].items[root.spotlight-index];
                     trailer-frame: root.trailer-frame;
                     trailer-visible: root.trailer-visible;
                     rotate-allowed: root.rotate-allowed;
-                    source-name: root.sections.length > 1 ? root.sections[root.spotlight-row].title : "";
+                    source-name: root.shuffled ? @tr("Shuffle") : root.sections.length > 1 ? root.sections[root.spotlight-row].title : "";
                     next-source => { root.next-spotlight-source(); }
                     index: root.spotlight-index;
-                    count: root.sections[root.spotlight-row].items.length;
-                    continuing: root.sections[root.spotlight-row].is-continue-watching;
+                    count: root.shuffled ? root.pool.length : root.sections[root.spotlight-row].items.length;
+                    continuing: !root.shuffled && root.sections[root.spotlight-row].is-continue-watching;
                     logo: root.spotlight-logo;
                     backdrop: root.spotlight-image;
                     facts: root.spotlight-facts;
@@ -266,7 +270,7 @@ export component BoardPage inherits Rectangle {
                     border-radius: Theme.billboard-radius;
                     background: Theme.elevated;
                     Text {
-                        text: section.loading ? @tr("Loading titles…") : @tr("No preview available");
+                        text: section.loading ? @tr("Loading titles…") : root.shuffled ? @tr("Waiting for new catalogue titles…") : @tr("No preview available");
                         color: Theme.text-secondary;
                         font-size: root.unit;
                         horizontal-alignment: center;

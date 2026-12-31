@@ -453,6 +453,8 @@ struct SessionState {
     tidb_fetched_id: Option<String>,
     tidb_task: Option<tokio::task::JoinHandle<()>>,
     playback_generation: u64,
+    audio_override: Option<u64>,
+    caption_override: Option<u64>,
     last_skip_button_state: Option<SkipButtonState>,
     video_hash_resolved: bool,
     cached_video_hash: Option<String>,
@@ -961,8 +963,8 @@ fn chapter_kind(label: &str, seconds: f64) -> SkipButtonState {
     let lower = label.trim().to_ascii_lowercase();
     let label = lower.trim_matches(['[', ']', '(', ')', ' ']);
     let kind = match label {
-        "op" | "op1" | "op2" | "intro" | "opening" | "opening credits"
-        | "opening theme" | "opening sequence" | "opening song" => Intro,
+        "op" | "op1" | "op2" | "intro" | "opening" | "opening credits" | "opening theme"
+        | "opening sequence" | "opening song" => Intro,
         "ed" | "ed1" | "ed2" | "ending" | "outro" | "ending theme" | "ending song" => Outro,
         "credits" | "end credits" | "ending credits" | "closing credits" | "staff roll" => Credits,
         "recap" | "previously" | "previous episode" | "previously on" => Recap,
@@ -971,16 +973,28 @@ fn chapter_kind(label: &str, seconds: f64) -> SkipButtonState {
         _ => Hidden,
     };
     let max = if kind == Credits { 1200.0 } else { 360.0 };
-    if (1.0..=max).contains(&seconds) { kind } else { Hidden }
+    if (1.0..=max).contains(&seconds) {
+        kind
+    } else {
+        Hidden
+    }
 }
 
 #[test]
 fn chapter_labels_are_bounded_and_specific() {
     use SkipButtonState::*;
-    for (text, kind) in [("[OP]", Intro), ("ED2", Outro), ("Opening Credits", Intro),
-        ("Previously on Tantara", Recap), ("Next Episode Preview", Preview),
-        ("End Credits", Credits), ("Opening night", Hidden), ("The Shop", Hidden),
-        ("An Introduction", Hidden), ("Never Ending Story", Hidden)] {
+    for (text, kind) in [
+        ("[OP]", Intro),
+        ("ED2", Outro),
+        ("Opening Credits", Intro),
+        ("Previously on Tantara", Recap),
+        ("Next Episode Preview", Preview),
+        ("End Credits", Credits),
+        ("Opening night", Hidden),
+        ("The Shop", Hidden),
+        ("An Introduction", Hidden),
+        ("Never Ending Story", Hidden),
+    ] {
         assert_eq!(chapter_kind(text, 90.0), kind, "{text}");
     }
     assert_eq!(chapter_kind("intro", 1500.0), Hidden);
@@ -988,7 +1002,10 @@ fn chapter_labels_are_bounded_and_specific() {
 }
 
 fn embedded_chapter_skip(state: &PlaybackState) -> Option<(SkipButtonState, f64)> {
-    let chapter = state.chapters.iter().find(|c| state.time >= c.start && state.time < c.end)?;
+    let chapter = state
+        .chapters
+        .iter()
+        .find(|c| state.time >= c.start && state.time < c.end)?;
     let kind = chapter_kind(&chapter.title, chapter.end - chapter.start);
     let enabled = crate::config::with_config(|config| match kind {
         SkipButtonState::Intro => config.tidb_show_intro,
@@ -1769,9 +1786,14 @@ impl NativePlaybackBridge {
             }
         });
 
+        ui.on_player_momentary_speed({
+            let controller = self.controller.clone();
+            move |speed| log_command(controller.send(PlaybackCommand::SetSpeed(f64::from(speed))))
+        });
         ui.on_player_change_volume({
             let controller = self.controller.clone();
             move |volume| {
+                remember(|p| p.volume = Some(volume.clamp(0., 2.)));
                 log_command(controller.send(PlaybackCommand::SetVolume(f64::from(volume))))
             }
         });
@@ -1781,11 +1803,14 @@ impl NativePlaybackBridge {
             let state = self.state.clone();
             move || {
                 let muted = !read_state(&state).muted;
+                remember(|p| p.muted = Some(muted));
                 log_command(controller.send(PlaybackCommand::SetMuted(muted)));
             }
         });
 
         ui.on_player_change_audio({
+            let session = self.session.clone();
+            let weak = ui.as_weak();
             let controller = self.controller.clone();
             let state = self.state.clone();
             let core = core.clone();
@@ -1797,6 +1822,24 @@ impl NativePlaybackBridge {
                     return;
                 }
                 let track_id = track.as_ref().map(|track| track.id.clone());
+                {
+                    let mut current = lock_session(&session);
+                    current.audio_override = Some(current.playback_generation);
+                }
+                if crate::config::with_config(|c| c.remember_player)
+                    && let Some(language) = track
+                        .as_ref()
+                        .and_then(|t| t.language.clone())
+                        .filter(|l| !l.is_empty() && l != "und")
+                {
+                    crate::config::edit(|cfg| cfg.original_audio = false);
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_original_audio(false);
+                    }
+                    crate::models::settings::update_profile_settings(&core, |settings| {
+                        settings.audio_language = Some(language)
+                    });
+                }
                 log_command(controller.send(PlaybackCommand::SetAudioTrack(track_id)));
                 update_stream_state(&core, |stream_state| {
                     stream_state.audio_track = track.map(|track| AudioTrack {
@@ -1808,6 +1851,7 @@ impl NativePlaybackBridge {
         });
 
         ui.on_player_change_subtitle({
+            let session = self.session.clone();
             let controller = self.controller.clone();
             let state = self.state.clone();
             let core = core.clone();
@@ -1820,6 +1864,26 @@ impl NativePlaybackBridge {
                     return;
                 }
                 let track_id = track.as_ref().map(|track| track.id.clone());
+                {
+                    let mut current = lock_session(&session);
+                    current.caption_override = Some(current.playback_generation);
+                }
+                if crate::config::with_config(|c| c.remember_player) {
+                    crate::models::settings::update_profile_settings(&core, |settings| {
+                        settings.subtitles_auto_select = track.is_some();
+                        if let Some(lang) = track
+                            .as_ref()
+                            .and_then(|t| t.language.clone())
+                            .filter(|l| !l.is_empty() && l != "und")
+                        {
+                            settings.subtitles_language = Some(lang);
+                        } else if track.is_some()
+                            && settings.subtitles_language.as_deref() == Some("none")
+                        {
+                            settings.subtitles_language = None;
+                        }
+                    });
+                }
                 log_command(controller.send(PlaybackCommand::SetSubtitleTrack(track_id)));
                 update_stream_state(&core, |stream_state| {
                     stream_state.subtitle_track = Some(saved_subtitle_choice(track));
@@ -1828,6 +1892,7 @@ impl NativePlaybackBridge {
         });
 
         ui.on_player_change_secondary_subtitle({
+            let session = self.session.clone();
             let controller = self.controller.clone();
             let state = self.state.clone();
             let weak = ui.as_weak();
@@ -1846,6 +1911,16 @@ impl NativePlaybackBridge {
                     queue_player_status(&weak, "Primary and secondary subtitles must be different");
                     return;
                 }
+                {
+                    let mut current = lock_session(&session);
+                    current.caption_override = Some(current.playback_generation);
+                }
+                remember(|p| {
+                    p.secondary_language = track_id
+                        .as_ref()
+                        .and_then(|id| snapshot.subtitle_tracks.iter().find(|t| &t.id == id))
+                        .and_then(|t| t.language.clone())
+                });
                 log_command(controller.send(PlaybackCommand::SetSecondarySubtitleTrack(track_id)));
             }
         });
@@ -1856,6 +1931,7 @@ impl NativePlaybackBridge {
             move |seconds| {
                 let milliseconds = (f64::from(seconds) * 1_000.0).round() as i64;
                 log_command(controller.send(PlaybackCommand::SetSubtitleDelay(milliseconds)));
+                remember(|p| p.subtitle_delay = Some(milliseconds));
                 update_stream_state(&core, |stream_state| {
                     stream_state.subtitle_delay = Some(milliseconds);
                 });
@@ -1870,6 +1946,11 @@ impl NativePlaybackBridge {
                 log_command(controller.send(PlaybackCommand::SetSubtitleScale(
                     f64::from(percent) / 100.0,
                 )));
+                if crate::config::with_config(|c| c.remember_player) {
+                    crate::models::settings::update_profile_settings(&core, |p| {
+                        p.subtitles_size = percent.round() as u8
+                    });
+                }
                 update_stream_state(&core, |stream_state| {
                     stream_state.subtitle_size = Some(percent);
                 });
@@ -1886,6 +1967,11 @@ impl NativePlaybackBridge {
                         100.0 - percent,
                     ))),
                 );
+                if crate::config::with_config(|c| c.remember_player) {
+                    crate::models::settings::update_profile_settings(&core, |p| {
+                        p.subtitles_offset = percent.round() as u8
+                    });
+                }
                 update_stream_state(&core, |stream_state| {
                     stream_state.subtitle_offset = Some(percent);
                 });
@@ -1896,6 +1982,7 @@ impl NativePlaybackBridge {
             let controller = self.controller.clone();
             move |percent| {
                 let percent = percent.clamp(50.0, 200.0);
+                remember(|p| p.secondary_size = Some(percent));
                 log_command(controller.send(PlaybackCommand::SetSecondarySubtitleScale(
                     f64::from(percent) / 100.0,
                 )));
@@ -1906,6 +1993,7 @@ impl NativePlaybackBridge {
             let controller = self.controller.clone();
             move |percent| {
                 let percent = percent.clamp(0.0, 100.0);
+                remember(|p| p.secondary_offset = Some(percent));
                 log_command(
                     controller.send(PlaybackCommand::SetSecondarySubtitlePosition(f64::from(
                         100.0 - percent,
@@ -1920,6 +2008,7 @@ impl NativePlaybackBridge {
             move |seconds| {
                 let milliseconds = (f64::from(seconds) * 1_000.0).round() as i64;
                 log_command(controller.send(PlaybackCommand::SetAudioDelay(milliseconds)));
+                remember(|p| p.audio_delay = Some(milliseconds));
                 update_stream_state(&core, |stream_state| {
                     stream_state.audio_delay = Some(milliseconds);
                 });
@@ -1931,6 +2020,7 @@ impl NativePlaybackBridge {
             let core = core.clone();
             move |speed| {
                 log_command(controller.send(PlaybackCommand::SetSpeed(f64::from(speed))));
+                remember(|p| p.speed = Some(speed));
                 update_stream_state(&core, |stream_state| {
                     stream_state.playback_speed = Some(speed);
                 });
@@ -1941,6 +2031,7 @@ impl NativePlaybackBridge {
             let controller = self.controller.clone();
             move |mode| {
                 let mode = u8::try_from(mode).unwrap_or_default() % 3;
+                remember(|p| p.video_scale = Some(mode));
                 log_command(controller.send(PlaybackCommand::SetVideoScale(mode)));
             }
         });
@@ -2812,9 +2903,7 @@ impl NativePlaybackBridge {
                         });
                         ui.set_player_pip_active(false);
                     }
-                    let fs = !ui.window().is_fullscreen();
-                    ui.window().set_fullscreen(fs);
-                    ui.set_is_fullscreen(fs);
+                    crate::window_state::toggle(&ui);
                 }
             }
         });
@@ -3102,6 +3191,7 @@ fn handle_event(
                 thumbnails.prewarm(source);
             }
             restore_stream_state(core, controller, ui);
+            choose_languages(core, controller, state_slot, session, runtime_handle);
             if let Some(controller) = controller.get() {
                 send_external_subtitles(controller, pending_subtitles, ui);
             }
@@ -3324,8 +3414,15 @@ fn remaining_wall_seconds(state: &PlaybackState) -> Option<i64> {
 
 #[test]
 fn finish_time_respects_speed_and_playback_interruptions() {
-    let mut state = PlaybackState { time: 100.0, duration: 160.0, speed: 1.5,
-        paused: false, buffering: false, seeking: false, ..Default::default() };
+    let mut state = PlaybackState {
+        time: 100.0,
+        duration: 160.0,
+        speed: 1.5,
+        paused: false,
+        buffering: false,
+        seeking: false,
+        ..Default::default()
+    };
     assert_eq!(remaining_wall_seconds(&state), Some(40));
     state.paused = true;
     assert_eq!(remaining_wall_seconds(&state), None);
@@ -3930,6 +4027,31 @@ fn saved_subtitle_choice(track: Option<playback_mpv::SubtitleTrack>) -> Subtitle
     }
 }
 
+#[cfg(test)]
+mod original_audio_tests {
+    use super::*;
+    #[test]
+    fn prefers_original_or_local_language_without_commentary() {
+        let tracks = ["eng", "kor", "ko", "jpn"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, lang)| playback_mpv::AudioTrack {
+                id: i.to_string(),
+                language: Some(lang.into()),
+                commentary: i == 1,
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(audio_choice(&tracks, "Korean", true), Some("2"));
+        assert_eq!(audio_choice(&tracks, "ja", true), Some("3"));
+        assert_eq!(audio_choice(&tracks, "Italian", true), None);
+        let mut marked = tracks;
+        marked[3].original = true;
+        assert_eq!(audio_choice(&marked, "English", true), Some("3"));
+        assert_eq!(audio_choice(&marked, "English", false), Some("0"));
+    }
+}
+
 fn expand_language_code(code: &str) -> String {
     let code_lower = code.to_lowercase();
     match code_lower.as_str() {
@@ -3955,6 +4077,185 @@ fn expand_language_code(code: &str) -> String {
             }
         }
     }
+}
+
+fn remember(update: impl FnOnce(&mut crate::config::PlayerDefaults)) {
+    if crate::config::with_config(|c| c.remember_player) {
+        crate::config::edit(|c| update(&mut c.player_defaults));
+    }
+}
+
+fn same_language(raw: &str, wanted: &str) -> bool {
+    !raw.is_empty()
+        && !wanted.is_empty()
+        && !matches!(raw, "und" | "unknown")
+        && language_label(Some(raw)).eq_ignore_ascii_case(&language_label(Some(wanted)))
+}
+
+fn audio_choice<'a>(
+    tracks: &'a [playback_mpv::AudioTrack],
+    language: &str,
+    original: bool,
+) -> Option<&'a str> {
+    tracks
+        .iter()
+        .filter_map(|t| {
+            let name = t.title.as_deref().unwrap_or_default().to_lowercase();
+            if t.commentary
+                || [
+                    "commentary",
+                    "descriptive",
+                    "audio description",
+                    "described video",
+                ]
+                .iter()
+                .any(|s| name.contains(s))
+            {
+                return None;
+            }
+            let marked = t.original
+                || name
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|s| s == "original");
+            let matches = same_language(t.language.as_deref().unwrap_or(""), language);
+            let rank = if original && marked {
+                3
+            } else if matches {
+                2
+            } else {
+                return None;
+            };
+            Some((rank, t.id.as_str()))
+        })
+        .rev()
+        .max_by_key(|(score, _)| *score)
+        .map(|(_, id)| id)
+}
+
+fn choose_languages(
+    core: &Arc<Runtime<DesktopEnv, AppModel>>,
+    controller: &Arc<OnceLock<PlaybackController>>,
+    state: &SharedPlaybackState,
+    session: &Arc<Mutex<SessionState>>,
+    runtime: &tokio::runtime::Handle,
+) {
+    let Some(controller) = controller.get().cloned() else {
+        return;
+    };
+    let Ok(m) = core.model() else { return };
+    let identity = m
+        .player
+        .meta_item
+        .as_ref()
+        .and_then(|r| r.content.as_ref().and_then(Loadable::ready))
+        .map(|meta| (meta.preview.r#type.clone(), meta.preview.id.clone()));
+    let settings = m.ctx.profile.settings.clone();
+    let local = m.player.stream_state.clone();
+    drop(m);
+    let cfg = crate::config::load_config();
+    let prefer_original = cfg.original_audio;
+    let preferred = settings.audio_language.clone().unwrap_or_default();
+    let generation = lock_session(session).playback_generation;
+    let state = state.clone();
+    let session = session.clone();
+    runtime.spawn(async move {
+        let mut language = String::new();
+        if prefer_original
+            && cfg.cinema_metadata
+            && let Some((kind, id)) = identity
+        {
+            let lookup = async {
+                if let Some(meta) = media_integrations::cinema::title(&kind, &id).await
+                    && !meta.language.is_empty()
+                {
+                    return meta.language.clone();
+                }
+                if kind == "series"
+                    && let Some(info) = media_integrations::cinema::network(&id).await
+                {
+                    return info.language;
+                }
+                String::new()
+            };
+            language = tokio::time::timeout(Duration::from_secs(4), lookup)
+                .await
+                .unwrap_or_default();
+        }
+        let mut audio_done = false;
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            let snapshot = read_state(&state).clone();
+            let current = lock_session(&session);
+            if current.playback_generation != generation || !current.media_loaded {
+                return;
+            }
+            if !snapshot.loaded {
+                continue;
+            }
+            if !audio_done
+                && !snapshot.audio_tracks.is_empty()
+                && current.audio_override != Some(generation)
+            {
+                if prefer_original
+                    || cfg.remember_player
+                    || local.as_ref().is_none_or(|s| s.audio_track.is_none())
+                {
+                    let choice = audio_choice(&snapshot.audio_tracks, &language, prefer_original)
+                        .or_else(|| audio_choice(&snapshot.audio_tracks, &preferred, false));
+                    if let Some(id) = choice
+                        && snapshot.active_audio_track.as_deref() != Some(id)
+                    {
+                        log_command(
+                            controller.send(PlaybackCommand::SetAudioTrack(Some(id.to_owned()))),
+                        );
+                    }
+                }
+                audio_done = true;
+            }
+            if !cfg.remember_player || current.caption_override == Some(generation) {
+                if audio_done || current.audio_override == Some(generation) {
+                    return;
+                }
+                continue;
+            }
+            let desired = if settings.subtitles_auto_select {
+                settings
+                    .subtitles_language
+                    .as_deref()
+                    .filter(|l| *l != "none")
+            } else {
+                None
+            };
+            let select = |wanted: &str| {
+                snapshot
+                    .subtitle_tracks
+                    .iter()
+                    .find(|t| same_language(t.language.as_deref().unwrap_or_default(), wanted))
+                    .map(|t| t.id.clone())
+            };
+            let primary = desired.and_then(select);
+            let secondary = cfg
+                .player_defaults
+                .secondary_language
+                .as_deref()
+                .and_then(select)
+                .filter(|id| primary.as_ref() != Some(id));
+            if primary.is_some() && primary != snapshot.active_subtitle_track {
+                log_command(controller.send(PlaybackCommand::SetSubtitleTrack(primary.clone())));
+            }
+            if secondary.is_some() && secondary != snapshot.active_secondary_subtitle_track {
+                log_command(controller.send(PlaybackCommand::SetSecondarySubtitleTrack(
+                    secondary.clone(),
+                )));
+            }
+            if audio_done
+                && (desired.is_none() || primary.is_some())
+                && (cfg.player_defaults.secondary_language.is_none() || secondary.is_some())
+            {
+                return;
+            }
+        }
+    });
 }
 
 fn restore_stream_state(
@@ -3983,68 +4284,70 @@ fn restore_stream_state(
         }
     }
 
-    // libmpv options outlive a file. Restore the zero baseline when the next
-    // source has no saved offsets, including after a binge-group transition.
-    let subtitle_ms = stream_state
-        .as_ref()
-        .and_then(|s| s.subtitle_delay)
-        .unwrap_or_default();
-    let audio_ms = stream_state
-        .as_ref()
-        .and_then(|s| s.audio_delay)
-        .unwrap_or_default();
-    log_command(controller.send(PlaybackCommand::SetSubtitleDelay(subtitle_ms)));
-    log_command(controller.send(PlaybackCommand::SetAudioDelay(audio_ms)));
-    if let Some(ref stream_state) = stream_state {
-        if let Some(speed) = stream_state.playback_speed {
-            log_command(controller.send(PlaybackCommand::SetSpeed(f64::from(speed))));
-        }
-        if let Some(ref audio) = stream_state.audio_track {
-            log_command(controller.send(PlaybackCommand::SetAudioTrack(Some(audio.id.clone()))));
-        } else {
-            log_command(controller.send(PlaybackCommand::SetAudioTrack(Some("auto".to_string()))));
-        }
-        if let Some(ref subtitle) = stream_state.subtitle_track {
-            log_command(
-                controller.send(PlaybackCommand::SetSubtitleTrack(Some(subtitle.id.clone()))),
-            );
-        } else if let Some(ref settings) = settings {
-            if !settings.subtitles_auto_select
-                || settings.subtitles_language.as_deref() == Some("none")
-            {
-                log_command(controller.send(PlaybackCommand::SetSubtitleTrack(None)));
-            } else {
-                log_command(
-                    controller.send(PlaybackCommand::SetSubtitleTrack(Some("auto".to_string()))),
-                );
-            }
-        }
+    let cfg = crate::config::load_config();
+    let global = cfg.remember_player;
+    let defaults = if global {
+        cfg.player_defaults
     } else {
-        // No previous stream state exists: apply core default language preferences directly
-        log_command(controller.send(PlaybackCommand::SetAudioTrack(Some("auto".to_string()))));
-        if let Some(ref settings) = settings {
-            if !settings.subtitles_auto_select
-                || settings.subtitles_language.as_deref() == Some("none")
-            {
-                log_command(controller.send(PlaybackCommand::SetSubtitleTrack(None)));
-            } else {
-                log_command(
-                    controller.send(PlaybackCommand::SetSubtitleTrack(Some("auto".to_string()))),
-                );
-            }
-        }
+        Default::default()
+    };
+    let local = stream_state.as_ref().filter(|_| !global);
+    let subtitle_ms = defaults
+        .subtitle_delay
+        .or_else(|| local.and_then(|s| s.subtitle_delay))
+        .unwrap_or_default();
+    let audio_ms = defaults
+        .audio_delay
+        .or_else(|| local.and_then(|s| s.audio_delay))
+        .unwrap_or_default();
+    let speed = defaults
+        .speed
+        .or_else(|| local.and_then(|s| s.playback_speed))
+        .unwrap_or(1.0);
+    let scale = defaults.video_scale.unwrap_or(0);
+    let secondary_size = defaults.secondary_size.unwrap_or(85.0);
+    let secondary_offset = defaults.secondary_offset.unwrap_or(15.0);
+    if let Some(volume) = defaults.volume {
+        log_command(controller.send(PlaybackCommand::SetVolume(f64::from(volume))));
     }
+    if let Some(mute) = defaults.muted {
+        log_command(controller.send(PlaybackCommand::SetMuted(mute)));
+    }
+    for cmd in [
+        PlaybackCommand::SetSubtitleDelay(subtitle_ms),
+        PlaybackCommand::SetAudioDelay(audio_ms),
+        PlaybackCommand::SetSpeed(f64::from(speed)),
+        PlaybackCommand::SetVideoScale(scale),
+        PlaybackCommand::SetSecondarySubtitleTrack(None),
+        PlaybackCommand::SetSecondarySubtitleScale(f64::from(secondary_size) / 100.0),
+        PlaybackCommand::SetSecondarySubtitlePosition(f64::from(100.0 - secondary_offset)),
+    ] {
+        log_command(controller.send(cmd));
+    }
+    let audio = local
+        .and_then(|s| s.audio_track.as_ref())
+        .map(|a| a.id.clone())
+        .unwrap_or_else(|| "auto".into());
+    log_command(controller.send(PlaybackCommand::SetAudioTrack(Some(audio))));
+    let subtitle = if let Some(track) = local.and_then(|s| s.subtitle_track.as_ref()) {
+        Some(track.id.clone())
+    } else if settings.as_ref().is_some_and(|s| {
+        !s.subtitles_auto_select || s.subtitles_language.as_deref() == Some("none")
+    }) {
+        None
+    } else {
+        Some("auto".into())
+    };
+    log_command(controller.send(PlaybackCommand::SetSubtitleTrack(subtitle)));
 
     let weak = ui.clone();
     let subtitle_delay = subtitle_ms as f32 / 1_000.0;
     let audio_delay = audio_ms as f32 / 1_000.0;
-    let subtitle_size = stream_state
-        .as_ref()
+    let subtitle_size = local
         .and_then(|s| s.subtitle_size)
         .or_else(|| settings.as_ref().map(|s| f32::from(s.subtitles_size)))
         .unwrap_or(100.0);
-    let subtitle_offset = stream_state
-        .as_ref()
+    let subtitle_offset = local
         .and_then(|s| s.subtitle_offset)
         .or_else(|| settings.as_ref().map(|s| f32::from(s.subtitles_offset)))
         .unwrap_or_default()
@@ -4059,6 +4362,9 @@ fn restore_stream_state(
     );
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(ui) = weak.upgrade() {
+            ui.set_player_video_scale_mode(i32::from(scale));
+            ui.set_player_secondary_subtitle_size_percent(secondary_size);
+            ui.set_player_secondary_subtitle_offset_percent(secondary_offset);
             ui.set_player_subtitle_delay_seconds(subtitle_delay);
             ui.set_player_audio_delay_seconds(audio_delay);
             ui.set_player_subtitle_size_percent(subtitle_size);
@@ -4121,6 +4427,22 @@ fn enqueue_ui_state(
     }
 }
 
+fn playback_progress(time: f64, duration: f64) -> f32 {
+    if time.is_finite() && duration.is_finite() && duration > 0.0 {
+        (time / duration).clamp(0.0, 1.0) as f32
+    } else {
+        0.0
+    }
+}
+
+#[test]
+fn timeline_uses_elapsed_media_time() {
+    assert!((playback_progress(3070.0, 3220.0) - 0.953416).abs() < 0.00001);
+    assert_eq!(playback_progress(30.0, 0.0), 0.0);
+    assert_eq!(playback_progress(f64::NAN, 2.0), 0.0);
+    assert_eq!(playback_progress(20.1, 20.0), 1.0);
+}
+
 fn apply_state_to_ui(
     ui: &MainWindow,
     state: Arc<PlaybackState>,
@@ -4158,26 +4480,19 @@ fn apply_state_to_ui(
         ui.set_player_playback_speed(state.speed as f32);
     }
 
-    let progress = if state.duration > 0.0 {
-        (state.time / state.duration).clamp(0.0, 1.0) as f32
-    } else {
-        0.0
-    };
-    let previous_progress = previous.map(|previous| {
-        if previous.duration > 0.0 {
-            (previous.time / previous.duration).clamp(0.0, 1.0) as f32
-        } else {
-            0.0
-        }
-    });
-    if previous_progress != Some(progress) {
+    let progress = playback_progress(state.time, state.duration);
+    if ui.get_player_progress() != progress {
         ui.set_player_progress(progress);
     }
 
     let now = chrono::Local::now();
     let ends = remaining_wall_seconds(&state).map(|s| now + chrono::Duration::seconds(s));
     let clock = match ends {
-        Some(end) => format!("{}    ·    Ends at {}", now.format("%H:%M"), end.format("%H:%M")),
+        Some(end) => format!(
+            "{}    ·    Ends at {}",
+            now.format("%H:%M"),
+            end.format("%H:%M")
+        ),
         None => now.format("%H:%M").to_string(),
     };
     if ui.get_player_clock().as_str() != clock {

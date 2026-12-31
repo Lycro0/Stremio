@@ -6,6 +6,13 @@ import { Theme } from "../theme.slint";
 export component Slider inherits Rectangle {
     in property <length> unit: Theme.root-font-size;
     in-out property <float> value: root.minimum;
+    // A seek gesture owns a temporary value. Never write through the binding
+    // carrying timestamps from the decoder.
+    in property <bool> live-timeline: false;
+    in property <float> live-value;
+    private property <bool> key-seek;
+    private property <float> shown-value: root.live-timeline && !slider-area.pressed && !root.key-seek
+        ? root.live-value : root.value;
     in property <float> buffered: root.minimum;
     in property <float> minimum: 0;
     in property <float> maximum: 100;
@@ -33,7 +40,7 @@ export component Slider inherits Rectangle {
     callback hover-position-changed(float);
     callback hover-left();
 
-    private property <float> value-position: root.normalize(root.value);
+    private property <float> value-position: root.normalize(root.shown-value);
     private property <float> buffered-position: root.normalize(root.buffered);
     private property <length> track-width: max(1px, root.width - 2 * root.track-inset);
     private property <length> current-thumb-size:
@@ -48,7 +55,7 @@ export component Slider inherits Rectangle {
     accessible-role: slider;
     accessible-enabled: root.enabled;
     accessible-orientation: Orientation.horizontal;
-    accessible-value: root.value;
+    accessible-value: root.shown-value;
     accessible-value-minimum: root.minimum;
     accessible-value-maximum: root.maximum;
     accessible-value-step: root.step;
@@ -56,10 +63,11 @@ export component Slider inherits Rectangle {
     accessible-action-set-value(candidate) => {
         if (candidate.is-float()) {
             root.set-value(candidate.to-float());
+            if root.live-timeline { root.completed(root.value); }
         }
     }
-    accessible-action-increment => { root.set-value(root.value + root.step); }
-    accessible-action-decrement => { root.set-value(root.value - root.step); }
+    accessible-action-increment => { root.set-value(root.shown-value + root.step); if root.live-timeline { root.completed(root.value); } }
+    accessible-action-decrement => { root.set-value(root.shown-value - root.step); if root.live-timeline { root.completed(root.value); } }
 
     pure function normalize(candidate: float) -> float {
         if (root.maximum <= root.minimum) {
@@ -230,12 +238,13 @@ export component Slider inherits Rectangle {
         width: 0px;
         height: 0px;
         enabled: root.enabled;
+        changed has-focus => { if !self.has-focus { root.key-seek = false; } }
         key-pressed(event) => {
             if (event.text == Key.RightArrow || event.text == Key.UpArrow) {
-                root.set-value(root.value + root.step);
+                root.set-value(root.shown-value + root.step); if root.live-timeline { root.key-seek = true; }
                 return accept;
             } else if (event.text == Key.LeftArrow || event.text == Key.DownArrow) {
-                root.set-value(root.value - root.step);
+                root.set-value(root.shown-value - root.step); if root.live-timeline { root.key-seek = true; }
                 return accept;
             } else if (event.text == Key.Home) {
                 root.set-value(root.minimum);
@@ -250,6 +259,7 @@ export component Slider inherits Rectangle {
             if (event.text == Key.RightArrow || event.text == Key.UpArrow
                 || event.text == Key.LeftArrow || event.text == Key.DownArrow
                 || event.text == Key.Home || event.text == Key.End) {
+                root.key-seek = false;
                 root.released(root.value);
                 root.completed(root.value);
                 return accept;

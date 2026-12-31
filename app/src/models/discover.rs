@@ -510,6 +510,7 @@ pub fn sync(
         .unwrap_or((true, String::new()));
 
     let mut fingerprint = Fingerprint::new();
+    fingerprint.bool(ui.get_random_discover());
     fingerprint.usize(columns);
     fingerprint.str(&active_type);
     fingerprint.str(&active_catalog);
@@ -613,6 +614,24 @@ pub fn sync(
         let mut visible_items = Vec::with_capacity(raw_items.len());
         for item in &raw_items {
             visible_items.push(catalog_media_card(item));
+        }
+        if ui.get_random_discover()
+            && discover.selected.as_ref().is_none_or(|s| {
+                !s.request
+                    .path
+                    .extra
+                    .iter()
+                    .any(|e| e.name == "search" && !e.value.is_empty())
+            })
+        {
+            if let Ok(model) = runtime.model() {
+                visible_items
+                    .retain(|card| !model.ctx.library.items.contains_key(card.id.as_str()));
+            }
+            // Keep the existing pages stable as pagination appends results.
+            for chunk in visible_items.chunks_mut(20) {
+                chunk.sort_by_cached_key(|card| super::board::shuffled_rank(card.id.as_str()));
+            }
         }
         visible_items
     };

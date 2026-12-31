@@ -33,6 +33,14 @@ pub struct AppConfig {
     #[serde(alias = "thumbfast_enabled")]
     pub thumbnail_previews_enabled: bool,
     pub cinema_metadata: bool,
+    pub random_home: bool,
+    pub random_discover: bool,
+    pub banner_trailers: bool,
+    pub rotate_home: bool,
+    pub title_facts: bool,
+    pub original_audio: bool,
+    pub remember_player: bool,
+    pub player_defaults: PlayerDefaults,
     pub hover_trailer_previews_enabled: bool,
     /// How long the pointer must rest on a card before its trailer opens.
     pub hover_trailer_preview_delay_ms: u32,
@@ -40,6 +48,20 @@ pub struct AppConfig {
     pub download_bandwidth_limit_bps: u64,
     pub region: String,
     pub home_row_order: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlayerDefaults {
+    pub volume: Option<f32>,
+    pub muted: Option<bool>,
+    pub speed: Option<f32>,
+    pub audio_delay: Option<i64>,
+    pub subtitle_delay: Option<i64>,
+    pub secondary_size: Option<f32>,
+    pub secondary_offset: Option<f32>,
+    pub secondary_language: Option<String>,
+    pub video_scale: Option<u8>,
 }
 
 fn default_font_family() -> String {
@@ -100,8 +122,15 @@ fn saved_gradient(angle: f32, start: &str, end: &str) -> SavedGradientConfig {
 
 pub fn legacy_desktop_accent(accent: &str) -> bool {
     let lower = accent.to_ascii_lowercase();
-    let rgb = if lower.len() == 9 { lower.strip_suffix("ff").unwrap_or(&lower) } else { &lower };
-    matches!(rgb, "#a855f7" | "#7b5bf5" | "#3b82f6" | "#6366f1" | "#8b5cf6")
+    let rgb = if lower.len() == 9 {
+        lower.strip_suffix("ff").unwrap_or(&lower)
+    } else {
+        &lower
+    };
+    matches!(
+        rgb,
+        "#a855f7" | "#7b5bf5" | "#3b82f6" | "#6366f1" | "#8b5cf6"
+    )
 }
 
 impl Default for ThemeConfig {
@@ -173,6 +202,14 @@ impl Default for AppConfig {
             active_shader_preset: 0,
             thumbnail_previews_enabled: true,
             cinema_metadata: true,
+            random_home: true,
+            random_discover: true,
+            banner_trailers: true,
+            rotate_home: true,
+            title_facts: true,
+            original_audio: true,
+            remember_player: true,
+            player_defaults: PlayerDefaults::default(),
             hover_trailer_previews_enabled: true,
             hover_trailer_preview_delay_ms: DEFAULT_HOVER_PREVIEW_DELAY_MS,
             onboarding_completed: false,
@@ -355,35 +392,42 @@ pub fn with_config<R>(read: impl FnOnce(&AppConfig) -> R) -> R {
     read(&AppConfig::default())
 }
 
-pub fn save_config(config: &AppConfig) {
-    if let Some(lock) = APP_CONFIG.get()
-        && let Ok(mut guard) = lock.write()
-    {
-        *guard = config.clone();
-    }
+static WRITE_GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-    let config_cloned = config.clone();
-    tokio::spawn(async move {
-        if let Ok(conn) = crate::db::get_conn().await
-            && let Ok(serialized) = serde_json::to_string(&config_cloned)
-        {
-            let _ = conn
-                .execute(
-                    "INSERT OR REPLACE INTO settings (key, value) VALUES ('app_config', ?)",
-                    [serialized],
-                )
-                .await;
-        }
-    });
+pub fn edit(update: impl FnOnce(&mut AppConfig)) {
+    let Some(lock) = APP_CONFIG.get() else { return };
+    {
+        let mut config = lock.write().unwrap_or_else(|e| e.into_inner());
+        update(&mut config);
+    }
+    // Coalesce rapid slider updates. A queued job always reads the latest snapshot.
+    if !DIRTY.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        tokio::spawn(async {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            if let Err(error) = flush().await {
+                tracing::error!(%error,"failed to persist app preferences");
+            }
+        });
+    }
+}
+
+pub fn save_config(config: &AppConfig) {
+    edit(|target| *target = config.clone());
 }
 
 pub async fn save_config_async(config: &AppConfig) -> anyhow::Result<()> {
-    if let Some(lock) = APP_CONFIG.get()
-        && let Ok(mut guard) = lock.write()
-    {
-        *guard = config.clone();
+    save_config(config);
+    flush().await
+}
+
+pub async fn flush() -> anyhow::Result<()> {
+    let _guard = WRITE_GATE.lock().await;
+    if APP_CONFIG.get().is_none() {
+        return Ok(());
     }
-    let serialized = serde_json::to_string(config)?;
+    DIRTY.store(false, std::sync::atomic::Ordering::SeqCst);
+    let serialized = serde_json::to_string(&load_config())?;
     let conn = crate::db::get_conn().await?;
     conn.execute(
         "INSERT OR REPLACE INTO settings (key, value) VALUES ('app_config', ?)",
@@ -429,12 +473,17 @@ mod tests {
     #[test]
     fn desktop_removes_saved_violet_from_config_and_profile() {
         for accent in ["#A855F7FF", "#7b5bf5", "#3B82F6ff"] {
-            let mut config = AppConfig { config_version: 5, ..Default::default() };
+            let mut config = AppConfig {
+                config_version: 5,
+                ..Default::default()
+            };
             config.theme.accent = accent.into();
             assert!(config.migrate());
             assert_eq!(config.theme.accent, "#e50914");
             assert!(!config.migrate());
-            let mut palette = crate::customization::default_theme(crate::customization::HomeLayoutPreset::TopBar).colors;
+            let mut palette =
+                crate::customization::default_theme(crate::customization::HomeLayoutPreset::TopBar)
+                    .colors;
             palette.accent = accent.into();
             palette.normalize_desktop_palette();
             assert_eq!(palette.accent, "#e50914");
@@ -462,7 +511,10 @@ mod tests {
     #[test]
     fn browse_palette_preserves_user_overrides() {
         for custom in [true, false] {
-            let mut config = AppConfig { config_version: 4, ..Default::default() };
+            let mut config = AppConfig {
+                config_version: 4,
+                ..Default::default()
+            };
             config.theme.background = "#000000".into();
             config.theme.secondary_background = "#000000".into();
             config.theme.modal_background = "#111111".into();
@@ -479,7 +531,10 @@ mod tests {
                 config.theme.accent = "#123456".into();
             }
             assert!(config.migrate());
-            assert_eq!(config.theme.accent, if custom { "#123456" } else { "#e50914" });
+            assert_eq!(
+                config.theme.accent,
+                if custom { "#123456" } else { "#e50914" }
+            );
             assert_eq!(config.theme.background, "#000000");
             assert!(!config.migrate());
         }

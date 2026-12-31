@@ -8,7 +8,60 @@ use crate::{AppModel, MainWindow, NavigationController};
 use crate::{BoardSection, MediaCardItem};
 use core_env::DesktopEnv;
 use slint::{ComponentHandle, Model};
+use std::hash::{BuildHasher, RandomState};
 use std::sync::{Arc, Mutex, OnceLock};
+
+/// Stable until restart so repainting or a late poster never reshuffles a shelf.
+pub(super) fn shuffled_rank(id: &str) -> u64 {
+    static SEED: OnceLock<RandomState> = OnceLock::new();
+    SEED.get_or_init(RandomState::new).hash_one(id)
+}
+
+fn fresh_sections(
+    rows: &[BoardSection],
+    excluded: &std::collections::HashSet<String>,
+) -> (Vec<BoardSection>, Vec<MediaCardItem>) {
+    let mut seen = std::collections::HashSet::new();
+    let mut pool = Vec::new();
+    let mut fresh = Vec::new();
+    for row in rows.iter().filter(|row| !row.is_continue_watching) {
+        let label = row.title.to_lowercase();
+        if [
+            "recently played",
+            "because you watched",
+            "your library",
+            "continue watching",
+            "watch history",
+            "my list",
+        ]
+        .iter()
+        .any(|term| label.contains(term))
+        {
+            continue;
+        }
+        let mut cards = row
+            .items
+            .iter()
+            .filter(|c| !c.id.is_empty() && !excluded.contains(c.id.as_str()))
+            .collect::<Vec<_>>();
+        cards.sort_by_cached_key(|c| shuffled_rank(c.id.as_str()));
+        for card in &cards {
+            if matches!(card.media_type.as_str(), "series" | "movie" | "anime")
+                && seen.insert(card.id.clone())
+            {
+                pool.push(card.clone());
+            }
+        }
+        if !cards.is_empty() || row.loading || row.items.row_count() == 0 {
+            let mut fresh_row = row.clone();
+            fresh_row.items = slint::ModelRc::new(slint::VecModel::from(cards));
+            fresh.push(fresh_row);
+        }
+    }
+    pool.sort_by_cached_key(|c| shuffled_rank(c.id.as_str()));
+    pool.truncate(90);
+    (fresh, pool)
+}
 
 static SECTION_FINGERPRINTS: OnceLock<Mutex<Vec<SyncFingerprint>>> = OnceLock::new();
 use stremio_core::{
@@ -37,7 +90,8 @@ pub(super) fn watch_context(
 ) -> String {
     let mut parts = Vec::with_capacity(2);
     if kind == "series"
-        && let Some(suffix) = video.and_then(|v| v.strip_prefix(id))
+        && let Some(suffix) = video
+            .and_then(|v| v.strip_prefix(id))
             .and_then(|v| v.strip_prefix(':'))
         && let Some((season, episode)) = suffix.split_once(':')
         && let (Ok(season), Ok(episode)) = (season.parse::<u16>(), episode.parse::<u32>())
@@ -48,7 +102,11 @@ pub(super) fn watch_context(
     if offset > 0 && duration > offset {
         parts.push(format!("{} min left", (duration - offset).div_ceil(60_000)));
     }
-    if parts.is_empty() { kind.to_owned() } else { parts.join("  ·  ") }
+    if parts.is_empty() {
+        kind.to_owned()
+    } else {
+        parts.join("  ·  ")
+    }
 }
 
 fn find_preview<'a>(
@@ -56,8 +114,15 @@ fn find_preview<'a>(
     id: &str,
     kind: &str,
 ) -> Option<&'a stremio_core::types::resource::MetaItemPreview> {
-    board.catalogs.iter().flatten()
-        .filter_map(|page| page.content.as_ref().and_then(stremio_core::models::common::Loadable::ready))
+    board
+        .catalogs
+        .iter()
+        .flatten()
+        .filter_map(|page| {
+            page.content
+                .as_ref()
+                .and_then(stremio_core::models::common::Loadable::ready)
+        })
         .flatten()
         .find(|meta| meta.id == id && meta.r#type == kind)
 }
@@ -97,7 +162,10 @@ fn project_spotlight(
         ui.set_spotlight_score(Default::default());
         ui.set_spotlight_genres(Default::default());
     }
-    let (key, image) = slot_image(meta.and_then(|m| m.background.as_ref()), ArtworkSlot::Backdrop);
+    let (key, image) = slot_image(
+        meta.and_then(|m| m.background.as_ref()),
+        ArtworkSlot::Backdrop,
+    );
     ui.set_spotlight_key(key);
     ui.set_spotlight_image(image);
     let (logo_key, logo) = slot_image(meta.and_then(|m| m.logo.as_ref()), ArtworkSlot::Logo);
@@ -105,20 +173,36 @@ fn project_spotlight(
     ui.set_spotlight_logo(logo);
     let mut facts = Vec::new();
     if let Some(meta) = meta {
-        facts.extend([meta.release_info.as_deref(), meta.runtime.as_deref()]
-            .into_iter().flatten().filter(|s| !s.trim().is_empty()));
-        facts.extend(meta.links.iter()
-            .filter(|l| l.category.eq_ignore_ascii_case("genre") || l.category.eq_ignore_ascii_case("genres"))
-            .map(|l| l.name.as_str()).filter(|s| !s.trim().is_empty()).take(3));
+        facts.extend(
+            [meta.release_info.as_deref(), meta.runtime.as_deref()]
+                .into_iter()
+                .flatten()
+                .filter(|s| !s.trim().is_empty()),
+        );
+        facts.extend(
+            meta.links
+                .iter()
+                .filter(|l| {
+                    l.category.eq_ignore_ascii_case("genre")
+                        || l.category.eq_ignore_ascii_case("genres")
+                })
+                .map(|l| l.name.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .take(3),
+        );
     }
     ui.set_spotlight_facts(facts.join("  ·  ").into());
-    let synopsis = meta.and_then(|m| m.description.as_deref()).unwrap_or_default();
+    let synopsis = meta
+        .and_then(|m| m.description.as_deref())
+        .unwrap_or_default();
     ui.set_spotlight_synopsis(synopsis.chars().take(420).collect::<String>().into());
 }
 
 pub fn reset(ui: &MainWindow) {
     crate::models::clear_sync_fingerprint(&LAST_SYNC_STATE);
     ui.set_board_sections(Default::default());
+    ui.set_spotlight_pool(Default::default());
+    ui.set_discover_sections(Default::default());
     ui.set_board_continue_watching(Default::default());
     ui.set_board_scroll_y(0.0);
     ui.set_browse_scroll_y(0.0);
@@ -147,16 +231,79 @@ pub fn setup(
         queue_visible_catalog(&catalog_loader, index);
     });
 
+    ui.on_option_changed({
+        let weak = ui.as_weak();
+        let runtime = runtime.clone();
+        move |name, value| {
+            let Some(ui) = weak.upgrade() else { return };
+            match name.as_str() {
+                "random_home" => {
+                    crate::config::edit(|cfg| cfg.random_home = value);
+                    ui.set_random_home(value);
+                }
+                "random_discover" => {
+                    crate::config::edit(|cfg| cfg.random_discover = value);
+                    ui.set_random_discover(value);
+                }
+                "rotate_home" => {
+                    crate::config::edit(|cfg| cfg.rotate_home = value);
+                    ui.set_rotate_home(value);
+                }
+                "banner_trailers" => {
+                    crate::config::edit(|cfg| cfg.banner_trailers = value);
+                    ui.set_banner_trailers(value);
+                }
+                "title_facts" => {
+                    crate::config::edit(|cfg| cfg.title_facts = value);
+                    ui.set_title_facts(value);
+                }
+                "remember_player" => {
+                    crate::config::edit(|cfg| cfg.remember_player = value);
+                    ui.set_remember_player(value);
+                }
+                "original_audio" => {
+                    crate::config::edit(|cfg| cfg.original_audio = value);
+                    ui.set_original_audio(value);
+                }
+                _ => return,
+            }
+            if name.as_str() == "random_home" || name.as_str() == "random_discover" {
+                if let Some((cw, board, addons)) = runtime.model().ok().map(|m| {
+                    (
+                        m.continue_watching_preview.clone(),
+                        m.board.clone(),
+                        m.ctx.profile.addons.clone(),
+                    )
+                }) {
+                    sync(&ui, &cw, &board, &addons, &weak, &runtime);
+                }
+            }
+        }
+    });
+
     ui.on_next_spotlight_source({
         let weak = ui.as_weak();
         move || {
             let Some(ui) = weak.upgrade() else { return };
+            if ui.get_random_home() {
+                let pool = ui.get_spotlight_pool();
+                if pool.row_count() > 1 {
+                    let current = ui.get_spotlight_index() as usize;
+                    let next =
+                        (current + rand::random_range(1..pool.row_count())) % pool.row_count();
+                    ui.invoke_spotlight_changed(next as i32);
+                }
+                return;
+            }
             let rows = ui.get_board_sections();
             let count = rows.row_count();
             let current = ui.get_spotlight_row() as usize;
             for offset in 1..count {
                 let next = (current + offset) % count;
-                if rows.row_data(next).is_some_and(|row| row.items.row_count() > 0) {
+                if rows
+                    .row_data(next)
+                    .is_some_and(|row| row.items.row_count() > 0)
+                {
                     ui.set_spotlight_row(next as i32);
                     ui.invoke_spotlight_changed(0);
                     break;
@@ -170,10 +317,27 @@ pub fn setup(
         let ui_weak = ui_weak.clone();
         move |index| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let Some(row) = ui.get_board_sections().row_data(ui.get_spotlight_row() as usize) else { return };
-            let Some(card) = row.items.row_data(index as usize) else { return };
+            let items = if ui.get_random_home() {
+                ui.get_spotlight_pool()
+            } else {
+                let Some(row) = ui
+                    .get_board_sections()
+                    .row_data(ui.get_spotlight_row() as usize)
+                else {
+                    return;
+                };
+                row.items
+            };
+            let Some(card) = items.row_data(index as usize) else {
+                return;
+            };
             let Ok(model) = runtime.model() else { return };
-            let saved = model.ctx.library.items.get(card.id.as_str()).is_some_and(|it| !it.removed);
+            let saved = model
+                .ctx
+                .library
+                .items
+                .get(card.id.as_str())
+                .is_some_and(|it| !it.removed);
             ui.set_spotlight_index(index);
             project_spotlight(&ui, &model.board, Some(&card), saved);
         }
@@ -183,9 +347,10 @@ pub fn setup(
         let runtime = runtime.clone();
         let ui_weak = ui_weak.clone();
         move |id, kind| {
-            let preview = runtime.model().ok().and_then(|model| {
-                find_preview(&model.board, &id, &kind).cloned()
-            });
+            let preview = runtime
+                .model()
+                .ok()
+                .and_then(|model| find_preview(&model.board, &id, &kind).cloned());
             if let Some(preview) = preview {
                 runtime.dispatch(RuntimeAction {
                     field: None,
@@ -402,6 +567,29 @@ pub fn sync(
     }
 
     let mut fingerprint = Fingerprint::new();
+    fingerprint.bool(ui.get_random_home());
+    fingerprint.bool(ui.get_random_discover());
+    let mut excluded = runtime
+        .model()
+        .ok()
+        .map(|m| {
+            m.ctx
+                .library
+                .items
+                .values()
+                .filter(|it| !it.removed || it.state.time_offset > 0 || it.state.times_watched > 0)
+                .map(|it| it.id.clone())
+                .collect::<std::collections::HashSet<_>>()
+        })
+        .unwrap_or_default();
+    excluded.extend(
+        continue_watching
+            .items
+            .iter()
+            .map(|item| item.library_item.id.clone()),
+    );
+    fingerprint.usize(excluded.len());
+    fingerprint.u64(excluded.iter().fold(0, |a, id| a ^ shuffled_rank(id)));
     for item in &continue_watching.items {
         let library_item = &item.library_item;
         fingerprint.str(&library_item.id);
@@ -449,11 +637,20 @@ pub fn sync(
             // Older library entries can have no artwork. Reuse an already
             // loaded catalog poster only when both identity and type match.
             let poster = library_item.poster.as_ref().or_else(|| {
-                board.catalogs.iter().flatten()
-                    .filter_map(|page| page.content.as_ref().and_then(stremio_core::models::common::Loadable::ready))
+                board
+                    .catalogs
+                    .iter()
                     .flatten()
-                    .filter(|meta| meta.id.as_str() == library_item.id.as_str()
-                        && meta.r#type.as_str() == library_item.r#type.as_str())
+                    .filter_map(|page| {
+                        page.content
+                            .as_ref()
+                            .and_then(stremio_core::models::common::Loadable::ready)
+                    })
+                    .flatten()
+                    .filter(|meta| {
+                        meta.id.as_str() == library_item.id.as_str()
+                            && meta.r#type.as_str() == library_item.r#type.as_str()
+                    })
                     .find_map(|meta| meta.poster.as_ref())
             });
             let poster_url = poster.map(Url::as_str).unwrap_or_default();
@@ -478,7 +675,8 @@ pub fn sync(
                     library_item.state.video_id.as_deref(),
                     library_item.state.time_offset,
                     library_item.state.duration,
-                ).into(),
+                )
+                .into(),
                 show_checkmark: false,
                 show_progress: prog > 0.0,
                 progress_value: (prog / 100.0).clamp(0.0, 1.0) as f32,
@@ -544,24 +742,57 @@ pub fn sync(
     // Reuse the active title while providers complete. Keep the billboard
     // in the first virtual row even when that provider is pending or failed.
     let existing = ui.get_board_sections();
-    let previous = existing.row_data(ui.get_spotlight_row() as usize)
+    let previous = existing
+        .row_data(ui.get_spotlight_row() as usize)
         .and_then(|row| row.items.row_data(ui.get_spotlight_index() as usize));
-    let row_index = existing.row_data(ui.get_spotlight_row() as usize)
-        .and_then(|old| board_sections.iter().position(|row| {
-            row.addon_base == old.addon_base && row.catalog_id == old.catalog_id
-                && row.r_type == old.r_type && row.is_continue_watching == old.is_continue_watching
-                && row.items.row_count() > 0
-        }))
-        .or_else(|| board_sections.iter().position(|row| row.items.row_count() > 0))
+    let row_index = existing
+        .row_data(ui.get_spotlight_row() as usize)
+        .and_then(|old| {
+            board_sections.iter().position(|row| {
+                row.addon_base == old.addon_base
+                    && row.catalog_id == old.catalog_id
+                    && row.r_type == old.r_type
+                    && row.is_continue_watching == old.is_continue_watching
+                    && row.items.row_count() > 0
+            })
+        })
+        .or_else(|| {
+            board_sections
+                .iter()
+                .position(|row| row.items.row_count() > 0)
+        })
         .unwrap_or(0);
     let row = board_sections.get(row_index);
-    let index = previous.as_ref().and_then(|previous| {
-        row?.items.iter().position(|card| card.id == previous.id && card.media_type == previous.media_type)
-    }).unwrap_or(0);
-    let lead = row.and_then(|row| row.items.row_data(index));
+    let index = previous
+        .as_ref()
+        .and_then(|previous| {
+            row?.items
+                .iter()
+                .position(|card| card.id == previous.id && card.media_type == previous.media_type)
+        })
+        .unwrap_or(0);
+    let (fresh, pool) = fresh_sections(&board_sections, &excluded);
+    let (index, lead) = if ui.get_random_home() {
+        let old = ui
+            .get_spotlight_pool()
+            .row_data(ui.get_spotlight_index() as usize);
+        let index = old
+            .and_then(|c| pool.iter().position(|v| v.id == c.id))
+            .unwrap_or(0);
+        (index, pool.get(index).cloned())
+    } else {
+        (index, row.and_then(|row| row.items.row_data(index)))
+    };
+    ui.set_spotlight_pool(slint::ModelRc::new(slint::VecModel::from(pool)));
+    ui.set_discover_sections(slint::ModelRc::new(slint::VecModel::from(fresh)));
     let saved = lead.as_ref().is_some_and(|card| {
         runtime.model().ok().is_some_and(|model| {
-            model.ctx.library.items.get(card.id.as_str()).is_some_and(|item| !item.removed)
+            model
+                .ctx
+                .library
+                .items
+                .get(card.id.as_str())
+                .is_some_and(|item| !item.removed)
         })
     });
     ui.set_spotlight_row(row_index as i32);
@@ -574,10 +805,16 @@ pub fn sync(
         .get_or_init(|| Mutex::new(Vec::new()))
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(model) = existing.as_any().downcast_ref::<slint::VecModel<BoardSection>>() {
+    if let Some(model) = existing
+        .as_any()
+        .downcast_ref::<slint::VecModel<BoardSection>>()
+    {
         reconcile_sections(model, &mut cache, board_sections);
     } else {
-        *cache = board_sections.iter().map(section_data_fingerprint).collect();
+        *cache = board_sections
+            .iter()
+            .map(section_data_fingerprint)
+            .collect();
         ui.set_board_sections(slint::ModelRc::new(slint::VecModel::from(board_sections)));
     }
 }
@@ -590,16 +827,25 @@ pub(super) fn reconcile_sections(
     sections: Vec<BoardSection>,
 ) {
     if cache.len() != model.row_count() {
-        *cache = model.iter().map(|row| section_data_fingerprint(&row)).collect();
+        *cache = model
+            .iter()
+            .map(|row| section_data_fingerprint(&row))
+            .collect();
     }
     let total = sections.len();
     for (i, section) in sections.into_iter().enumerate() {
-        while model.row_data(i).is_some_and(|old| old.catalog_index < section.catalog_index) {
+        while model
+            .row_data(i)
+            .is_some_and(|old| old.catalog_index < section.catalog_index)
+        {
             model.remove(i);
             cache.remove(i);
         }
         let fp = section_data_fingerprint(&section);
-        if model.row_data(i).is_none_or(|old| old.catalog_index != section.catalog_index) {
+        if model
+            .row_data(i)
+            .is_none_or(|old| old.catalog_index != section.catalog_index)
+        {
             model.insert(i, section);
             cache.insert(i, fp);
         } else if cache[i] != fp {
@@ -648,27 +894,57 @@ mod tests {
 
     #[test]
     fn watch_context_requires_matching_series_and_valid_progress() {
-        assert_eq!(watch_context("series", "tt1", Some("tt1:0:7"), 1, 60_002), "S0 E7  ·  2 min left");
-        assert_eq!(watch_context("series", "tt1", Some("tt11:2:1"), 0, 0), "series");
-        assert_eq!(watch_context("series", "tt1", Some("tt1:2:1:cut"), 20, 10), "series");
-        assert_eq!(watch_context("movie", "tt1", Some("tt1:1:1"), 150, 60_150), "1 min left");
-        assert_eq!(watch_context("series", "id", Some("id:1:13"), 7, 0), "S1 E13");
+        assert_eq!(
+            watch_context("series", "tt1", Some("tt1:0:7"), 1, 60_002),
+            "S0 E7  ·  2 min left"
+        );
+        assert_eq!(
+            watch_context("series", "tt1", Some("tt11:2:1"), 0, 0),
+            "series"
+        );
+        assert_eq!(
+            watch_context("series", "tt1", Some("tt1:2:1:cut"), 20, 10),
+            "series"
+        );
+        assert_eq!(
+            watch_context("movie", "tt1", Some("tt1:1:1"), 150, 60_150),
+            "1 min left"
+        );
+        assert_eq!(
+            watch_context("series", "id", Some("id:1:13"), 7, 0),
+            "S1 E13"
+        );
         assert_eq!(watch_context("movie", "tt1", None, u64::MAX, 12), "movie");
     }
 
     fn rows(ids: &[i32]) -> Vec<BoardSection> {
-        ids.iter().map(|&catalog_index| BoardSection {
-            catalog_index, ..Default::default()
-        }).collect()
+        ids.iter()
+            .map(|&catalog_index| BoardSection {
+                catalog_index,
+                ..Default::default()
+            })
+            .collect()
     }
 
     #[test]
     fn lazy_shelves_keep_model_and_cache_aligned() {
         let model = slint::VecModel::from(rows(&[-1, 0, 1, 2, 3]));
         let mut cache = Vec::new();
-        for ids in [&[-1, 0, 2, 3, 4][..], &[0, 2, 4], &[-1, 0, 1, 2, 4], &[], &[1]] {
+        for ids in [
+            &[-1, 0, 2, 3, 4][..],
+            &[0, 2, 4],
+            &[-1, 0, 1, 2, 4],
+            &[],
+            &[1],
+        ] {
             reconcile_sections(&model, &mut cache, rows(ids));
-            assert_eq!(model.iter().map(|row| row.catalog_index).collect::<Vec<_>>(), ids);
+            assert_eq!(
+                model
+                    .iter()
+                    .map(|row| row.catalog_index)
+                    .collect::<Vec<_>>(),
+                ids
+            );
             assert_eq!(cache.len(), ids.len());
         }
     }
@@ -680,7 +956,8 @@ mod tests {
         for episode in ["one", "two"] {
             let mut next = rows(&[-1]);
             next[0].items = slint::ModelRc::new(slint::VecModel::from(vec![MediaCardItem {
-                video_id: episode.into(), ..Default::default()
+                video_id: episode.into(),
+                ..Default::default()
             }]));
             reconcile_sections(&model, &mut cache, next);
             let card = model.row_data(0).unwrap().items.row_data(0).unwrap();

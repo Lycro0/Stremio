@@ -72,6 +72,16 @@ fn sequential_executor() -> Option<&'static SyncSender<SequentialFuture>> {
     Some(SEQUENTIAL_EXECUTOR.get_or_init(|| start_sequential_executor(&handle)))
 }
 
+/// Place a barrier behind profile edits before closing the shared database.
+pub async fn drain_pending_storage() {
+    let Some(sender) = SEQUENTIAL_EXECUTOR.get() else { return };
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    if submit_sequential(sender, Box::pin(async move { let _ = tx.send(()); })).is_ok()
+        && tokio::time::timeout(std::time::Duration::from_secs(5), rx).await.is_err() {
+        tracing::warn!("pending profile changes did not drain within five seconds");
+    }
+}
+
 fn run_sequential(handle: &Handle, receiver: Receiver<SequentialFuture>) {
     while let Ok(future) = receiver.recv() {
         handle.block_on(future);
@@ -595,9 +605,9 @@ impl Env for DesktopEnv {
             },
             None => None,
         };
+        let profile_id = active_profile_scope();
         async move {
             let conn = get_db_conn().await?;
-            let profile_id = active_profile_scope();
             if key == PROFILE_STORAGE_KEY && value_json.is_none() {
                 let reference = vault_reference(&profile_id)?;
                 credential_store()

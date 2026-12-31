@@ -11,6 +11,7 @@ import { PillButton } from "../components/button.slint";
 export component SearchPage inherits Rectangle {
     width: 1280px;
     height: 720px;
+    in property <string> search-binding;
     in property <string> query: "";
     in property <[BoardSection]> sections: [];
     in property <bool> loading: false;
@@ -68,7 +69,7 @@ export component SearchPage inherits Rectangle {
             PillButton {
                 unit: root.unit;
                 width: 13 * root.unit;
-                label: @tr("Search  ·  Ctrl+F");
+                label: @tr("Search") + "  ·  " + root.search-binding;
                 primary: true;
                 accent-color: Theme.text-primary;
                 foreground-color: Theme.background;

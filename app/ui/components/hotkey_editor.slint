@@ -20,8 +20,15 @@ export component HotkeyEditor inherits VerticalLayout {
     spacing: 0;
     width: 100%;
 
+    Text {
+        text: root.conflict != "" ? root.conflict : @tr("Type a shortcut like Ctrl+K, then press Enter to save. F11 always toggles fullscreen.");
+        color: root.conflict != "" ? Theme.warning : Theme.text-primary;
+        font-size: root.unit;
+        wrap: word-wrap;
+        height: 3 * root.unit;
+    }
     for item in root.items : Rectangle {
-        height: 6 * root.unit;
+        height: 4.6 * root.unit;
         background: transparent;
 
         HorizontalLayout {
@@ -40,7 +47,7 @@ export component HotkeyEditor inherits VerticalLayout {
                     alignment: end;
                     Rectangle {
                         height: 2.5 * root.unit;
-                        min-width: 2.5 * root.unit;
+                        width: 15 * root.unit;
                         background: Theme.overlay-color;
                         border-radius: 0.25 * root.unit;
                         drop-shadow-blur: 0px;
@@ -51,6 +58,7 @@ export component HotkeyEditor inherits VerticalLayout {
                             padding-right: root.unit;
                             alignment: center;
                             StremioTextInput {
+                                width: 12 * root.unit;
                                 font-size: root.unit;
                                 text: item.binding;
                                 input-type: InputType.text;
@@ -64,7 +72,7 @@ export component HotkeyEditor inherits VerticalLayout {
     }
 
     Rectangle {
-        height: 6 * root.unit;
+        height: 4.6 * root.unit;
         background: transparent;
 
         HorizontalLayout {

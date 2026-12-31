@@ -99,6 +99,8 @@ pub fn details(ui: &MainWindow, id: &str, kind: &str) {
     ui.set_detail_people(Default::default());
     ui.set_detail_tagline(Default::default());
     ui.set_detail_certificate(Default::default());
+    ui.set_title_origin(Default::default());
+    ui.set_broadcast_info(Default::default());
     ui.set_detail_network(Default::default());
     ui.set_detail_network_url(Default::default());
     let weak = ui.as_weak();
@@ -115,6 +117,7 @@ pub fn details(ui: &MainWindow, id: &str, kind: &str) {
                 if ui.get_credit_key().as_str() != key {
                     return;
                 }
+                ui.set_broadcast_info(info.schedule.as_str().into());
                 ui.set_detail_network(info.label().into());
                 ui.set_detail_network_url(info.href.into());
             });
@@ -153,6 +156,7 @@ pub fn details(ui: &MainWindow, id: &str, kind: &str) {
             ui.set_detail_people(slint::ModelRc::new(slint::VecModel::from(people)));
             ui.set_detail_live_score(meta.score.as_str().into());
             ui.set_detail_live_description(meta.summary.as_str().into());
+            ui.set_title_origin(meta.origin.as_str().into());
             ui.set_detail_tagline(meta.tagline.as_str().into());
             ui.set_detail_certificate(meta.certification.as_str().into());
         });

@@ -28,6 +28,8 @@ const ADD_SUBTITLE_COMMAND_REPLY_ID: u64 = 1;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioTrack {
+    pub original: bool,
+    pub commentary: bool,
     pub id: String,
     pub title: Option<String>,
     pub language: Option<String>,
@@ -1902,6 +1904,8 @@ fn parse_tracks(node: &MpvNode) -> (Vec<AudioTrack>, Vec<SubtitleTrack>) {
         let mut language = None;
         let mut codec = None;
         let mut selected = false;
+        let mut original = false;
+        let mut commentary = false;
         let mut external = false;
         let mut source_url = None;
         for index in 0..len {
@@ -1926,6 +1930,8 @@ fn parse_tracks(node: &MpvNode) -> (Vec<AudioTrack>, Vec<SubtitleTrack>) {
                 b"lang" => language = node_string(value),
                 b"codec" => codec = node_string(value),
                 b"selected" => selected = node_flag(value).unwrap_or(false),
+                b"original" => original = node_flag(value).unwrap_or(false),
+                b"commentary" => commentary = node_flag(value).unwrap_or(false),
                 b"external" => external = node_flag(value).unwrap_or(false),
                 b"external-filename" => source_url = node_string(value),
                 _ => {}
@@ -1935,6 +1941,8 @@ fn parse_tracks(node: &MpvNode) -> (Vec<AudioTrack>, Vec<SubtitleTrack>) {
         let Some(id) = id else { continue };
         match kind {
             Some(TrackKind::Audio) => audio.push(AudioTrack {
+                original,
+                commentary,
                 id,
                 title,
                 language,

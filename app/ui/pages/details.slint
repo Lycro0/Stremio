@@ -49,6 +49,7 @@ export component DetailsPage inherits Rectangle {
     height: 720px;
     in property <[PersonTile]> people;
     in property <string> certificate;
+    in property <string> extra-facts;
     in property <string> tagline;
     in property <string> network;
     in property <string> imdb-url;
@@ -255,6 +256,7 @@ export component DetailsPage inherits Rectangle {
             name: root.item-title;
             people: root.people;
             certificate: root.certificate;
+            extra-facts: root.extra-facts;
             tagline: root.tagline;
             network: root.network;
             network-url: root.network-url;

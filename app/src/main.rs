@@ -80,6 +80,7 @@ mod tray;
 mod window_events;
 mod window_hooks;
 mod window_style;
+mod window_state;
 
 // Modular sub-files
 mod app_model;
@@ -189,6 +190,7 @@ async fn run_app(
     ui.set_settings_tidb_show_preview(initial_config.tidb_show_preview);
     ui.set_loading(true);
     let os_media_session = Arc::new(media_session::MediaSession::for_window(&ui));
+    window_state::install(&ui);
     shortcuts::install_platform_shortcuts(&ui, os_media_session.clone());
 
     // Request the native window before scheduling any optional shell service or
@@ -309,6 +311,8 @@ impl AppSession {
         }
         tokio::task::block_in_place(|| {
             tokio::runtime::Handle::current().block_on(async {
+                if let Err(error)=config::flush().await {tracing::error!(%error, "failed to save app preferences at shutdown");}
+                core_env::drain_pending_storage().await;
                 db::close_and_checkpoint_db().await;
             });
         });
@@ -404,6 +408,14 @@ async fn finish_startup(
     ui.set_settings_hardware_acceleration(config.hardware_acceleration);
     ui.set_settings_thumbnail_previews(config.thumbnail_previews_enabled);
     ui.set_cinema_enabled(config.cinema_metadata);
+    ui.set_random_home(config.random_home);
+    ui.set_random_discover(config.random_discover);
+    ui.set_rotate_home(config.rotate_home);
+    ui.set_banner_trailers(config.banner_trailers);
+    ui.set_title_facts(config.title_facts);
+    ui.set_remember_player(config.remember_player);
+    ui.set_original_audio(config.original_audio);
+
     ui.set_settings_tidb_api_key(if secure_settings::has_tidb_api_key() {
         "••••••••••••".into()
     } else {
