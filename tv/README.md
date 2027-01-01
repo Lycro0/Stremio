@@ -47,6 +47,6 @@ When enabled, trailer and rating lookup sends the title and year to Rotten Tomat
 
 ## Build and sign
 
-Set ANDROID_HOME to an Android SDK with platform 35 and build tools 35.1.0. Use a Java 21 runtime on Linux. Run `bash tv/build.sh` to compile the unsigned APK. The script downloads the Eclipse Java compiler pinned by SHA-256 and runs Android's D8, aapt2 and zipalign. For a signed build, set TV_KEYSTORE and TV_PASSWORD_FILE to absolute paths outside the repository. The keystore must have one private signing key and use the same password for the key and store. Protect and back up both files privately. Future updates must use the same key. Never commit the signing material.
+Set ANDROID_HOME to an Android SDK with platform 35 and build tools 35.0.0. Use a Java 21 runtime on Linux. Run `bash tv/build.sh` to compile the unsigned APK. The script downloads the Eclipse Java compiler pinned by SHA-256 and runs Android's D8, aapt2 and zipalign. For a signed build, set TV_KEYSTORE and TV_PASSWORD_FILE to absolute paths outside the repository. The keystore must have one private signing key and use the same password for the key and store. Protect and back up both files privately. Future updates must use the same key. Never commit the signing material.
 
 `python3 tv/verify.py tv/build/Stremio-TV-5.1.0.apk` checks that the signed payload matches the unsigned build. The CI workflow also pins the public signing certificate and exercises navigation with an emulator.

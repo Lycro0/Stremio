@@ -15,9 +15,9 @@ jobs:
       - name: Verify TV signature and reproduce the payload
         run: |
           set -euo pipefail
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.1.0" "platforms;android-35" >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0" "platforms;android-35" >/dev/null
           apk=Stremio-TV-5.1.0.apk
-          tools="$ANDROID_HOME/build-tools/35.1.0"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/apksigner" verify --verbose --print-certs "$apk" | tee signature
           grep -q 'Signer #1 certificate SHA-256 digest: 0571b61679a79f6c9ddec46e439429d3095d7c2af5a7bfb4c8b2bb839f94db8c' signature
           "$tools/zipalign" -c 4 "$apk"

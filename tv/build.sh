@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Android platform 35 and Build Tools 35.1.0. No Gradle, native ABI or Play Services dependency.
+# Android platform 35 and Build Tools 35.0.0. No Gradle, native ABI or Play Services dependency.
 set -euo pipefail
 cd "$(dirname "$0")"
-tools=${BUILD_TOOLS:-"$ANDROID_HOME/build-tools/35.1.0"}
+tools=${BUILD_TOOLS:-"$ANDROID_HOME/build-tools/35.0.0"}
 android=${ANDROID_JAR:-"$ANDROID_HOME/platforms/android-35/android.jar"}
 out="$PWD/build"
 mkdir -p "$out"
