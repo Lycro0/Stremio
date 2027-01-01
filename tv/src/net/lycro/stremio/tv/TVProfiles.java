@@ -8,6 +8,7 @@ import android.os.Build;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.*;
 import java.util.*;
 
@@ -47,10 +48,10 @@ final class TVProfiles {
         LinearLayout page=app.stack(false);
         page.setGravity(Gravity.CENTER);
         page.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xff18191f,Color.BLACK}));
-        page.addView(app.label("STREMIO",19,0xffff253c,true));
+        page.addView(app.label("STREMIO",19,0xffff253c,true),-2,-2);
         TextView title=app.label("Who’s watching?",34,Color.WHITE,true);
         title.setPadding(0,dp(10),0,dp(19));
-        page.addView(title);
+        page.addView(title,-2,-2);
         LinearLayout choices=app.stack(true);
         int size=ids.size()>4?90:110;
         for (String id:ids) {
@@ -80,7 +81,7 @@ final class TVProfiles {
             });
             choices.addView(tile);
         }
-        page.addView(choices);
+        page.addView(choices,-2,-2);
         LinearLayout actions=app.stack(true);
         if(ids.size()<6) app.append(actions,app.action("+  Add profile",() -> edit(null)));
         app.append(actions,app.action("Manage profiles",() -> new AlertDialog.Builder(app)
@@ -88,7 +89,10 @@ final class TVProfiles {
                     String id=ids.get(i);
                     unlock(id,() -> edit(id));
                 }).show()));
-        actions.setPadding(0,dp(20),0,0); page.addView(actions);
+        actions.setPadding(0,dp(20),0,0); page.addView(actions,-2,-2);
+        View first=actions.getChildAt(0);
+        first.setId(View.generateViewId());
+        choices.getChildAt(0).setNextFocusDownId(first.getId());
         app.presentPicker(page);
         choices.getChildAt(0).requestFocus();
     }
@@ -152,6 +156,11 @@ final class TVProfiles {
                 .setNegativeButton("Cancel",null).setPositiveButton("Save",null);
         if(!create && !id.equals("tv")) builder.setNeutralButton("Delete",(d,w) -> confirmDelete(id));
         AlertDialog dialog=builder.show();
+        View save=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        if(save.getId()==View.NO_ID) save.setId(View.generateViewId());
+        View last=locked(id)?clear:Build.VERSION.SDK_INT>=23?pin:badge;
+        last.setNextFocusDownId(save.getId());
+        field.requestFocus();
         dialog.getButton(-1).setOnClickListener(v -> {
             String value=field.getText().toString().trim(), secret=pin.getText().toString();
             if(value.isEmpty()) { field.setError("Enter a name"); return; }
@@ -162,7 +171,11 @@ final class TVProfiles {
                 edit.remove("lock/"+id);
             } else if(!secret.isEmpty()) {
                 if(!secret.matches("[0-9]{4}")) { pin.setError("Use four digits"); return; }
-                if(!lock.save(data(id),secret)) { pin.setError("Unable to save the PIN"); return; }
+                if(!lock.save(data(id),secret)) {
+                    if(!create) roster.edit().remove("lock/"+id).apply();
+                    pin.setError("Unable to save the PIN. This viewer is unlocked.");
+                    return;
+                }
                 edit.putBoolean("lock/"+id,true);
             }
             if(create) ids.add(id);

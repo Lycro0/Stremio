@@ -113,6 +113,20 @@ capture new-profile "Profile name"
 adb shell input text FilmClub
 key DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_CENTER
 capture saved-profile "FilmClub"
+adb shell am force-stop "$device"
+adb shell am start -W -n "$device/.MainActivity"
+sleep 3
+capture choose-profile "FilmClub"
+key DPAD_RIGHT DPAD_CENTER
+sleep 4
+capture second-home "Popular films"
+grep -Fq 'text="Mute"' smoke/second-home.xml
+adb shell am force-stop "$device"
+adb shell am start -W -n "$device/.MainActivity"
+sleep 3
+key DPAD_CENTER
+sleep 4
+capture original-home "Unmute"
 adb logcat -d -s AndroidRuntime:E > smoke/crash.log
 ! grep -q 'FATAL EXCEPTION' smoke/crash.log
 echo "Android TV installation, launcher, remote navigation and restart passed"
