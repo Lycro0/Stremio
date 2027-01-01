@@ -195,17 +195,11 @@ struct NativeTrailer: View {
     let url: URL
     let muted: Bool
     let playing: Bool
-    var deferDisplay = false
     var failure: () -> Void
     @StateObject private var playback = ClipPlayback()
     var body: some View {
         ZStack {
-            // Warm the item without attaching a hidden AVPlayerLayer. Attach it
-            // only once the detail page owns playback, as on Home.
-            Color.clear
-            if (!deferDisplay || playing), let player = playback.players[url] {
-                ClipLayer(player: player).allowsHitTesting(false)
-            }
+            if let player = playback.players[url] { ClipLayer(player: player) }
         }
         .onAppear { sync() }
         .onChange(of: url) { _ in sync() }

@@ -74,8 +74,15 @@ for tab in Home Clips Details; do
   xcrun simctl io "$device" screenshot "smoke/native-$tab-a.png"
   sleep 4
   xcrun simctl io "$device" screenshot "smoke/native-$tab-b.png"
+  cat "smoke/native-$tab.log"
   xcrun simctl terminate "$device" "$bundle"
 done
 capture library -StremioLibrary
 xcrun simctl ui "$device" content_size accessibility-large
 capture accessible -StremioHome -StremioFixtures
+
+# A ready AVPlayerLayer alone can still show a black, paused frame.
+for tab in Home Clips Details; do
+  grep -q 'Native preview advancing' "smoke/native-$tab.log"
+  grep -q 'frame ready, muted=false' "smoke/native-$tab.log"
+done

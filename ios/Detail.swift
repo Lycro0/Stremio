@@ -1,5 +1,6 @@
 import SwiftUI
 import Combine
+import AVFoundation
 
 private let detailAccent = NetflixTheme.accent
 
@@ -278,6 +279,14 @@ struct Detail: View {
     @State private var showPicker = false
     @State private var downloading = false
     @State private var previewing = false
+    @StateObject private var detailPlayers = ClipPlayback()
+    private var previewURL: URL? {
+        eligibleForPreview && (previewing || (autoplay && !reduceMotion)) ? nativePreview.direct : nil
+    }
+    private func syncPreview() {
+        let url = previewURL
+        detailPlayers.configure(current: url, next: nil, playing: previewing && url != nil, muted: previewMuted)
+    }
     @AppStorage("clips.muted") private var previewMuted = false
     @AppStorage("home.autoplay") private var autoplay = true
     @State private var onScreen = false
@@ -323,12 +332,18 @@ struct Detail: View {
             .onDisappear {
                 onScreen = false
                 previewing = false
+                detailPlayers.configure(current: nil, next: nil, playing: false, muted: true)
                 owners.stack.removeAll { $0 == owner }
             }
             .task(id: eligibleForPreview && autoplay && !reduceMotion) {
-                guard eligibleForPreview, autoplay, !reduceMotion else { previewing = false; return }
+                previewing = false
+                syncPreview()
+                guard eligibleForPreview, autoplay, !reduceMotion else { return }
                 do { try await Task.sleep(nanoseconds: HomeRotation.dwell) } catch { return }
-                if !Task.isCancelled && eligibleForPreview { previewing = true }
+                if !Task.isCancelled && eligibleForPreview {
+                    previewing = true
+                    syncPreview()
+                }
             }
             .onAppear { reaction = ViewerPrefs.current.integer(forKey: reactionKey) }
             .task { if !metadataReady { await load() } }
@@ -444,18 +459,34 @@ struct Detail: View {
         return hero
             .overlay {
                 if let id = trailer, !previewFailed {
-                    if eligibleForPreview && (previewing || (autoplay && !reduceMotion)) {
-                        NativeTrailer(url: id, muted: previewMuted, playing: previewing, deferDisplay: true) {
-                            previewing = false
-                            previewFailed = true
-                        }.id(id).allowsHitTesting(false)
+                    if previewing, eligibleForPreview, let player = detailPlayers.players[id] {
+                        ClipLayer(player: player).allowsHitTesting(false)
                     }
                     if !previewing {
-                        Button { previewing = true } label: {
+                        Button {
+                            previewing = true
+                            syncPreview()
+                        } label: {
                             Image(systemName: "play.circle").font(.system(size: 46)).shadow(radius: 3)
                         }.accessibilityLabel("Preview trailer")
                     }
                 }
+            }
+            .onChange(of: previewURL) { _ in syncPreview() }
+            .onChange(of: previewMuted) { _ in syncPreview() }
+            .onChange(of: previewing) { _ in syncPreview() }
+            .onChange(of: detailPlayers.failed) { failures in
+                if let trailer, failures.contains(trailer) {
+                    previewing = false
+                    previewFailed = true
+                    syncPreview()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { event in
+                guard previewing, let url = previewURL, let player = detailPlayers.players[url],
+                      let item = event.object as? AVPlayerItem, item === player.currentItem else { return }
+                player.seek(to: .zero)
+                player.play()
             }
             .overlay(alignment: .bottomTrailing) {
                 if previewing && trailer != nil && !previewFailed {
