@@ -185,7 +185,10 @@ pub fn install_hover_preview_callbacks(
             let Some(mut trailer) = resolve_trailer(&runtime, &playback_selections, id) else {
                 return;
             };
-            if trailer.stream_url.is_none() && !ui.get_spotlight_trailer().is_empty() {
+            if !key.starts_with("detail/")
+                && trailer.stream_url.is_none()
+                && !ui.get_spotlight_trailer().is_empty()
+            {
                 trailer.stream_url = Some(ui.get_spotlight_trailer().to_string());
             }
             if trailer.stream_url.is_some() || ui.get_direct_trailers() {

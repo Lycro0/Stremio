@@ -263,6 +263,9 @@ export component MetaPreview inherits Rectangle {
     callback rating-requested(string, bool);
     callback share-requested;
     callback imdb-requested;
+    callback review(string);
+    private property <bool> full-summary: false;
+    changed description => { root.full-summary = false; }
     callback link-selected(string);
 
     private property <length> actions-height: root.compact ? 5.5 * root.unit : 8.5 * root.unit;
@@ -413,38 +416,48 @@ export component MetaPreview inherits Rectangle {
                         }
                     }
 
-                    if root.rt-rating != "" : Image {
-                        width: 1.35 * root.unit;
-                        source: root.rt-rating.to-float() >= 60 ? @image-url("../assets/images/ratings/rating-critics-positive.png") : @image-url("../assets/images/ratings/rating-critics-negative.png");
-                        image-fit: contain;
-                        accessible-role: image;
-                        accessible-label: "Rotten Tomatoes";
+                    if root.rt-rating != "" : ButtonSurface {
+                        width: 4.8 * root.unit;
+                        height: 2 * root.unit;
+                        background: self.has-hover || self.has-focus ? #ffffff20 : transparent;
+                        accessible-name: "Open tomatoes reviews";
+                        clicked => { root.review("tomatoes"); }
+                        HorizontalLayout {
+                            spacing: 0.4 * root.unit;
+                            Image { width: 1.35 * root.unit; source: root.rt-rating.to-float() >= 60 ? @image-url("../assets/images/ratings/rating-critics-positive.png") : @image-url("../assets/images/ratings/rating-critics-negative.png"); image-fit: contain; }
+                            Text {
+                                text: root.rt-rating + "%";
+                                color: Theme.primary-foreground;
+                                font-size: 0.95 * root.unit;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
                     }
-                    if root.rt-rating != "" : Text {
-                        text: root.rt-rating + "%";
-                        color: Theme.primary-foreground;
-                        font-size: 0.95 * root.unit;
-                        font-weight: 600;
-                        vertical-alignment: center;
+                    if root.fans-rating != "" : ButtonSurface {
+                        width: 4.8 * root.unit;
+                        height: 2 * root.unit;
+                        background: self.has-hover || self.has-focus ? #ffffff20 : transparent;
+                        accessible-name: "Open fans reviews";
+                        clicked => { root.review("fans"); }
+                        HorizontalLayout {
+                            spacing: 0.4 * root.unit;
+                            Image { width: 1.35 * root.unit; source: root.fans-rating.to-float() >= 60 ? @image-url("../assets/images/ratings/rating-audience-positive.png") : @image-url("../assets/images/ratings/rating-audience-negative.png"); image-fit: contain; }
+                            Text {
+                                text: root.fans-rating + "%";
+                                color: Theme.primary-foreground;
+                                font-size: 0.95 * root.unit;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
                     }
-                    if root.fans-rating != "" : Image {
-                        width: 1.35 * root.unit;
-                        source: root.fans-rating.to-float() >= 60 ? @image-url("../assets/images/ratings/rating-audience-positive.png") : @image-url("../assets/images/ratings/rating-audience-negative.png");
-                        image-fit: contain;
-                        accessible-role: image;
-                        accessible-label: "Popcornmeter";
-                    }
-                    if root.fans-rating != "" : Text {
-                        text: root.fans-rating + "%";
-                        color: Theme.primary-foreground;
-                        font-size: 0.95 * root.unit;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                    }
-                    if (root.metacritic-rating != "") : Rectangle {
+                    if (root.metacritic-rating != "") : ButtonSurface {
                         width: mc-measure.preferred-width + 2.0 * root.unit;
                         height: 2 * root.unit;
-                        background: transparent;
+                        background: self.has-hover || self.has-focus ? #ffffff20 : transparent;
+                        accessible-name: "Open metacritic reviews";
+                        clicked => { root.review("metacritic"); }
 
                         Text {
                             x: 0px;
@@ -473,10 +486,12 @@ export component MetaPreview inherits Rectangle {
                         }
                     }
 
-                    if (root.letterboxd-rating != "") : Rectangle {
+                    if (root.letterboxd-rating != "") : ButtonSurface {
                         width: lb-measure.preferred-width + 2.2 * root.unit;
                         height: 2 * root.unit;
-                        background: transparent;
+                        background: self.has-hover || self.has-focus ? #ffffff20 : transparent;
+                        accessible-name: "Open letterboxd reviews";
+                        clicked => { root.review("letterboxd"); }
 
                         Text {
                             x: 0px;
@@ -505,10 +520,12 @@ export component MetaPreview inherits Rectangle {
                         }
                     }
 
-                    if (root.anilist-rating != "") : Rectangle {
+                    if (root.anilist-rating != "") : ButtonSurface {
                         width: ani-measure.preferred-width + 2.0 * root.unit;
                         height: 2 * root.unit;
-                        background: transparent;
+                        background: self.has-hover || self.has-focus ? #ffffff20 : transparent;
+                        accessible-name: "Open anilist reviews";
+                        clicked => { root.review("anilist"); }
 
                         Text {
                             x: 0px;
@@ -537,10 +554,12 @@ export component MetaPreview inherits Rectangle {
                         }
                     }
 
-                    if (root.kitsu-rating != "") : Rectangle {
+                    if (root.kitsu-rating != "") : ButtonSurface {
                         width: kit-measure.preferred-width + 2.0 * root.unit;
                         height: 2 * root.unit;
-                        background: transparent;
+                        background: self.has-hover || self.has-focus ? #ffffff20 : transparent;
+                        accessible-name: "Open kitsu reviews";
+                        clicked => { root.review("kitsu"); }
 
                         Text {
                             x: 0px;
@@ -598,12 +617,22 @@ export component MetaPreview inherits Rectangle {
             if (!root.compact && root.description != "") : VerticalLayout {
                 spacing: 0.5 * root.unit;
                 Text { text: @tr("SUMMARY"); color: #b6b5b8; font-size: 0.83 * root.unit; letter-spacing: 1.3px; font-weight: 700; }
-                Text {
+                ButtonSurface {
                     width: parent.width;
-                    text: root.description;
-                    color: #efeff1;
-                    font-size: 1.05 * root.unit;
-                    wrap: word-wrap;
+                    height: root.full-summary ? summary.preferred-height : min(5.6 * root.unit, summary.preferred-height);
+                    clip: true;
+                    accessible-name: root.full-summary ? @tr("Collapse summary") : @tr("Read more");
+                    background: self.has-hover || self.has-focus ? #ffffff10 : transparent;
+                    clicked => { root.full-summary = !root.full-summary; }
+                    summary := Text {
+                        width: parent.width;
+                        text: root.description;
+                        color: #efeff1;
+                        font-size: 1.05 * root.unit;
+                        wrap: word-wrap;
+                        overflow: elide;
+                        height: parent.height;
+                    }
                 }
             }
             if (root.people.length > 0) : VerticalLayout {

@@ -26,9 +26,12 @@ pub struct PreviewPlayer {
 }
 
 impl PreviewPlayer {
-    pub fn new(enabled: bool, ui: slint::Weak<MainWindow>) -> Self {
+    pub fn new(enabled: bool, muted: bool, ui: slint::Weak<MainWindow>) -> Self {
         Self {
-            state: Arc::new(Mutex::new(PreviewState::new(enabled))),
+            state: Arc::new(Mutex::new(PreviewState {
+                muted,
+                ..PreviewState::new(enabled)
+            })),
             controller: Arc::new(Mutex::new(None)),
             ui,
         }
@@ -94,7 +97,7 @@ impl PreviewPlayer {
                 generation: state.generation,
                 url: trailer.stream_url.clone().unwrap_or_default(),
                 start_seconds: TRAILER_START_SECONDS,
-                muted: state.muted || banner,
+                muted: state.muted,
                 volume: state.volume,
                 banner,
             });
@@ -155,9 +158,6 @@ impl PreviewPlayer {
                             .join("   ");
                             ui.set_clip_reviews(scores.into());
                         }
-                        if source.url.is_empty() && banner {
-                            source.url = ui.get_spotlight_trailer().to_string();
-                        }
                         if source.url.is_empty() {
                             current.loading = false;
                             current.status = "No preview available".into();
@@ -166,7 +166,7 @@ impl PreviewPlayer {
                             apply_projection(&ui, &projection);
                             return;
                         }
-                        source.muted = current.muted || banner;
+                        source.muted = current.muted;
                         source.volume = current.volume;
                         drop(current);
                         log_worker_command(controller.play(source));
@@ -217,15 +217,16 @@ impl PreviewPlayer {
     }
 
     fn update_audio(&self, level: Option<f32>) -> bool {
-        let projection = {
+        let (projection, changed) = {
             let mut state = lock_state(&self.state);
-            if state.banner {
-                return true;
-            }
+            let previous = state.muted;
             state.change_audio(level);
-            state.projection()
+            (state.projection(), previous != state.muted)
         };
         let muted = projection.muted;
+        if changed {
+            crate::config::edit(|cfg| cfg.preview_muted = muted);
+        }
         if let Some(controller) = self.controller() {
             log_worker_command(controller.set_audio(projection.volume, muted));
         }
@@ -262,7 +263,7 @@ impl PreviewPlayer {
                 if let Some(mut source) = state.fallback.take()
                     && let Some(controller) = self.controller()
                 {
-                    source.muted = state.muted || source.banner;
+                    source.muted = state.muted;
                     source.volume = state.volume;
                     log_worker_command(controller.play(source));
                     return;
@@ -383,7 +384,7 @@ impl PreviewState {
             worker_ready: false,
             generation: 0,
             active_id: None,
-            muted: true,
+            muted: false,
             volume: 60,
             fallback: None,
             last_volume: 60,
@@ -521,8 +522,15 @@ mod tests {
     }
 
     #[test]
-    fn previews_start_muted() {
-        assert!(PreviewState::new(true).muted);
+    fn previews_start_audible_and_share_mute_across_routes() {
+        let mut state = PreviewState::new(true);
+        assert!(!state.muted);
+        state.banner = true;
+        state.change_audio(None);
+        state.banner = false;
+        assert!(state.projection().muted);
+        state.change_audio(None);
+        assert!(!state.projection().muted);
     }
 
     #[test]

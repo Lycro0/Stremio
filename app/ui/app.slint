@@ -475,11 +475,19 @@ export component MainWindow inherits Window {
     in-out property <string> spotlight-trailer;
     callback banner-preview-requested(string);
     callback banner-preview-stop();
+    callback review-search(string, string);
     private property <bool> banner-visible: root.show-main-shell && root.effective-active-tab == 0 && !root.clips-selected
         && root.scrolling-enabled && !root.effective-show-details && !root.opening-card
         && root.window-focused && root.board-scroll-y > -0.42 * root.height;
-    private property <string> banner-key: root.banner-visible && root.banner-trailers
-        && !root.hover-preview-active ? root.feature-id : "";
+    in-out property <string> detail-preview-id;
+    private property <bool> detail-preview-active: root.effective-show-details && !root.details-loading
+        && root.window-focused && !root.effective-show-player && !root.show-profile-picker
+        && !root.update-dialog-open && root.detail-preview-id != "";
+    private property <string> banner-key: !root.banner-trailers || root.hover-preview-active ? ""
+        : root.detail-preview-active ? "detail/" + root.detail-preview-id
+        : root.banner-visible ? root.feature-id : "";
+    private property <bool> preview-ready: root.banner-key != "" && root.requested-banner == root.banner-key
+        && root.hover-preview-has-frame;
     private property <string> requested-banner;
     // Allow rapid arrow presses to settle before opening a network stream.
     changed banner-key => {
@@ -488,14 +496,8 @@ export component MainWindow inherits Window {
         root.banner-preview-stop();
         if root.banner-key != "" { banner-delay.start(); banner-delay.restart(); }
     }
-    changed spotlight-trailer => {
-        if root.banner-key != "" && root.spotlight-trailer != ""
-            && !root.hover-preview-loading && !root.hover-preview-has-frame {
-            banner-delay.start(); banner-delay.restart();
-        }
-    }
     banner-delay := Timer {
-        interval: 90ms;
+        interval: 5s;
         running: false;
         triggered => {
             self.stop();
@@ -2105,8 +2107,9 @@ export component MainWindow inherits Window {
                         shuffled: root.random-home;
                         pool: root.spotlight-pool;
                         trailer-frame: root.hover-preview-frame;
-                        trailer-visible: root.banner-key != "" && root.requested-banner == root.banner-key
-                            && root.hover-preview-has-frame;
+                        trailer-visible: root.banner-visible && root.preview-ready;
+                        preview-muted: root.hover-preview-muted;
+                        toggle-preview => { root.hover-preview-toggle-muted(); }
                         spotlight-index: root.spotlight-index;
                         spotlight-row: root.spotlight-row;
                         next-spotlight-source => { root.next-spotlight-source(); }
@@ -2724,6 +2727,11 @@ export component MainWindow inherits Window {
         }
 
         if (root.effective-show-details) : DetailsPage {
+            trailer-visible: root.detail-preview-active && root.preview-ready;
+            trailer-frame: root.hover-preview-frame;
+            preview-muted: root.hover-preview-muted;
+            toggle-preview => { root.hover-preview-toggle-muted(); }
+            review(provider) => { root.review-search(provider, root.detail-title); }
             people: root.detail-people;
             certificate: root.detail-certificate;
             tagline: root.detail-tagline;

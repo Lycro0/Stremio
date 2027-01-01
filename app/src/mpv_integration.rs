@@ -1144,6 +1144,7 @@ impl NativePlayback {
         };
         let previews = crate::preview_player::PreviewPlayer::new(
             app_config.hover_trailer_previews_enabled,
+            app_config.preview_muted,
             ui.as_weak(),
         );
         let preview_events = previews.clone();

@@ -978,6 +978,7 @@ pub fn sync(
     // Keep the underlying details state current even while Discover renders
     // the compact preview. Trailer playback and the Show action both reuse
     // these bindings without forcing a second metadata request.
+    ui.set_detail_preview_id(selected_id.to_string().into());
     ui.set_detail_title(detail_title.into());
     ui.set_detail_description(detail_description.into());
     ui.set_detail_year(detail_released_date.as_ref().into());

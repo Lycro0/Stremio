@@ -52,6 +52,11 @@ export component DetailsPage inherits Rectangle {
     in property <string> extra-facts;
     in property <string> tagline;
     in property <string> network;
+    in property <bool> preview-muted;
+    callback toggle-preview();
+    in property <image> trailer-frame;
+    in property <bool> trailer-visible;
+    callback review(string);
     in property <string> imdb-url;
     in property <string> reaction;
     in property <bool> reactions-ready;
@@ -169,13 +174,13 @@ export component DetailsPage inherits Rectangle {
     background: Theme.modal-background;
     clip: true;
 
-    if (root.background-image.width > 0) : Image {
+    if (root.trailer-visible || root.background-image.width > 0) : Image {
         width: parent.width;
         height: parent.height;
-        source: root.background-image;
+        source: root.trailer-visible ? root.trailer-frame : root.background-image;
         image-fit: cover;
         horizontal-alignment: right;
-        opacity: 0.62;
+        opacity: root.trailer-visible ? 0.93 : 0.62;
     }
 
     Rectangle {
@@ -189,6 +194,23 @@ export component DetailsPage inherits Rectangle {
         background: @linear-gradient(180deg, #00000010 0%, #00000010 35%, #060608ef 100%);
     }
 
+    if root.trailer-visible : ButtonSurface {
+        width: 3 * root.unit;
+        height: self.width;
+        x: parent.width - root.drawer-width - self.width - 1.5 * root.unit;
+        y: 1.4 * root.unit;
+        border-radius: self.width / 2;
+        background: self.has-hover || self.has-focus ? #48484b : #161619cd;
+        accessible-name: root.preview-muted ? @tr("Unmute trailer") : @tr("Mute trailer");
+        clicked => { root.toggle-preview(); }
+        Image {
+            width: 1.5 * root.unit;
+            height: self.width;
+            source: root.preview-muted ? @image-url("../assets/images/icons/volume-mute.svg") : @image-url("../assets/images/icons/volume-high.svg");
+            colorize: white;
+            image-fit: contain;
+        }
+    }
     // Navigation must remain available while metadata or streams are loading.
     IconAction {
         x: root.unit;
@@ -266,6 +288,7 @@ export component DetailsPage inherits Rectangle {
             logo: root.logo;
             runtime: root.runtime;
             release-info: root.release-year;
+            review(service) => { root.review(service); }
             imdb-label: root.rating;
             rt-rating: root.rt-rating;
             fans-rating: root.fans-rating;

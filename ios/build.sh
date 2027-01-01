@@ -60,7 +60,7 @@ test -d "$built"
 rm -rf Payload
 mkdir -p Payload
 cp -R "$built" "$app"
-plutil -replace CFBundleVersion -string "${IOS_BUILD_NUMBER:-47}" "$app/Info.plist"
+plutil -replace CFBundleVersion -string "${IOS_BUILD_NUMBER:-48}" "$app/Info.plist"
 plutil -lint "$app/Info.plist"
 test -d "$app/LaunchScreen.storyboardc"
 for size in 120 180; do

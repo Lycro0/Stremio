@@ -101,6 +101,8 @@ export component BoardPage inherits Rectangle {
     in property <bool> spotlight-can-save;
     in property <bool> rotate-allowed;
     in property <image> trailer-frame;
+    in property <bool> preview-muted;
+    callback toggle-preview();
     in property <bool> trailer-visible;
     in property <bool> shuffled;
     in property <[MediaCardItem]> pool;
@@ -251,6 +253,8 @@ export component BoardPage inherits Rectangle {
                     card: root.shuffled ? root.pool[root.spotlight-index] : root.sections[root.spotlight-row].items[root.spotlight-index];
                     trailer-frame: root.trailer-frame;
                     trailer-visible: root.trailer-visible;
+                    preview-muted: root.preview-muted;
+                    toggle-preview => { root.toggle-preview(); }
                     rotate-allowed: root.rotate-allowed;
                     source-name: root.shuffled ? @tr("Shuffle") : root.sections.length > 1 ? root.sections[root.spotlight-row].title : "";
                     next-source => { root.next-spotlight-source(); }

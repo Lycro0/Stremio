@@ -29,6 +29,8 @@ export component Billboard inherits Rectangle {
     in property <string> source-name;
     callback next-source;
     in property <image> trailer-frame;
+    in property <bool> preview-muted;
+    callback toggle-preview();
     in property <bool> trailer-visible;
     in property <bool> rotate-allowed;
     // Start a new interval for a manual choice or first decoded frame.
@@ -361,6 +363,23 @@ export component Billboard inherits Rectangle {
             horizontal-alignment: center;
             vertical-alignment: center;
             font-size: 0.94 * root.unit;
+        }
+    }
+    if root.trailer-visible : ButtonSurface {
+        width: 3 * root.unit;
+        height: self.width;
+        x: parent.width - self.width - 1.5 * root.unit;
+        y: 1.4 * root.unit;
+        border-radius: self.width / 2;
+        background: self.has-hover || self.has-focus ? #48484b : #161619cd;
+        accessible-name: root.preview-muted ? @tr("Unmute trailer") : @tr("Mute trailer");
+        clicked => { root.toggle-preview(); }
+        Image {
+            width: 1.5 * root.unit;
+            height: self.width;
+            source: root.preview-muted ? @image-url("../assets/images/icons/volume-mute.svg") : @image-url("../assets/images/icons/volume-high.svg");
+            colorize: white;
+            image-fit: contain;
         }
     }
     if root.count > 1 : HorizontalLayout {

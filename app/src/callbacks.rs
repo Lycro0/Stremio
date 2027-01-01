@@ -394,6 +394,31 @@ pub fn setup_ui_callbacks(
         }
     });
 
+    ui.on_review_search(|provider, title| {
+        let (base, parameter) = match provider.as_str() {
+            "tomatoes" | "fans" => ("https://www.rottentomatoes.com/search", "search"),
+            "anilist" => ("https://anilist.co/search/anime", "search"),
+            "kitsu" => ("https://kitsu.app/explore/anime", "text"),
+            "letterboxd" => ("https://letterboxd.com/search/", ""),
+            "metacritic" => ("https://www.metacritic.com/search/", ""),
+            _ => return,
+        };
+        let Ok(mut target) = url::Url::parse(base) else {
+            return;
+        };
+        if parameter.is_empty() {
+            if let Ok(mut path) = target.path_segments_mut() {
+                path.pop_if_empty().push(title.as_str()).push("");
+            }
+        } else {
+            target
+                .query_pairs_mut()
+                .append_pair(parameter, title.as_str());
+        }
+        if let Err(error) = open::that(target.as_str()) {
+            tracing::warn!(%error, "could not open review source");
+        }
+    });
     ui.on_open_external_url(|url| {
         let url = url.to_string();
         if let Err(error) = open::that(&url) {

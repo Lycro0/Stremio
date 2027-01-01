@@ -831,10 +831,10 @@ export component SettingsPage inherits Rectangle {
                     }
                     SettingsOption {
                         unit: root.unit;
-                        label: @tr("Muted Home trailers");
+                        label: @tr("Home and detail trailers");
                         description: @tr("Preview available trailers while Home is visible.");
                         ToggleSwitch {
-                            unit: root.unit; accessible-name: @tr("Muted Home trailers");
+                            unit: root.unit; accessible-name: @tr("Home and detail trailers");
                             checked: root.banner-trailers;
                             toggled => { root.option-changed("banner_trailers",self.checked); }
                         }

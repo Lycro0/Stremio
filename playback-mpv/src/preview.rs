@@ -625,7 +625,7 @@ fn load_source(
     }
     apply_scale_filter(client, &size, rotation)?;
     let (volume, muted) = lock_mailbox(shared).audio;
-    apply_audio(client, volume, muted || source.banner);
+    apply_audio(client, volume, muted);
     let _ = client.set_flag("pause", false);
 
     match wait_for_event(
