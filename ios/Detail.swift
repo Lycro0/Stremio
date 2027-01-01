@@ -445,10 +445,10 @@ struct Detail: View {
             .overlay {
                 if let id = trailer, !previewFailed {
                     if eligibleForPreview && (previewing || (autoplay && !reduceMotion)) {
-                        NativeTrailer(url: id, muted: previewMuted, playing: previewing) {
+                        NativeTrailer(url: id, muted: previewMuted, playing: previewing, deferDisplay: true) {
                             previewing = false
                             previewFailed = true
-                        }.id(id).opacity(previewing ? 1 : 0).allowsHitTesting(false)
+                        }.id(id).allowsHitTesting(false)
                     }
                     if !previewing {
                         Button { previewing = true } label: {

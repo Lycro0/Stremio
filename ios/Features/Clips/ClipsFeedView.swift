@@ -172,6 +172,14 @@ struct ClipLayer: UIViewRepresentable {
                 guard layer.isReadyForDisplay, let view, view.alpha == 0 else { return }
                 #if targetEnvironment(simulator)
                 print("Native trailer frame ready, muted=\(layer.player?.isMuted == true), layer seconds=\(ProcessInfo.processInfo.systemUptime - start)")
+                fflush(stdout)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak view] in
+                    if let layer = view?.layer as? AVPlayerLayer, let player = layer.player,
+                       player.currentTime().seconds > 1, layer.isReadyForDisplay {
+                        print("Native preview advancing, seconds=\(player.currentTime().seconds)")
+                        fflush(stdout)
+                    }
+                }
                 #endif
                 UIView.animate(withDuration: 0.16) { view.alpha = 1 }
             }
@@ -187,11 +195,17 @@ struct NativeTrailer: View {
     let url: URL
     let muted: Bool
     let playing: Bool
+    var deferDisplay = false
     var failure: () -> Void
     @StateObject private var playback = ClipPlayback()
     var body: some View {
         ZStack {
-            if let player = playback.players[url] { ClipLayer(player: player) }
+            // Warm the item without attaching a hidden AVPlayerLayer. Attach it
+            // only once the detail page owns playback, as on Home.
+            Color.clear
+            if (!deferDisplay || playing), let player = playback.players[url] {
+                ClipLayer(player: player).allowsHitTesting(false)
+            }
         }
         .onAppear { sync() }
         .onChange(of: url) { _ in sync() }

@@ -68,9 +68,9 @@ for tab in Home Clips Details; do
   args=("-Stremio$tab" -StremioPreviewCheck)
   if [[ "$tab" == Details ]]; then args+=(-StremioHome); fi
   xcrun simctl launch --stdout="$PWD/smoke/native-$tab.log" "$device" "$bundle" "${args[@]}"
-  sleep 4
+  sleep 7
   xcrun simctl io "$device" screenshot "smoke/native-$tab-before.png"
-  sleep 8
+  sleep 7
   xcrun simctl io "$device" screenshot "smoke/native-$tab-a.png"
   sleep 4
   xcrun simctl io "$device" screenshot "smoke/native-$tab-b.png"
