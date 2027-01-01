@@ -208,6 +208,20 @@ impl PreviewPlayer {
         self.schedule_projection_with_clear(projection);
     }
 
+    pub fn pause_clip(&self, paused: bool) {
+        let generation = lock_state(&self.state).generation;
+        if let Some(controller) = self.controller() {
+            log_worker_command(controller.pause(generation, paused));
+        }
+    }
+
+    pub fn seek_clip(&self, fraction: f32) {
+        let generation = lock_state(&self.state).generation;
+        if let Some(controller) = self.controller() {
+            log_worker_command(controller.seek(generation, f64::from(fraction)));
+        }
+    }
+
     pub fn toggle_muted(&self) -> bool {
         self.update_audio(None)
     }
@@ -313,6 +327,14 @@ impl PreviewPlayer {
                 frame.width,
                 frame.height,
             );
+            if ui.get_clips_selected() {
+                let progress = if frame.duration > 0.0 {
+                    frame.position / frame.duration
+                } else {
+                    0.0
+                };
+                ui.set_clip_fraction(progress.clamp(0.0, 1.0) as f32);
+            }
             ui.set_hover_preview_frame(slint::Image::from_rgba8(buffer));
             apply_projection(&ui, &projection);
         });

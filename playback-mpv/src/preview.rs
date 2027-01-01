@@ -181,6 +181,35 @@ impl PreviewController {
         Ok(())
     }
 
+    /// A delayed input from a closed clip must never affect a newer preview.
+    pub fn pause(&self, generation: u64, paused: bool) -> Result<(), MpvError> {
+        let mut mailbox = lock_mailbox(&self.shared);
+        ensure_open(&mailbox)?;
+        mailbox
+            .controls
+            .push_back(Control::Pause(generation, paused));
+        drop(mailbox);
+        self.shared.condvar.notify_one();
+        Ok(())
+    }
+
+    pub fn seek(&self, generation: u64, fraction: f64) -> Result<(), MpvError> {
+        if !fraction.is_finite() {
+            return Ok(());
+        }
+        let mut mailbox = lock_mailbox(&self.shared);
+        ensure_open(&mailbox)?;
+        if matches!(mailbox.controls.back(), Some(Control::Seek(..))) {
+            mailbox.controls.pop_back();
+        }
+        mailbox
+            .controls
+            .push_back(Control::Seek(generation, fraction.clamp(0.0, 1.0)));
+        drop(mailbox);
+        self.shared.condvar.notify_one();
+        Ok(())
+    }
+
     /// Tears the current source down without stopping the worker.
     pub fn stop(&self) -> Result<(), MpvError> {
         let mut mailbox = lock_mailbox(&self.shared);
@@ -294,6 +323,8 @@ struct Mailbox {
 enum Control {
     Play(u64, PreviewSource),
     Audio(u8, bool),
+    Pause(u64, bool),
+    Seek(u64, f64),
     Stop(u64),
     Shutdown,
 }
@@ -407,6 +438,7 @@ struct PlayingSource {
     generation: u64,
     duration: f64,
     rotation: u16,
+    paused: bool,
     next_frame_due: Instant,
     capture_failures: u8,
 }
@@ -439,6 +471,11 @@ fn worker_main(
             continue;
         };
 
+        if playing.paused {
+            drain_unhandled_events(&client);
+            wait_for_activity(&shared);
+            continue;
+        }
         let remaining = playing
             .next_frame_due
             .saturating_duration_since(Instant::now());
@@ -533,6 +570,26 @@ fn handle_control(
                         });
                     }
                 }
+            }
+            true
+        }
+        Control::Pause(generation, paused) => {
+            if let Some(active) = source.as_mut().filter(|s| s.generation == generation)
+                && client.set_flag("pause", paused).is_ok()
+            {
+                active.paused = paused;
+            }
+            true
+        }
+        Control::Seek(generation, fraction) => {
+            if let Some(active) = source
+                .as_mut()
+                .filter(|s| s.generation == generation && s.duration > 0.0)
+            {
+                let target = (fraction * active.duration).to_string();
+                let _ = client.command(&["seek", &target, "absolute+keyframes"]);
+                let _ = client.set_flag("pause", false);
+                active.paused = false;
             }
             true
         }
@@ -654,6 +711,7 @@ fn load_source(
         generation: source.generation,
         duration,
         rotation,
+        paused: false,
         next_frame_due: Instant::now(),
         capture_failures: 0,
     }))
@@ -843,6 +901,24 @@ mod tests {
     #[test]
     fn default_config_is_valid() {
         assert!(validate_config(&PreviewConfig::default()).is_ok());
+    }
+
+    #[test]
+    fn clip_commands_carry_their_generation_and_coalesce_seeks() {
+        let controller = PreviewController {
+            shared: Arc::default(),
+        };
+        controller.pause(2, true).unwrap();
+        controller.seek(2, 0.5).unwrap();
+        controller.seek(2, 2.0).unwrap();
+        controller.seek(2, f64::NAN).unwrap();
+        let mailbox = lock_mailbox(&controller.shared);
+        assert_eq!(mailbox.controls.len(), 2);
+        assert!(matches!(
+            mailbox.controls.front(),
+            Some(Control::Pause(2, true))
+        ));
+        assert!(matches!(mailbox.controls.back(), Some(Control::Seek(2, v)) if *v == 1.0));
     }
 
     #[test]

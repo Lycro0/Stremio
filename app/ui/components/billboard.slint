@@ -17,6 +17,7 @@ export component Billboard inherits Rectangle {
     in property <string> tagline;
     in property <string> network;
     callback open-network;
+    callback review(string, string);
     in property <string> critics;
     in property <string> audience;
     in property <string> community;
@@ -161,77 +162,120 @@ export component Billboard inherits Rectangle {
             height: 1.55 * root.unit;
             spacing: 0.7 * root.unit;
             alignment: start;
-            if root.score != "" : Image {
-                width: 2.45 * root.unit;
-                source: @image-url("../assets/images/ratings/rating-imdb.png");
-                image-fit: contain;
+            if root.score != "" : ButtonSurface {
+                width: 5.15 * root.unit;
+                height: 1.55 * root.unit;
+                background: self.has-hover || self.has-focus ? #ffffff24 : transparent;
+                accessible-name: "IMDb " + root.score;
+                clicked => { root.review("imdb", root.card.title); }
+                HorizontalLayout {
+                    spacing: 0.33 * root.unit;
+                    Image {
+                        width: 2.45 * root.unit;
+                        source: @image-url("../assets/images/ratings/rating-imdb.png");
+                        image-fit: contain;
+                    }
+                    Text {
+                        text: root.score;
+                        color: Theme.imdb;
+                        font-size: 0.91 * root.unit;
+                        font-weight: 750;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
             }
-            if root.score != "" : Text {
-                text: root.score;
-                font-size: 1.02 * root.unit;
-                color: Theme.imdb;
-                font-weight: 750;
-                vertical-alignment: center;
+            if root.critics != "" : ButtonSurface {
+                width: 4.5 * root.unit;
+                height: 1.55 * root.unit;
+                background: self.has-hover || self.has-focus ? #ffffff24 : transparent;
+                accessible-name: "Rotten Tomatoes " + root.critics;
+                clicked => { root.review("tomatoes", root.card.title); }
+                HorizontalLayout {
+                    spacing: 0.33 * root.unit;
+                    Image {
+                        width: 1.3 * root.unit;
+                        source: root.critics.to-float() >= 60 ? @image-url("../assets/images/ratings/rating-critics-positive.png") : @image-url("../assets/images/ratings/rating-critics-negative.png");
+                        image-fit: contain;
+                    }
+                    Text {
+                        text: root.critics + "%";
+                        color: #ff795d;
+                        font-size: 0.91 * root.unit;
+                        font-weight: 750;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
             }
-            if root.critics != "" : Image {
-                width: 1.3 * root.unit;
-                source: root.critics.to-float() >= 60 ? @image-url("../assets/images/ratings/rating-critics-positive.png") : @image-url("../assets/images/ratings/rating-critics-negative.png");
-                image-fit: contain;
-                accessible-role: image;
-                accessible-label: "Rotten Tomatoes";
+            if root.audience != "" : ButtonSurface {
+                width: 4.5 * root.unit;
+                height: 1.55 * root.unit;
+                background: self.has-hover || self.has-focus ? #ffffff24 : transparent;
+                accessible-name: "Popcornmeter " + root.audience;
+                clicked => { root.review("fans", root.card.title); }
+                HorizontalLayout {
+                    spacing: 0.33 * root.unit;
+                    Image {
+                        width: 1.3 * root.unit;
+                        source: root.audience.to-float() >= 60 ? @image-url("../assets/images/ratings/rating-audience-positive.png") : @image-url("../assets/images/ratings/rating-audience-negative.png");
+                        image-fit: contain;
+                    }
+                    Text {
+                        text: root.audience + "%";
+                        color: #ffca65;
+                        font-size: 0.91 * root.unit;
+                        font-weight: 750;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
             }
-            if root.critics != "" : Text {
-                text: root.critics + "%";
-                color: #ff795d;
-                font-weight: 750;
-                font-size: 0.91 * root.unit;
-                vertical-alignment: center;
-                overflow: elide;
+            if root.community != "" : ButtonSurface {
+                width: 4.5 * root.unit;
+                height: 1.55 * root.unit;
+                background: self.has-hover || self.has-focus ? #ffffff24 : transparent;
+                accessible-name: "TMDB " + root.community;
+                clicked => { root.review("tmdb", root.card.title); }
+                HorizontalLayout {
+                    spacing: 0.33 * root.unit;
+                    Image {
+                        width: 1.3 * root.unit;
+                        source: @image-url("../assets/images/ratings/rating-tmdb.png");
+                        image-fit: contain;
+                    }
+                    Text {
+                        text: root.community;
+                        color: #4bddc9;
+                        font-size: 0.91 * root.unit;
+                        font-weight: 750;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
             }
-            if root.audience != "" : Image {
-                width: 1.3 * root.unit;
-                source: root.audience.to-float() >= 60 ? @image-url("../assets/images/ratings/rating-audience-positive.png") : @image-url("../assets/images/ratings/rating-audience-negative.png");
-                image-fit: contain;
-                accessible-role: image;
-                accessible-label: "Popcornmeter";
-            }
-            if root.audience != "" : Text {
-                text: root.audience + "%";
-                color: #ffca65;
-                font-weight: 750;
-                font-size: 0.91 * root.unit;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            if root.community != "" : Image {
-                width: 1.3 * root.unit;
-                source: @image-url("../assets/images/ratings/rating-tmdb.png");
-                image-fit: contain;
-                accessible-role: image;
-                accessible-label: "TMDB";
-            }
-            if root.community != "" : Text {
-                text: root.community;
-                color: #4bddc9;
-                font-weight: 750;
-                font-size: 0.91 * root.unit;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            if root.more != "" : Image {
-                width: 1.3 * root.unit;
-                source: root.anime ? @image-url("../assets/images/icons/anilist.svg") : @image-url("../assets/images/ratings/rating-metacritic.png");
-                image-fit: contain;
-                accessible-role: image;
-                accessible-label: root.anime ? "AniList" : "Metacritic";
-            }
-            if root.more != "" : Text {
-                text: root.more;
-                color: #9cdbff;
-                font-weight: 750;
-                font-size: 0.91 * root.unit;
-                vertical-alignment: center;
-                overflow: elide;
+            if root.more != "" : ButtonSurface {
+                width: 4.5 * root.unit;
+                height: 1.55 * root.unit;
+                background: self.has-hover || self.has-focus ? #ffffff24 : transparent;
+                accessible-name: "More reviews " + root.more;
+                clicked => { root.review(root.anime ? "anilist" : "metacritic", root.card.title); }
+                HorizontalLayout {
+                    spacing: 0.33 * root.unit;
+                    Image {
+                        width: 1.3 * root.unit;
+                        source: root.anime ? @image-url("../assets/images/icons/anilist.svg") : @image-url("../assets/images/ratings/rating-metacritic.png");
+                        image-fit: contain;
+                    }
+                    Text {
+                        text: root.more;
+                        color: #9cdbff;
+                        font-size: 0.91 * root.unit;
+                        font-weight: 750;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
             }
         }
         if !root.short && root.height >= 25 * root.unit && (root.network != "" || root.genres != "" || root.certificate != "") : HorizontalLayout {
@@ -278,13 +322,20 @@ export component Billboard inherits Rectangle {
             font-weight: 650;
             overflow: elide;
         }
-        if root.show-synopsis : Text {
-            text: root.synopsis;
+        if root.show-synopsis : ButtonSurface {
             height: root.height > 30 * root.unit ? 5.5 * root.unit : 2.8 * root.unit;
-            font-size: 1.05 * root.unit;
-            color: #eeeeee;
-            wrap: word-wrap;
-            overflow: elide;
+            background: self.has-hover || self.has-focus ? #ffffff12 : transparent;
+            accessible-name: @tr("Read full synopsis");
+            clicked => { root.details(); }
+            Text {
+                width: parent.width;
+                height: parent.height;
+                text: root.synopsis;
+                font-size: 1.05 * root.unit;
+                color: #eeeeee;
+                wrap: word-wrap;
+                overflow: elide;
+            }
         }
         if root.card.show-progress : Rectangle {
             height: 4px;

@@ -474,6 +474,10 @@ export component MainWindow inherits Window {
     in-out property <string> feature-id;
     in-out property <string> spotlight-trailer;
     callback banner-preview-requested(string);
+    callback pause-clip(bool);
+    callback seek-clip(float);
+    in-out property <float> clip-fraction;
+    in-out property <bool> fill-clip;
     callback banner-preview-stop();
     callback review-search(string, string);
     private property <bool> banner-visible: root.show-main-shell && root.effective-active-tab == 0 && !root.clips-selected
@@ -2070,6 +2074,10 @@ export component MainWindow inherits Window {
                         unit: root.ui-unit;
                         sections: root.board-sections;
                         active: root.clips-visible;
+                        fraction: root.clip-fraction;
+                        pause-clip(paused) => { root.pause-clip(paused); }
+                        seek-clip(fraction) => { root.seek-clip(fraction); }
+                        fill-clip <=> root.fill-clip;
                         frame: root.hover-preview-frame;
                         has-frame: root.hover-preview-has-frame;
                         loading: root.hover-preview-loading;
@@ -2088,6 +2096,7 @@ export component MainWindow inherits Window {
                     }
                     if ((root.effective-active-tab == 0 && !root.clips-selected) || root.all-visible) : BoardPage {
                         spotlight-image: root.spotlight-image;
+                        review(service, title) => { root.review-search(service, title); }
                         spotlight-logo: root.spotlight-logo;
                         spotlight-facts: root.spotlight-facts;
                         spotlight-critics: root.extra-ratings ? root.spotlight-critics : "";

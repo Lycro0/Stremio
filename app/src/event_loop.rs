@@ -200,6 +200,14 @@ pub fn install_hover_preview_callbacks(
         let preview = preview.clone();
         move || preview.dismiss_banner()
     });
+    ui.on_pause_clip({
+        let preview = preview.clone();
+        move |paused| preview.pause_clip(paused)
+    });
+    ui.on_seek_clip({
+        let preview = preview.clone();
+        move |fraction| preview.seek_clip(fraction)
+    });
     ui.on_hover_preview_volume_changed({
         let preview = preview.clone();
         move |level| preview.set_volume(level)

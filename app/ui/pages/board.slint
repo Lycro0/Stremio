@@ -89,6 +89,7 @@ export component BoardPage inherits Rectangle {
     in property <string> spotlight-tagline;
     in property <string> spotlight-network;
     callback open-network;
+    callback review(string, string);
     in property <string> spotlight-critics;
     in property <string> spotlight-audience;
     in property <string> spotlight-community;
@@ -268,6 +269,7 @@ export component BoardPage inherits Rectangle {
                     tagline: root.spotlight-tagline;
                     network: root.spotlight-network;
                     open-network => { root.open-network(); }
+                    review(service, title) => { root.review(service, title); }
                     critics: root.spotlight-critics;
                     audience: root.spotlight-audience;
                     community: root.spotlight-community;

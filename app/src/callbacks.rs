@@ -396,6 +396,8 @@ pub fn setup_ui_callbacks(
 
     ui.on_review_search(|provider, title| {
         let (base, parameter) = match provider.as_str() {
+            "imdb" => ("https://www.imdb.com/find/", "q"),
+            "tmdb" => ("https://www.themoviedb.org/search", "query"),
             "tomatoes" | "fans" => ("https://www.rottentomatoes.com/search", "search"),
             "anilist" => ("https://anilist.co/search/anime", "search"),
             "kitsu" => ("https://kitsu.app/explore/anime", "text"),
