@@ -179,6 +179,7 @@ final class TVProfiles {
                 String key=SessionStore.ACCOUNT.load(p);
                 if(key!=null) app.revokeSession(key);
                 for(SessionStore store:new SessionStore[]{lock,SessionStore.ACCOUNT,SessionStore.SOURCE,SessionStore.MDB,SessionStore.OMDB}) store.clear(p);
+                TVDownloads.clear(app,p);
                 p.edit().clear().apply();
                 ids.remove(id);
                 persist(roster.edit().remove("name/"+id).remove("lock/"+id).remove("color/"+id));

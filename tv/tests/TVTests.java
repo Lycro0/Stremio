@@ -89,6 +89,14 @@ public final class TVTests {
         check(TVPlayback.target(100,Integer.MAX_VALUE,5)==5100);
         check(TVPlayback.progress(Integer.MAX_VALUE,Integer.MAX_VALUE)==10000);
         check(TVPlayback.progress(123,-1)==0);
+        check(OfflineFile.supported("video/mp4; charset=utf-8",800,OfflineFile.RESERVE+800));
+        check(!OfflineFile.supported("video/mp4",800,OfflineFile.RESERVE+799));
+        check(!OfflineFile.supported("application/vnd.apple.mpegurl",100,Long.MAX_VALUE));
+        check(!OfflineFile.supported("text/html",100,Long.MAX_VALUE));
+        check(!OfflineFile.supported("video/webm",-1,Long.MAX_VALUE));
+        check(!OfflineFile.supported("video/mp4",Long.MAX_VALUE,Long.MAX_VALUE));
+        check(OfflineFile.video("1234ftyp1234".getBytes("US-ASCII"),12));
+        check(!OfflineFile.video("#EXTM3U\\n".getBytes("US-ASCII"),9));
         AccountFlow.run();
         JSONObject ep=new JSONObject("{season:2,episode:3,title:'The Return',released:'2026-12-09'}");
         for (String q:new String[]{"3","E03","S02E03","s2 e3","return","2026-12"}) check(Browsing.matchesEpisode(ep,q));

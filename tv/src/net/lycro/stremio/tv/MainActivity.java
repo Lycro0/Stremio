@@ -46,6 +46,8 @@ public final class MainActivity extends Activity {
 
     private VideoView playing;
     private TVControls controls;
+    private TVCollections collections;
+    private TVDownloads downloads;
     private String positionKey;
     private boolean resumed;
     private View home;
@@ -366,6 +368,7 @@ public final class MainActivity extends Activity {
                 break;
             case 1:
                 preference(body,"remember","Remember player changes",true);
+                append(body,action("Downloads",downloads::show));
                 preference(body,"autonext","Offer the next episode",true);
                 preference(body,"segments","Show skip prompts from TheIntroDB",true);
                 preference(body,"autoskip","Auto-skip intros and recaps",false);
@@ -483,6 +486,8 @@ public final class MainActivity extends Activity {
     void openViewer(SharedPreferences prefs,String name) {
         this.prefs=prefs;
         viewerName=name;
+        collections=new TVCollections(this,prefs);
+        downloads=new TVDownloads(this,prefs,io);
         token=SessionStore.ACCOUNT.load(prefs);
         guestManifest=SessionStore.SOURCE.load(prefs);
         if (prefs.contains("manifest")) {
@@ -562,7 +567,7 @@ public final class MainActivity extends Activity {
             if (previous != null) previous.requestFocus();
         }
     }
-    private LinearLayout page(String title) {
+    LinearLayout page(String title) {
         ScrollView scroll = new ScrollView(this);
         LinearLayout body = stack(false);
         body.setPadding(dp(40),dp(24),dp(40),dp(42));
@@ -942,7 +947,7 @@ public final class MainActivity extends Activity {
         reload.run();
     }
 
-    private void pagedPosters(LinearLayout host,JSONArray items,int offset) {
+    void pagedPosters(LinearLayout host,JSONArray items,int offset) {
         int end=Math.min(items.length(),offset+40);
         JSONArray page=new JSONArray();
         for (int i=offset;i<end;i++) if (items.optJSONObject(i)!=null) page.put(items.optJSONObject(i));
@@ -1000,6 +1005,8 @@ public final class MainActivity extends Activity {
             reload.run();
         });
         append(choices,sort);
+        append(choices,action("Collections",collections::show));
+        append(choices,action("Downloads",downloads::show));
         if (token!=null) append(choices,action("Sync library",() -> sync(true)));
         append(body,horizontal(choices));
         body.addView(results);
@@ -1058,7 +1065,7 @@ public final class MainActivity extends Activity {
         });
         return button;
     }
-    private void details(JSONObject item) {
+    void details(JSONObject item) {
         String type=item.optString("type"), id=Account.id(item);
         if (!id.matches("tt[0-9]+") || !type.matches("movie|series")) {
             toast("No matching title information."); return;
@@ -1110,6 +1117,7 @@ public final class MainActivity extends Activity {
             append(buttons,saveButton(meta));
             TextView trailer=action("Trailer",() -> toast("No verified trailer available yet."));
             append(buttons,trailer);
+            collections.buttons(buttons,meta);
             LinearLayout scores=stack(true);
             String score=text(meta,"imdbRating");
             score(scores,score.isEmpty()?"IMDb":score,"https://www.imdb.com/title/"+id+"/",R.drawable.imdb);
@@ -1405,7 +1413,8 @@ public final class MainActivity extends Activity {
                     String caption=source.optString("name","Stream")+"   "+description;
                     if (caption.contains("://")) caption="Stream "+(matches+1);
                     if (caption.length()>160) caption=caption.substring(0,160);
-                    append(host,action(caption,() -> {
+                    LinearLayout streamRow=stack(true);
+                    TextView title=action(caption,() -> {
                         if (prefs.getBoolean("external",false)) {
                             try {
                                 startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW)
@@ -1417,7 +1426,13 @@ public final class MainActivity extends Activity {
                         currentVideo=id;
                         resumeAt=restart[0]?0:resume;
                         play(url,key);
-                    }));
+                    });
+                    title.setMaxLines(4);
+                    title.setEllipsize(TextUtils.TruncateAt.END);
+                    title.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+                    streamRow.addView(title,new LinearLayout.LayoutParams(0,WRAP,1));
+                    append(streamRow,action("Download",() -> downloads.offer(url,metadata.get(parent),id,name)));
+                    append(host,streamRow);
                     matches++;
                 }
                 if (matches==0) append(host,label("No direct HTTPS streams from this add-on.",15,GRAY,false));
@@ -1697,6 +1712,17 @@ public final class MainActivity extends Activity {
 
     private void play(String url, String key) {
         if (!https(url)) return;
+        playMedia(Uri.parse(url),key);
+    }
+    void playOffline(JSONObject title,java.io.File file) {
+        currentTitle=title;
+        currentVideo=title.optString("video");
+        String key="offline/"+currentVideo;
+        resumeAt=prefs.getInt(key,0);
+        playMedia(Uri.fromFile(file),key);
+    }
+    private void playMedia(Uri uri,String key) {
+        boolean offline=key!=null && key.startsWith("offline/");
         positionKey = key;
         FrameLayout page = new FrameLayout(this);
         page.setBackgroundColor(Color.BLACK);
@@ -1706,7 +1732,7 @@ public final class MainActivity extends Activity {
         ProgressBar wait = new ProgressBar(this);
         page.addView(wait,new FrameLayout.LayoutParams(dp(54),dp(54),Gravity.CENTER));
         show(page,true);
-        String next=key==null?null:nextVideos.get(currentVideo);
+        String next=key==null || offline?null:nextVideos.get(currentVideo);
         String title=key==null?"Trailer":currentTitle==null?"Now playing":currentTitle.optString("name");
         if(key!=null && currentVideo!=null) {
             String[] parts=currentVideo.split(":");
@@ -1727,7 +1753,7 @@ public final class MainActivity extends Activity {
                 player.setVolume(volume,volume);
             } else {
                 restoreTracks(player);
-                cueSkips(video,page);
+                if(!offline) cueSkips(video,page);
                 toast("Menu   ·   Audio and subtitles");
             }
             int position = key == null ? 0 : resumeAt;
@@ -1739,7 +1765,7 @@ public final class MainActivity extends Activity {
             if (playing != video) return;
 
             if (positionKey!=null) {
-                if (token==null) prefs.edit().remove(positionKey).apply();
+                if (offline || token==null) prefs.edit().remove(positionKey).apply();
                 else if(currentTitle!=null) put(currentTitle,null,currentVideo,0,video.getDuration(),null);
             }
             positionKey=null;
@@ -1756,14 +1782,14 @@ public final class MainActivity extends Activity {
             }
             return true;
         });
-        video.setVideoURI(Uri.parse(url));
+        video.setVideoURI(uri);
         video.requestFocus();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     private void remember() {
         if (playing == null || positionKey == null) return;
         int milliseconds = playing.getCurrentPosition();
-        if (token!=null) {
+        if (token!=null && !positionKey.startsWith("offline/")) {
             if (currentTitle!=null && milliseconds>0 && playing.getDuration()>milliseconds)
                 put(currentTitle,null,currentVideo,milliseconds,playing.getDuration(),null);
             return;
@@ -1771,7 +1797,7 @@ public final class MainActivity extends Activity {
         if (milliseconds > 0 && playing.getDuration()>milliseconds+5000)
             prefs.edit().putInt(positionKey,milliseconds).apply();
     }
-    private void toast(String message) { Toast.makeText(this,message,Toast.LENGTH_LONG).show(); }
+    void toast(String message) { Toast.makeText(this,message,Toast.LENGTH_LONG).show(); }
     @Override public void onBackPressed() {
         if (playing != null) {
             remember();
@@ -1804,6 +1830,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy() {
         if (playing != null) playing.stopPlayback();
+        if(downloads!=null) downloads.cancel();
         accountIO.shutdown();
         io.shutdownNow();
         art.shutdownNow();
