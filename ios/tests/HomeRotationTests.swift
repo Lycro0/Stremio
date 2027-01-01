@@ -20,6 +20,11 @@ import Foundation
             let result = HomeRotation.order(rows: rows, known: seen, personalized: trial % 2 == 0, rank: { $0.hashValue })
             precondition(Set(result) == Set(ids).subtracting(seen) && Set(result).count == result.count)
             let i = Int.random(in: 0..<count)
+            let keep = ids.filter { !seen.contains($0) }
+            let position = ClipSelection.afterRemoval(ids: ids, index: i, retained: keep)
+            let target = ids.dropFirst(i).first { !seen.contains($0) } ?? keep.last
+            if let target { precondition(keep[position] == target) }
+            else { precondition(position == 0) }
             let next = HomeRotation.window(index: i, total: count)
             precondition(next.first == i && next[1] == (i + 1) % count && next.count <= 4)
             var clock = PreviewClock()

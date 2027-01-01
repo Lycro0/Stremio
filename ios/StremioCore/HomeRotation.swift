@@ -55,3 +55,12 @@ struct PreviewClock {
         return elapsed >= 20 || (stalled >= 12 && stalled + elapsed >= 20)
     }
 }
+
+enum ClipSelection {
+    // If the selected clip fails, choose its nearest surviving successor.
+    static func afterRemoval(ids: [String], index: Int, retained: [String]) -> Int {
+        let remaining = Set(retained)
+        let before = ids.prefix(max(0, index)).filter { remaining.contains($0) }.count
+        return min(before, max(0, retained.count - 1))
+    }
+}

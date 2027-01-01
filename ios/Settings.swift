@@ -13,7 +13,7 @@ struct SettingsView: View {
     @AppStorage("home.synopsis") private var synopsis = true
     @AppStorage("home.scores") private var scores = true
     @AppStorage("clips.fill") private var fill = false
-    @AppStorage("clips.loop") private var loop = true
+    @AppStorage("clips.loop") private var loop = false
     @AppStorage("preview.disableIndex") private var disableIndex = false
     @AppStorage("home.personalize") private var personalize = true
     @AppStorage("home.shuffle") private var shuffleHome = true

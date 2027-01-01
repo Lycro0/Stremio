@@ -124,9 +124,9 @@ struct ClipPreview {
                 let player = AVPlayer(playerItem: item)
                 player.isMuted = true
                 players[url] = player
-                observations[url] = player.publisher(for: \.status)
-                    .receive(on: DispatchQueue.main).sink { [weak self] status in
-                        guard let self, let player = self.players[url] else { return }
+                observations[url] = item.publisher(for: \.status)
+                    .receive(on: DispatchQueue.main).sink { [weak self, weak player] status in
+                        guard let self, let player, self.players[url] === player else { return }
                         if status == .failed { self.failed.insert(url) }
                         if status == .readyToPlay && player.rate == 0 && url != self.activeURL {
                             player.preroll(atRate: 1) { _ in }
@@ -246,6 +246,11 @@ private struct ClipArtwork: View {
     @State private var previews = [String: ClipPreview]()
     @State private var loading = true
     @State private var attempt = 0
+    @State private var sources = [CatalogRequest]()
+    @State private var pending = [Title]()
+    @State private var seen = Set<String>()
+    @State private var initialized = false
+    @State private var exhausted = false
     @State private var index = 0
     @AppStorage("clips.muted") private var muted = false
     @AppStorage("clips.autoplay") private var autoplay = true
@@ -256,7 +261,7 @@ private struct ClipArtwork: View {
     @State private var visible = false
     @State private var presentingDetail = false
     @AppStorage("clips.fill") private var fill = false
-    @AppStorage("clips.loop") private var loop = true
+    @AppStorage("clips.loop") private var loop = false
     @State private var finished = false
 
     private var active: Bool { visible && !presentingDetail && shell.tab == 1 && phase == .active }
@@ -293,7 +298,9 @@ private struct ClipArtwork: View {
             .toolbar(.hidden, for: .navigationBar)
             .onAppear { visible = true }
             .onDisappear { visible = false; stop() }
-            .task(id: attempt) { if titles.isEmpty { await load() } }
+            .task(id: active ? "\(attempt)/\(index)/\(playback.failed.count)" : nil) {
+                if active { await load() }
+            }
             .task(id: active ? current?.catalogIdentity : nil) {
                 guard active, let current else { stop(); return }
                 paused = reduceMotion || !autoplay
@@ -319,7 +326,8 @@ private struct ClipArtwork: View {
                     guard let url = previews[title.catalogIdentity]?.direct else { return true }
                     return !failures.contains(url)
                 }
-                index = min(index, max(0, retained.count - 1))
+                index = ClipSelection.afterRemoval(ids: titles.map(\.catalogIdentity), index: index,
+                                                   retained: retained.map(\.catalogIdentity))
                 titles = retained
                 sync()
             }
@@ -390,7 +398,8 @@ private struct ClipArtwork: View {
                             let frame = geo.frame(in: .named("clips"))
                             return frame.minY <= size.height / 2 && frame.maxY > size.height / 2
                         } action: { centered in
-                            if centered && index != offset { index = offset }
+                            if centered, index != offset, titles.indices.contains(offset),
+                               titles[offset].catalogIdentity == title.catalogIdentity { index = offset }
                         }
                 }
             }
@@ -507,53 +516,61 @@ private struct ClipArtwork: View {
         sync()
     }
 
-    private func load() async {
-        loading = true
-        defer { loading = false }
+    @MainActor private func load() async {
         #if targetEnvironment(simulator)
-        if let sample = AppShellState.previewSample { titles = [sample]; return }
-        if DemoCatalog.enabled { titles = DemoCatalog.titles; return }
+        if let sample = AppShellState.previewSample { titles = [sample]; loading = false; return }
+        if DemoCatalog.enabled { titles = DemoCatalog.titles; loading = false; return }
         #endif
-        let fallback = API.cinema.appendingPathComponent("manifest.json")
-        var candidates = [Title]()
-        await withTaskGroup(of: [Title].self) { group in
+        if !initialized || (titles.isEmpty && exhausted) {
+            initialized = true
+            exhausted = false
+            seen.removeAll()
+            let fallback = API.cinema.appendingPathComponent("manifest.json")
             for kind in ["movie", "series"] {
-                let addon = profile.installed.first { addon in
-                    addon.manifest != nil && addon.catalogs.contains {
-                        $0.type == kind && $0.canBrowse && $0.defaultGenre == nil
+                for addon in profile.installed {
+                    guard let manifest = addon.manifest else { continue }
+                    for catalog in addon.catalogs where catalog.type == kind && catalog.canBrowse && catalog.defaultGenre == nil {
+                        sources.append(CatalogRequest(manifest: manifest, catalog: catalog))
                     }
                 }
-                let catalog = addon?.catalogs.first { $0.type == kind && $0.canBrowse && $0.defaultGenre == nil }
-                guard let target = catalog ?? Addon.Catalog(["type": kind, "id": "top", "name": "Popular"]) else { continue }
-                let request = CatalogRequest(manifest: addon?.manifest ?? fallback, catalog: target)
-                group.addTask {
-                    (try? await PreviewCatalog.bounded { try await StremioServices.client.titles(request) }) ?? []
+                if !sources.contains(where: { $0.catalog.type == kind }),
+                   let popular = Addon.Catalog(["type": kind, "id": "top", "name": "Popular", "extraSupported": ["skip"]]) {
+                    sources.append(CatalogRequest(manifest: fallback, catalog: popular))
                 }
-            }
-            for await items in group {
-                candidates.append(contentsOf: items.prefix(10))
             }
         }
-        var seen = Set<String>()
-        let pool = candidates.filter { seen.insert($0.catalogIdentity).inserted }.shuffled()
-        // Fill the feed with playable titles first. Publish the first match without
-        // waiting for a whole batch or for the remaining catalog.
-        previews = previews.filter { $0.value.direct != nil }
-        for start in stride(from: 0, to: pool.count, by: 3) {
-            if Task.isCancelled { return }
-            await withTaskGroup(of: Title.self) { group in
-                for title in pool.dropFirst(start).prefix(3) {
-                    group.addTask { await loadPreview(title); return title }
-                }
-                for await title in group {
-                    guard !Task.isCancelled, let info = previews[title.catalogIdentity], !info.restricted else { continue }
-                    if let url = info.direct, !playback.failed.contains(url), !titles.contains(title) {
-                        titles.append(title)
-                        loading = false
-                    }
+        loading = titles.isEmpty
+        defer { if !Task.isCancelled { loading = false } }
+        // Only advance the cursor after the request succeeds. A swipe cancels
+        // the task and leaves unfinished work at the head of the queue.
+        while !Task.isCancelled && titles.count - index < (canPreload ? 6 : 3) {
+            if pending.isEmpty {
+                guard let request = sources.first else { exhausted = true; return }
+                let page = try? await PreviewCatalog.bounded { try await StremioServices.client.titles(request) }
+                guard !Task.isCancelled else { return }
+                sources.removeFirst()
+                guard let page else { continue }
+                pending = page.filter { seen.insert($0.catalogIdentity).inserted }.shuffled()
+                if !pending.isEmpty && request.catalog.supported.contains("skip") {
+                    var next = request
+                    next.skip += page.count
+                    sources.append(next)
                 }
             }
-            if !canPreload && titles.count >= 3 { break }
+            let batch = Array(pending.prefix(3))
+            await withTaskGroup(of: Title.self) { group in
+                for title in batch { group.addTask { await loadPreview(title); return title } }
+                for await title in group {
+                    guard !Task.isCancelled, let info = previews[title.catalogIdentity], !info.restricted,
+                          let url = info.direct, !playback.failed.contains(url),
+                          !titles.contains(where: { $0.catalogIdentity == title.catalogIdentity }) else { continue }
+                    titles.append(title)
+                    loading = false
+                }
+            }
+            if Task.isCancelled { return }
+            pending.removeFirst(batch.count)
+            sync()
         }
     }
 }
