@@ -80,6 +80,10 @@ adb shell am start -W -n "$device/.MainActivity"
 sleep 4
 key DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_CENTER
 capture settings "Mute all trailers"
+key BACK DPAD_RIGHT DPAD_CENTER
+capture discover "All genres"
+key DPAD_DOWN DPAD_RIGHT DPAD_CENTER
+capture series "Series"
 adb shell am force-stop "$device"
 adb shell am start -W -n "$device/.MainActivity"
 sleep 6
@@ -87,6 +91,12 @@ capture cold "Popular films"
 key DPAD_DOWN DPAD_CENTER
 sleep 4
 capture detail "Trailer"
+key DPAD_RIGHT DPAD_CENTER
+capture muted "Unmute"
+adb shell am force-stop "$device"
+adb shell am start -W -n "$device/.MainActivity"
+sleep 4
+capture persisted "Unmute"
 adb logcat -d -s AndroidRuntime:E > smoke/crash.log
 ! grep -q 'FATAL EXCEPTION' smoke/crash.log
 echo "Android TV installation, launcher, remote navigation and restart passed"

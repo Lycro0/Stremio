@@ -19,9 +19,9 @@ Disable debugging after the installation. Launch Stremio TV from the application
 1. Choose **Sign in** on Home. Use your Stremio email and password. This is the same account login used on iPhone. The app retrieves your installed add-ons and library. It keeps your session in Android Keystore-backed storage on API 23 and newer where available. Older devices require signing in again after the app exits.
 2. Open an IMDb-backed movie or series. Choose **Play** or select an episode. The TV queries compatible HTTPS add-ons from your account, including configured debrid providers. You don't need to re-enter their manifest addresses. Choose **Account** to refresh the collection or sign out. Guest users can still add one source manually.
 3. Press Menu during playback to select available audio and embedded subtitle tracks. Left and Right seek by ten seconds. Press OK while a skip prompt is visible to skip that section. The TV can hand a stream to an external player if enabled in Settings. This shares the full playback URL with that player. Only choose a player you trust.
-4. **My List** and progress use the active Stremio account while signed in. Changes use the existing library record. Guest saves stay local. Home includes up to eight compatible installed movie and series catalogs. Search uses Cinemeta.
+4. **My List** and progress use the active Stremio account while signed in. Changes use the existing library record. Guest saves stay local. Home includes up to eight compatible installed movie and series catalogs. Search and Discover use Cinemeta. Filter Discover by type and genre or pick Surprise me. Use the filters in My List to browse long libraries. Find episode accepts a name, an air date or S02E03.
 
-Streaming depends on the provider returning a direct HTTPS URL the player can open. A torrent-only result, a DRM session, or a source requiring a local streaming server or special proxy headers will not work as a direct stream. Codec support depends on your TV. The external player controls its own progress.
+Streaming depends on the provider returning a direct HTTPS URL the player can open. A torrent-only result, a DRM session, or a source requiring a local streaming server or special proxy headers will not work as a direct stream. Codec support depends on your TV. The external player controls its own progress. By default each provider’s results are ranked using cached labels and video resolution. Turn this off in Settings to keep the provider’s order.
 
 ## Trailers and metadata
 
@@ -31,7 +31,7 @@ When enabled, trailer and rating lookup sends the title and year to Rotten Tomat
 
 ## Updates
 
-**Settings → Check for updates** looks up the latest public stable release. Automatic checks run at startup at most once every six hours. Accept the download, then approve your TV’s installer. The TV checks the GitHub digest, package name, version and signing certificate. If your device requests permission to install apps, grant it to Stremio TV and retry. You can disable automatic checks in Settings.
+**Settings → Check for updates** looks up the latest public stable release. Automatic checks run at startup at most once every six hours. Accept the download, then approve your TV’s installer. The TV checks the GitHub digest, package name, version and signing certificate. If your device requests permission to install apps, grant it to Stremio TV and return to the app. You can disable automatic checks in Settings.
 
 ## Build and sign
 

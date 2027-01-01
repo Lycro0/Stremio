@@ -44,7 +44,7 @@ public final class MainActivity extends Activity {
     private Runnable rotate;
     private final Random mix = new Random();
 
-    private String token;
+    private String token, guestManifest;
     private int syncGeneration;
     private boolean syncing;
     private final ExecutorService accountIO=Executors.newSingleThreadExecutor();
@@ -54,6 +54,8 @@ public final class MainActivity extends Activity {
     private LinearLayout continueRow, extraRows;
     private Updates update;
     private boolean checking, downloading;
+    private interface FeatureFeed { void add(JSONArray items); }
+    private FeatureFeed features;
     private List<JSONObject> catalog=new ArrayList<>();
     private android.media.MediaPlayer media;
     private String currentVideo;
@@ -102,7 +104,7 @@ public final class MainActivity extends Activity {
                             return;
                         }
                         token=key;
-                        if (!SessionStore.save(prefs,key)) toast("Signed in for this session only.");
+                        if (!SessionStore.ACCOUNT.save(prefs,key)) toast("Signed in for this session only.");
                         showHome();
                         sync(true);
                     });
@@ -127,7 +129,7 @@ public final class MainActivity extends Activity {
         originalLanguages.clear();
         nextVideos.clear();
         cache.evictAll();
-        SessionStore.clear(prefs);
+        SessionStore.ACCOUNT.clear(prefs);
         if (revoke && previous!=null) accountIO.execute(() -> Account.logout(previous));
         showHome();
     }
@@ -158,6 +160,7 @@ public final class MainActivity extends Activity {
                     library.clear();
                     library.putAll(rows);
                     resumeRow();
+                    if (reloadLibrary!=null) reloadLibrary.run();
                     if (notify) toast("Stremio synced   ·   "+addons.length()+" add-ons");
                 });
             } catch (Exception error) {
@@ -182,6 +185,7 @@ public final class MainActivity extends Activity {
                 ui.post(() -> {
                     if (isDestroyed() || !key.equals(token)) return;
                     library.put(id,changed);
+                    if (saved!=null && reloadLibrary!=null) reloadLibrary.run();
                     resumeRow();
                     if (button!=null) { button.setEnabled(true); button.setText(saved?"✓  My List":"+  My List"); }
                 });
@@ -230,7 +234,7 @@ public final class MainActivity extends Activity {
                 count++;
                 LinearLayout host=stack(false);
                 extraRows.addView(host);
-                List<JSONObject> target=catalog;
+                FeatureFeed target=features;
                 int request=syncGeneration;
                 fetch(host,url,data -> {
                     if (request!=syncGeneration || host.getParent()!=extraRows) return;
@@ -239,10 +243,11 @@ public final class MainActivity extends Activity {
                         JSONObject item=list.optJSONObject(k);
                         if(item!=null && item.optString("id").matches("tt[0-9]+")) {
                             supported.put(item);
-                            if (https(text(item,"background")) && target.size()<400) target.add(item);
+
                         }
                     }
                     if (supported.length()==0) return;
+                    target.add(supported);
                     append(host,label(entry.optString("name",entry.optString("id"))+"   ·   "+manifest.optString("name"),18,WHITE,true));
                     posters(host,supported);
                 });
@@ -277,6 +282,7 @@ public final class MainActivity extends Activity {
         preference(body,"autoskip","Auto-skip intros and recaps",false);
         preference(body,"original","Prefer original audio",true);
         preference(body,"metadata","TVmaze ratings and cast portraits",true);
+        preference(body,"smart","Prefer cached and high resolution streams",true);
         preference(body,"external","Use external player for streams",false);
         preference(body,"history","Remember searches",false);
         append(body,action("Clear recent searches",() -> { prefs.edit().remove("searches").apply(); toast("Searches cleared"); }));
@@ -319,10 +325,10 @@ public final class MainActivity extends Activity {
                     if (!resumed || isDestroyed()) return;
                     try {
                         if (android.os.Build.VERSION.SDK_INT>=26 && !getPackageManager().canRequestPackageInstalls()) {
-                            toast("Allow installation from Stremio TV, then check for updates again.");
+                            toast("Allow installation from Stremio TV, then return to install.");
                             try {
-                                startActivity(new android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                        Uri.parse("package:"+getPackageName())));
+                                startActivityForResult(new android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                        Uri.parse("package:"+getPackageName())),500);
                                 return;
                             } catch (android.content.ActivityNotFoundException ignored) {}
                         }
@@ -333,13 +339,29 @@ public final class MainActivity extends Activity {
         });
     }
 
+    @Override protected void onActivityResult(int request,int result,android.content.Intent data) {
+        super.onActivityResult(request,result,data);
+        if (request!=500 || android.os.Build.VERSION.SDK_INT<26) return;
+        try {
+            if (getPackageManager().canRequestPackageInstalls()) startActivity(Updates.installer(this));
+            else toast("Allow installs from Stremio TV to update.");
+        } catch (Exception e) { toast("Check for updates again to retry."); }
+    }
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("tv", MODE_PRIVATE);
         root = new FrameLayout(this);
         root.setBackgroundColor(BG);
         setContentView(root);
-        token=SessionStore.load(prefs);
+        token=SessionStore.ACCOUNT.load(prefs);
+        guestManifest=SessionStore.SOURCE.load(prefs);
+        if (prefs.contains("manifest")) {
+            guestManifest=prefs.getString("manifest",null);
+            if (guestManifest!=null) SessionStore.SOURCE.save(prefs,guestManifest);
+            prefs.edit().remove("manifest").apply();
+        }
+        if (guestManifest==null) prefs.edit().remove("provider").apply();
         showHome();
         sync(false);
         checkUpdates(false);
@@ -488,6 +510,7 @@ public final class MainActivity extends Activity {
         return row;
     }
     private void showHome() {
+        reloadLibrary=null;
         history.clear();
         if (rotate != null) ui.removeCallbacks(rotate);
         art.getQueue().clear();
@@ -505,6 +528,7 @@ public final class MainActivity extends Activity {
         append(nav,action("Clips",this::clips));
         append(nav,action(token==null?"Sign in":"Account",this::account));
         append(nav,action("Settings",this::settings));
+        append(nav,action("Discover",this::discover));
         append(body,horizontal(nav));
         FrameLayout hero = new FrameLayout(this);
         int height = Math.max(210, Math.min(320, getResources().getConfiguration().screenHeightDp / 2));
@@ -549,6 +573,18 @@ public final class MainActivity extends Activity {
                 LinearLayout row=(LinearLayout)tags.getChildAt(0);
                 if (!review.critics.isEmpty()) row.addView(label("  RT "+review.critics,14,WHITE,true),Math.min(2,row.getChildCount()));
             });
+        };
+        features = items -> {
+            if (home!=scroll) return;
+            boolean first=pool.isEmpty();
+            int active=Browsing.add(pool,items,first?-1:index[0],mix);
+            if (pool.isEmpty()) return;
+            index[0]=Math.max(0,active);
+            if (first) {
+                display.run();
+                ui.removeCallbacks(rotate);
+                ui.postDelayed(rotate,22000);
+            }
         };
         rotate = new Runnable() {
             public void run() {
@@ -596,19 +632,7 @@ public final class MainActivity extends Activity {
                 if (home != scroll) return;
                 JSONArray list = response.getJSONArray("metas");
                 posters(host,list);
-                boolean empty = pool.isEmpty();
-                JSONObject selected = empty ? null : pool.get(index[0]);
-                for (int n=0;n<list.length();n++) {
-                    JSONObject item = list.optJSONObject(n);
-                    if (item == null || !https(text(item,"background"))) continue;
-                    int slot = mix.nextInt(pool.size()+1);
-                    pool.add(slot,item);
-                }
-                if (selected != null) index[0] = pool.indexOf(selected);
-                if (empty && !pool.isEmpty()) {
-                    display.run();
-                    ui.postDelayed(rotate,22000);
-                }
+                features.add(list);
             });
         }
     }
@@ -660,6 +684,10 @@ public final class MainActivity extends Activity {
         box.setSingleLine();
         box.setTextSize(18);
         box.setInputType(InputType.TYPE_CLASS_TEXT | (source ? InputType.TYPE_TEXT_VARIATION_URI : InputType.TYPE_TEXT_FLAG_CAP_WORDS));
+        if (source) {
+            box.setSaveEnabled(false);
+            box.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        }
         box.setHint(source ? "https://…/manifest.json" : "Film or series title");
         if (source && token!=null) {
             append(body,label("Streams come from your installed Stremio add-ons.",16,GRAY,false));
@@ -687,7 +715,7 @@ public final class MainActivity extends Activity {
             LinearLayout session = stack(false);
             results.addView(session);
             if (source) {
-                if (!https(value) || !value.endsWith("/manifest.json")) {
+                if (!https(value) || Account.endpoint(value,"stream/movie/tt1")==null) {
                     append(session,label("Enter an HTTPS manifest address ending in /manifest.json.",16,WHITE,false));
                     return;
                 }
@@ -697,8 +725,9 @@ public final class MainActivity extends Activity {
                         append(session,label("This add-on doesn’t provide streams.",15,GRAY,false)); return;
                     }
                     String name = data.getString("name");
-                    prefs.edit().putString("provider",name).putString("manifest",value).apply();
-                    toast("Added "+name);
+                    guestManifest=value;
+                    prefs.edit().putString("provider",name).apply();
+                    toast("Added "+name+(SessionStore.SOURCE.save(prefs,value)?"":" for this session only"));
                     onBackPressed();
                 });
             } else {
@@ -714,8 +743,10 @@ public final class MainActivity extends Activity {
         box.setImeOptions(EditorInfo.IME_ACTION_DONE);
         box.setOnEditorActionListener((v,id,event) -> { submit.run(); return true; });
         append(body,action(source ? "Save source" : "Find titles",submit));
-        if (source && prefs.contains("manifest")) append(body,action("Remove source",() -> {
-            prefs.edit().remove("manifest").remove("provider").apply();
+        if (source && guestManifest!=null) append(body,action("Remove source",() -> {
+            guestManifest=null;
+            SessionStore.SOURCE.clear(prefs);
+            prefs.edit().remove("provider").apply();
             onBackPressed();
         }));
         if (!source && prefs.getBoolean("history",false)) {
@@ -727,22 +758,107 @@ public final class MainActivity extends Activity {
         box.requestFocus();
     }
 
+    private void discover() {
+        LinearLayout body=page("Discover");
+        LinearLayout types=stack(true), genres=stack(true), results=stack(false);
+        append(body,horizontal(types));
+        append(body,horizontal(genres));
+        body.addView(results);
+        String[] type={"movie"}, genre={""};
+        TextView heading=label("",18,WHITE,true);
+        Runnable reload=() -> {
+            results.removeAllViews();
+            String selected=type[0];
+            heading.setText((selected.equals("movie")?"Films":"Series")+"    ·    "+(genre[0].isEmpty()?"All genres":genre[0]));
+            append(results,heading);
+            LinearLayout host=stack(false);
+            results.addView(host);
+            String filter=genre[0].isEmpty()?"":"/genre="+Uri.encode(genre[0]);
+            fetch(host,BASE+"/catalog/"+selected+"/top"+filter+".json",data -> {
+                if (host.getParent()!=results) return;
+                JSONArray items=data.getJSONArray("metas");
+                append(host,action("Surprise me",() -> {
+                    JSONObject choice=items.length()==0?null:items.optJSONObject(mix.nextInt(items.length()));
+                    if (choice!=null) details(choice);
+                }));
+                pagedPosters(host,items,0);
+            });
+        };
+        for (String kind:new String[]{"movie","series"}) append(types,action(kind.equals("movie")?"Films":"Series",() -> {
+            type[0]=kind;
+            reload.run();
+        }));
+        for (String tag:new String[]{"","Action","Adventure","Animation","Comedy","Crime","Documentary","Drama","Family","Fantasy","History","Horror","Mystery","Romance","Sci-Fi","Thriller","War","Western"})
+            append(genres,action(tag.isEmpty()?"All genres":tag,() -> {
+                genre[0]=tag;
+                reload.run();
+            }));
+        reload.run();
+    }
+
+    private void pagedPosters(LinearLayout host,JSONArray items,int offset) {
+        int end=Math.min(items.length(),offset+40);
+        JSONArray page=new JSONArray();
+        for (int i=offset;i<end;i++) if (items.optJSONObject(i)!=null) page.put(items.optJSONObject(i));
+        if (page.length()==0) { append(host,label("No matching titles.",16,GRAY,false)); return; }
+        posters(host,page);
+        if (items.length()>40) {
+            LinearLayout controls=stack(true);
+            for (int step:new int[]{-40,40}) {
+                int next=offset+step;
+                if (next<0 || next>=items.length()) continue;
+                TextView option=action(step<0?"‹  Previous":"Next  ›",() -> {
+                    host.removeAllViews();
+                    pagedPosters(host,items,next);
+                    host.getChildAt(0).requestFocus(View.FOCUS_FORWARD);
+                });
+                append(controls,option);
+            }
+            append(controls,label((offset+1)+"–"+end+" of "+items.length(),14,GRAY,false));
+            append(host,controls);
+        }
+    }
+
+    private Runnable reloadLibrary;
     private void library() {
         LinearLayout body = page("My List");
-        JSONArray list = new JSONArray();
-        if (token!=null) {
-            for (JSONObject item:library.values()) if (!item.optBoolean("removed")) list.put(item);
-            if (list.length()==0) append(body,label(syncing?"Syncing…":"No saved titles.",16,GRAY,false));
-            else posters(body,list);
-            append(body,action("Sync library",() -> sync(true)));
-            return;
-        }
-        for (Map.Entry<String,?> item : prefs.getAll().entrySet()) {
-            if (!item.getKey().startsWith("saved/")) continue;
-            try { list.put(new JSONObject(item.getValue().toString())); } catch (Exception ignored) {}
-        }
-        if (list.length() == 0) append(body,label("Save titles from their details page to see them here.",16,GRAY,false));
-        else posters(body,list);
+        LinearLayout choices=stack(true), results=stack(false);
+        String[] type={""};
+        boolean[] alpha={false};
+        Runnable reload=() -> {
+            results.removeAllViews();
+            List<JSONObject> all=new ArrayList<>();
+            if (token!=null) all.addAll(library.values());
+            else for (Map.Entry<String,?> item:prefs.getAll().entrySet()) {
+                if (!item.getKey().startsWith("saved/")) continue;
+                try { all.add(new JSONObject(item.getValue().toString())); } catch (Exception ignored) {}
+            }
+            List<JSONObject> selected=Browsing.selection(all,type[0],alpha[0]);
+            String label=type[0].isEmpty()?"All titles":type[0].equals("movie")?"Films":"Series";
+            append(results,label(label+"    ·    "+selected.size()+(alpha[0]?"    ·    A–Z":""),16,WHITE,true));
+            if (selected.isEmpty()) append(results,label(syncing?"Syncing…":all.isEmpty()?"Save titles from their details page to see them here.":"No matching titles.",16,GRAY,false));
+            else {
+                LinearLayout host=stack(false);
+                results.addView(host);
+                pagedPosters(host,new JSONArray(selected),0);
+            }
+        };
+        for (String kind:new String[]{"","movie","series"}) append(choices,action(kind.isEmpty()?"All":kind.equals("movie")?"Films":"Series",() -> {
+            type[0]=kind;
+            reload.run();
+        }));
+        TextView sort=action("Sort A–Z",() -> {});
+        sort.setOnClickListener(v -> {
+            alpha[0]=!alpha[0];
+            sort.setText(alpha[0]?"Default order":"Sort A–Z");
+            reload.run();
+        });
+        append(choices,sort);
+        if (token!=null) append(choices,action("Sync library",() -> sync(true)));
+        append(body,horizontal(choices));
+        body.addView(results);
+        reloadLibrary=reload;
+        reload.run();
     }
 
     private TextView sound(PreviewBox box) {
@@ -792,6 +908,7 @@ public final class MainActivity extends Activity {
                 prefs.edit().putString(key,summary.toString()).apply();
             } catch (Exception error) { toast("Unable to save this title"); }
             render.run();
+            if (reloadLibrary!=null) reloadLibrary.run();
         });
         return button;
     }
@@ -1005,6 +1122,36 @@ public final class MainActivity extends Activity {
         body.addView(list);
         Integer first = seasons.ceilingKey(1);
         if (first == null) first = seasons.firstKey();
+        JSONObject last=progress(library.get(Account.id(meta)));
+        if(last!=null) {
+            String[] parts=last.optString("video_id").split(":");
+            if (parts.length==3) try {
+                int recent=Integer.parseInt(parts[1]);
+                if (seasons.containsKey(recent)) first=recent;
+            } catch (NumberFormatException ignored) {}
+        }
+        append(tabs,action("Find episode",() -> {
+            LinearLayout search=page("Find episode");
+            EditText box=new EditText(this);
+            box.setSingleLine(true);
+            box.setHint("Title, air date or S02E03");
+            append(search,box);
+            LinearLayout results=stack(false);
+            Runnable find=() -> {
+                ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(box.getWindowToken(),0);
+                String query=box.getText().toString().trim();
+                List<JSONObject> matches=new ArrayList<>();
+                for(TreeMap<Integer,JSONObject> group:seasons.values())
+                    for(JSONObject ep:group.values()) if (Browsing.matchesEpisode(ep,query)) matches.add(ep);
+                results.removeAllViews();
+                append(results,label(matches.size()+" episodes",16,GRAY,true));
+                episodePage(results,matches,0);
+            };
+            append(search,action("Search episodes",find));
+            search.addView(results);
+            box.setOnEditorActionListener((v,k,e) -> { find.run(); return true; });
+            box.requestFocus();
+        }));
         for (int season : seasons.keySet()) {
             String title = season == 0 ? "Specials" : "Season "+season;
             Runnable load = () -> {
@@ -1020,7 +1167,7 @@ public final class MainActivity extends Activity {
     private void episodePage(LinearLayout list, List<JSONObject> entries, int start) {
         for (int i=start;i<Math.min(entries.size(),start+30);i++) {
             JSONObject episode = entries.get(i);
-            String name = episode.optInt("episode",episode.optInt("number"))+".   "+
+            String name = "S"+episode.optInt("season")+" E"+episode.optInt("episode",episode.optInt("number"))+"    "+
                 episode.optString("title",episode.optString("name","Episode"));
             TextView ep = action(name+"      "+date(episode),() -> streams("series",episode.optString("id"),name));
             if (!prefs.getBoolean("spoilers",false)) {
@@ -1055,8 +1202,8 @@ public final class MainActivity extends Activity {
                 String endpoint=Account.endpoint(entry.optString("transportUrl"),resource);
                 if (endpoint!=null) sources.put(endpoint,manifest.optString("name","Add-on"));
             }
-        } else if (prefs.contains("manifest")) {
-            String url=Account.endpoint(prefs.getString("manifest",""),resource);
+        } else if (guestManifest!=null) {
+            String url=Account.endpoint(guestManifest,resource);
             if (url!=null) sources.put(url,prefs.getString("provider","Source"));
         }
         LinearLayout body=page(name);
@@ -1092,9 +1239,9 @@ public final class MainActivity extends Activity {
             fetch(host,provider.getKey(),data -> {
                 JSONArray options=data.getJSONArray("streams");
                 int matches=0;
-                for (int i=0;i<options.length() && matches<60;i++) {
-                    JSONObject source=options.optJSONObject(i);
-                    if (source==null || !https(text(source,"url"))) continue;
+                for (JSONObject source:Browsing.ranked(options,prefs.getBoolean("smart",true))) {
+                    if (matches>=60) break;
+                    if (!https(text(source,"url"))) continue;
                     String url=source.optString("url");
                     String description=source.optString("title",source.optString("description",""));
                     String caption=source.optString("name","Stream")+"   "+description;
@@ -1168,6 +1315,12 @@ public final class MainActivity extends Activity {
                 && (key==KeyEvent.KEYCODE_DPAD_CENTER || key==KeyEvent.KEYCODE_ENTER)) {
             playing.seekTo(skip.end);
             skip=null;
+            return true;
+        }
+        if (playing!=null && (key==KeyEvent.KEYCODE_DPAD_LEFT || key==KeyEvent.KEYCODE_DPAD_RIGHT ||
+                key==KeyEvent.KEYCODE_MENU || key==KeyEvent.KEYCODE_DPAD_CENTER ||
+                key==KeyEvent.KEYCODE_ENTER || key==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)) {
+            if (event.getAction()==KeyEvent.ACTION_DOWN && media!=null) onKeyDown(key,event);
             return true;
         }
         return super.dispatchKeyEvent(event);
@@ -1374,7 +1527,7 @@ public final class MainActivity extends Activity {
     private void toast(String message) { Toast.makeText(this,message,Toast.LENGTH_LONG).show(); }
     @Override public boolean onKeyDown(int code, KeyEvent event) {
         if (playing != null) {
-            if (code==KeyEvent.KEYCODE_MENU && media!=null) {
+            if (code==KeyEvent.KEYCODE_MENU && media!=null && event.getRepeatCount()==0) {
                 if (positionKey==null) {
                     boolean muted=!prefs.getBoolean("muted",false);
                     prefs.edit().putBoolean("muted",muted).apply();

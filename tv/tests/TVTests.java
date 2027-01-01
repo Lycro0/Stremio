@@ -68,6 +68,23 @@ public final class TVTests {
             JSONObject state=Account.mutation(series,original,null,video,offset,90000,"2027").getJSONObject("state");
             check(state.getString("video_id").equals(video) && state.getInt("timeOffset")==offset && state.getString("watched").equals("keep"));
         }
+        AccountFlow.run();
+        JSONObject ep=new JSONObject("{season:2,episode:3,title:'The Return',released:'2026-12-09'}");
+        for (String q:new String[]{"3","E03","S02E03","s2 e3","return","2026-12"}) check(Browsing.matchesEpisode(ep,q));
+        for (String q:new String[]{"S01E03","S2E34","4","9023230923200932809"}) check(!Browsing.matchesEpisode(ep,q));
+        org.json.JSONArray options=new org.json.JSONArray("[{name:'4K',url:'https://a'},{name:'[RD+] 1080p',url:'https://b'},{name:'cached',url:'https://a'},{}]");
+        check(Browsing.ranked(options,true).get(0).getString("url").equals("https://b"));
+        check(Browsing.ranked(options,false).get(0).getString("url").equals("https://a"));
+        check(Browsing.ranked(options,true).size()==2);
+        java.util.List<JSONObject> pool=new java.util.ArrayList<>();
+        org.json.JSONArray incoming=new org.json.JSONArray();
+        for (int i=0;i<75;i++) incoming.put(new JSONObject().put("type","series").put("background","https://images.example.test/poster").put("id","tt"+i));
+        Browsing.add(pool,new org.json.JSONArray().put(incoming.get(0)),-1,random);
+        int current=Browsing.add(pool,incoming,0,random);
+        check(pool.size()==75 && pool.get(current)==incoming.get(0));
+        check(Browsing.add(pool,incoming,current,random)==current && pool.size()==75);
+        check(Browsing.selection(pool,"movie",false).isEmpty());
+        check(Browsing.selection(pool,"series",true).size()==75);
         System.out.println(checks+" TV checks passed for accounts, providers, progress and update selection.");
     }
 }

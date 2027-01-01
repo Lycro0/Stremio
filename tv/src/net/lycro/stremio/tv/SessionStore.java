@@ -13,36 +13,43 @@ import java.security.KeyStore;
 
 /** No passwords or decrypted account add-on manifests are written to disk. */
 final class SessionStore {
-    private static final String ALIAS = "stremio.tv.session";
+    private final String alias, data, nonce;
+    static final SessionStore ACCOUNT=new SessionStore("session","iv");
+    static final SessionStore SOURCE=new SessionStore("source","source-iv");
+    private SessionStore(String name,String iv) {
+        alias="stremio.tv."+name;
+        data=name;
+        nonce=iv;
+    }
     private static KeyStore vault() throws Exception {
         KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
         ks.load(null);
         return ks;
     }
-    static void clear(SharedPreferences prefs) {
-        prefs.edit().remove("session").remove("iv").apply();
-        try { vault().deleteEntry(ALIAS); } catch (Exception ignored) {}
+    void clear(SharedPreferences prefs) {
+        prefs.edit().remove(data).remove(nonce).apply();
+        try { vault().deleteEntry(alias); } catch (Exception ignored) {}
     }
-    static boolean save(SharedPreferences prefs,String token) {
+    boolean save(SharedPreferences prefs,String token) {
         if (Build.VERSION.SDK_INT < 23) return false;
         try {
             KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
-            generator.init(new KeyGenParameterSpec.Builder(ALIAS,KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+            generator.init(new KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE,generator.generateKey());
             String session = Base64.encodeToString(cipher.doFinal(token.getBytes("UTF-8")),Base64.NO_WRAP);
-            prefs.edit().putString("session",session).putString("iv",Base64.encodeToString(cipher.getIV(),Base64.NO_WRAP)).apply();
+            prefs.edit().putString(data,session).putString(nonce,Base64.encodeToString(cipher.getIV(),Base64.NO_WRAP)).apply();
             return true;
         } catch (Exception e) { clear(prefs); return false; }
     }
-    static String load(SharedPreferences prefs) {
-        if (!prefs.contains("session") || Build.VERSION.SDK_INT<23) return null;
+    String load(SharedPreferences prefs) {
+        if (!prefs.contains(data) || Build.VERSION.SDK_INT<23) return null;
         try {
-            SecretKey key = (SecretKey)vault().getKey(ALIAS,null);
+            SecretKey key = (SecretKey)vault().getKey(alias,null);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE,key,new GCMParameterSpec(128,Base64.decode(prefs.getString("iv",""),Base64.NO_WRAP)));
-            return new String(cipher.doFinal(Base64.decode(prefs.getString("session",""),Base64.NO_WRAP)),"UTF-8");
+            cipher.init(Cipher.DECRYPT_MODE,key,new GCMParameterSpec(128,Base64.decode(prefs.getString(nonce,""),Base64.NO_WRAP)));
+            return new String(cipher.doFinal(Base64.decode(prefs.getString(data,""),Base64.NO_WRAP)),"UTF-8");
         } catch (Exception e) { clear(prefs); return null; }
     }
 }
