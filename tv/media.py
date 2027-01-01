@@ -22,7 +22,16 @@ def install(line):
     if path.endswith(".aar"):
         with zipfile.ZipFile(archive) as package:
             archive = archive.with_suffix(".jar")
-            archive.write_bytes(package.read("classes.jar"))
+            classes = package.read("classes.jar")
+            if "/media3-exoplayer/" in path:
+                # The only reference to the AndroidX UI compatibility library is
+                # the offline notification helper. Stremio handles downloads.
+                with zipfile.ZipFile(io.BytesIO(classes)) as src, zipfile.ZipFile(archive, "w") as dest:
+                    for entry in src.infolist():
+                        if not entry.filename.startswith("androidx/media3/exoplayer/offline/DownloadNotificationHelper"):
+                            dest.writestr(entry, src.read(entry))
+            else:
+                archive.write_bytes(classes)
     return str(archive.absolute())
 
 with ThreadPoolExecutor(max_workers=5) as pool:

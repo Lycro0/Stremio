@@ -86,7 +86,9 @@ final class TVControls extends FrameLayout {
         elapsed.setPadding(0,dp(24),0,0);
         remaining.setPadding(0,dp(24),0,0);
         line.addView(elapsed);
-        bar=new Timeline(app,video,this::reveal);
+        ScrubPreview frame=new ScrubPreview(app,video,prefs.getBoolean("seekImages",false));
+        addView(frame,dp(152),dp(86));
+        bar=new Timeline(app,video,this::reveal,frame);
         LinearLayout.LayoutParams slider=new LinearLayout.LayoutParams(0,dp(53),1);
         slider.setMargins(dp(12),0,dp(12),0);
         line.addView(bar,slider);
@@ -257,6 +259,8 @@ final class TVControls extends FrameLayout {
             reveal();return true;
         }
         if(!down) return false;
+        if(held!=0 && code!=held && code!=KeyEvent.KEYCODE_BACK && code!=KeyEvent.KEYCODE_ENTER
+                && code!=KeyEvent.KEYCODE_DPAD_CENTER) return true;
         boolean visible=getVisibility()==VISIBLE;
         switch(code) {
             case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: if(first) toggle();return true;

@@ -31,6 +31,13 @@ final class Field extends TextView {
         secret=(type & InputType.TYPE_MASK_VARIATION)==(numeric?InputType.TYPE_NUMBER_VARIATION_PASSWORD:InputType.TYPE_TEXT_VARIATION_PASSWORD);
         setTransformationMethod(secret?android.text.method.PasswordTransformationMethod.getInstance():null);
     }
+    @Override public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo info) {
+        super.onInitializeAccessibilityNodeInfo(info);
+        if(secret) {
+            info.setPassword(true);
+            info.setText(getText().length()==0?getHint():"••••");
+        }
+    }
     @Override public void setOnEditorActionListener(OnEditorActionListener listener) { submit=listener; }
     @Override public void setError(CharSequence error) { app.toast(error.toString());requestFocus(); }
     private void enter(String key) {

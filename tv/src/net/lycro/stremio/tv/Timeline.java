@@ -12,11 +12,17 @@ final class Timeline extends View {
     final Scrub scrub=new Scrub();
     private final Runnable wake;
     private int position,total,buffer;
-    Timeline(MainActivity owner,FilmSurface media,Runnable reveal) {
+    private final ScrubPreview thumbnail;
+    private final int[] coords=new int[2];
+    private void point() {
+        getLocationInWindow(coords);
+        thumbnail.point(scrub.value(),coords[0]+x(scrub.value()),coords[1]);
+    }
+    Timeline(MainActivity owner,FilmSurface media,Runnable reveal,ScrubPreview preview) {
         super(owner);
         app=owner;
         video=media;
-        wake=reveal;
+        wake=reveal;thumbnail=preview;
         setFocusable(true);
         setClickable(true);
         setContentDescription("Seek");
@@ -31,11 +37,13 @@ final class Timeline extends View {
     }
     void move(int direction,long now) {
         scrub.move(direction,now,video.getCurrentPosition(),video.getDuration());
+        point();
         setContentDescription("Seek to "+TVPlayback.time(scrub.value()));
         invalidate();
     }
-    void cancel() { scrub.finish();setContentDescription("Seek");invalidate(); }
+    void cancel() { thumbnail.reset();scrub.finish();setContentDescription("Seek");invalidate(); }
     void commit() {
+        thumbnail.reset();
         int target=scrub.finish();
         if(target>=0) {
             android.util.Log.i("StremioTransport","Commit scrub "+target);
@@ -50,7 +58,7 @@ final class Timeline extends View {
         if(action==MotionEvent.ACTION_CANCEL) { cancel();return true; }
         if(action==MotionEvent.ACTION_DOWN) getParent().requestDisallowInterceptTouchEvent(true);
         scrub.point((e.getX()-app.dp(6))/Math.max(1,getWidth()-app.dp(12)),video.getDuration());
-        if(action==MotionEvent.ACTION_UP) performClick();
+        if(action==MotionEvent.ACTION_UP) performClick();else point();
         invalidate();
         return true;
     }

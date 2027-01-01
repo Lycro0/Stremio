@@ -456,6 +456,7 @@ public final class MainActivity extends Activity {
                 preference(body,"autoskip","Auto-skip intros and recaps",false);
                 choose(body,"rate","Default speed",TVControls.RATES,2,"×");
                 choose(body,"step","Seek distance",TVControls.STEPS,1," seconds");
+                preference(body,"seekImages","Preview frames while seeking online",false);
                 choose(body,"hide","Hide controls after",TVControls.DELAYS,1," seconds");
                 choose(body,"filter","GPU upscaling",FilmSurface.FILTERS,0,"");
                 preference(body,"crop","Fill screen",false);
@@ -494,7 +495,7 @@ public final class MainActivity extends Activity {
                 append(body,label("Stremio TV   ·   5.1.0",14,GRAY,false));
                 break;
             case 6:
-                for(String tip:new String[]{"OK    Show controls or use a skip prompt","Left / Right    Seek when controls are hidden","Play / Pause    Toggle playback","Menu    Audio and subtitles or mute a trailer","Back    Return to the previous screen","Press OK on a category, then Right to edit settings."}) {
+                for(String tip:new String[]{"OK    Show controls or use a skip prompt","Left / Right    Seek when controls are hidden","Play / Pause    Toggle playback","Up    Focus the timeline above the controls","Hold Left / Right    Preview faster jumps, release to seek","Menu    Playback tools and sleep timer","Back    Return to the previous screen","Press OK on a category, then Right to edit settings."}) {
                     TextView text=label(tip,16,WHITE,false);
                     text.setPadding(0,dp(10),0,dp(10));
                     append(body,text);
@@ -1689,11 +1690,14 @@ public final class MainActivity extends Activity {
                     label.setOnClickListener(v -> { if(skip!=null) {video.seek(skip.end,true);skip=null;} });
                     FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(WRAP,WRAP,Gravity.END|Gravity.BOTTOM);
                     params.setMargins(0,0,dp(40),dp(132));
+                    label.setVisibility(View.GONE);
+                    label.setFocusable(false);
                     host.addView(label,params);
                     ui.post(new Runnable() {
                         public void run() {
                             if (playing!=video || isDestroyed()) return;
                             int position=video.getCurrentPosition();
+                            TVPlayback.Segment previous=skip;
                             skip=null;
                             for (TVPlayback.Segment part:segments) if (part.contains(position)) {
                                 skip=part;
@@ -1704,8 +1708,10 @@ public final class MainActivity extends Activity {
                                 }
                                 break;
                             }
-                            label.setVisibility(skip==null?View.GONE:View.VISIBLE);
-                            if (skip!=null) label.setText("OK    Skip "+skip.name);
+                            if(previous!=skip || (skip==null && label.getVisibility()==View.VISIBLE)) {
+                                label.setVisibility(skip==null?View.GONE:View.VISIBLE);
+                                if (skip!=null) label.setText("OK    Skip "+skip.name);
+                            }
                             ui.postDelayed(this,350);
                         }
                     });
@@ -1716,7 +1722,7 @@ public final class MainActivity extends Activity {
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         if (!sheets.isEmpty()) return super.dispatchKeyEvent(event);
         int key=event.getKeyCode();
-        if (playing!=null && skip!=null && event.getAction()==KeyEvent.ACTION_DOWN && event.getRepeatCount()==0
+        if (playing!=null && skip!=null && !controls.bar.scrub.active() && event.getAction()==KeyEvent.ACTION_DOWN && event.getRepeatCount()==0
                 && (key==KeyEvent.KEYCODE_DPAD_CENTER || key==KeyEvent.KEYCODE_ENTER)) {
             playing.seek(skip.end,true);
             skip=null;
