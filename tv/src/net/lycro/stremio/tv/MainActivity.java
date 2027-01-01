@@ -472,7 +472,12 @@ public final class MainActivity extends Activity {
             append(row,label("  " + score,14,0xffffd64c,true));
         }
         for (String value : new String[]{date(title),text(title,"runtime"), titles(title,"genres")}) {
-            if (!value.isEmpty()) append(row,label("  " + value,14,GRAY,false));
+            if (!value.isEmpty()) {
+                TextView fact=label("  "+value,14,GRAY,false);
+                fact.setSingleLine(true);
+                fact.setEllipsize(TextUtils.TruncateAt.END);
+                append(row,fact);
+            }
         }
         return row;
     }
@@ -911,6 +916,8 @@ public final class MainActivity extends Activity {
         Collections.shuffle(queue);
         List<JSONObject> available=new ArrayList<>();
         int[] cursor={0};
+        int[] pending={0};
+        Runnable[] load={null};
         Runnable display=() -> {
             if (available.isEmpty()) return;
             JSONObject choice=available.get(cursor[0]);
@@ -923,13 +930,17 @@ public final class MainActivity extends Activity {
         preview.unavailable=() -> {
             if (!available.isEmpty()) available.remove(cursor[0]);
             cursor[0]=0;
-            if (available.isEmpty()) title.setText("No playable clips. Try again later.");
+            if (available.isEmpty()) title.setText(queue.isEmpty() && pending[0]==0?"No playable clips. Try again later.":"Finding trailers…");
             else display.run();
+            if (load[0]!=null) load[0].run();
         };
         append(row,action("‹  Previous",() -> {
             if (!available.isEmpty()) { cursor[0]=(cursor[0]+available.size()-1)%available.size(); display.run(); }
         }));
         append(row,next);
+        append(row,action("−10s",() -> preview.seek(-10000)));
+        append(row,action("Play / Pause",preview::togglePause));
+        append(row,action("+10s",() -> preview.seek(10000)));
         append(row,sound(preview));
         append(row,action("Details",() -> { if (!available.isEmpty()) details(available.get(cursor[0])); }));
         show(screen,true);
@@ -938,21 +949,25 @@ public final class MainActivity extends Activity {
         Runnable fill=new Runnable() {
             public void run() {
                 if (!screen.isAttachedToWindow() || queue.isEmpty() || available.size()>=14 || io.isShutdown()) return;
+                if (pending[0]>=2) return;
+                pending[0]++;
                 JSONObject choice=queue.remove(0);
                 io.execute(() -> {
                     boolean usable=false;
                     try { usable=!review(choice).trailer.isEmpty(); } catch (Exception ignored) {}
                     boolean ok=usable;
                     ui.post(() -> {
+                        pending[0]--;
                         if (!screen.isAttachedToWindow()) return;
                         if (ok) { available.add(choice); if (available.size()==1) display.run(); }
-                        if (queue.isEmpty() && available.isEmpty()) title.setText("No playable clips.");
+                        if (queue.isEmpty() && pending[0]==0 && available.isEmpty()) title.setText("No playable clips.");
                         run();
                     });
                 });
             }
         };
         if (queue.size()>36) queue.subList(36,queue.size()).clear();
+        load[0]=fill;
         fill.run();
         fill.run();
     }

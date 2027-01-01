@@ -27,6 +27,21 @@ final class PreviewBox extends FrameLayout implements TextureView.SurfaceTexture
     private Surface surface;
     private long selected;
     private boolean eligible, prepared, started, failed;
+    private long opening;
+    private boolean paused;
+
+    void togglePause() {
+        if (!started || decoder==null) return;
+        try {
+            if (paused) decoder.start(); else decoder.pause();
+            paused=!paused;
+        } catch (RuntimeException ignored) {}
+    }
+    void seek(int delta) {
+        if (!started || decoder==null) return;
+        try { decoder.seekTo(Math.max(0,Math.min(decoder.getDuration()-500,decoder.getCurrentPosition()+delta))); }
+        catch (RuntimeException ignored) {}
+    }
     private Review info;
     private int generation;
     Runnable firstFrame, unavailable;
@@ -71,7 +86,7 @@ final class PreviewBox extends FrameLayout implements TextureView.SurfaceTexture
     private void stop() {
         texture.setAlpha(0);
         texture.setVisibility(VISIBLE);
-        prepared=started=false;
+        prepared=started=paused=false;
         if (decoder!=null) {
             decoder.release();
             decoder=null;
@@ -96,7 +111,12 @@ final class PreviewBox extends FrameLayout implements TextureView.SurfaceTexture
         if (!isAttachedToWindow()) return;
         postDelayed(poll,200);
         if (!eligible || failed || info==null || info.trailer.isEmpty() || !texture.isAvailable()) return;
+        if (decoder!=null && texture.getAlpha()==0 && SystemClock.uptimeMillis()-opening>16000) {
+            error();
+            return;
+        }
         if (decoder==null) {
+            opening=SystemClock.uptimeMillis();
             try {
                 MediaPlayer player=new MediaPlayer();
                 decoder=player;
@@ -104,7 +124,11 @@ final class PreviewBox extends FrameLayout implements TextureView.SurfaceTexture
                 player.setSurface(surface);
                 player.setVolume(0,0);
                 player.setLooping(!clip || prefs.getBoolean("loop",true));
-                player.setOnErrorListener((mp,what,extra) -> { if (mp==decoder) error(); return true; });
+                player.setOnErrorListener((mp,what,extra) -> { if (mp==decoder) {
+                    android.util.Log.w("StremioPreview","Player failed "+what+"/"+extra);
+                    error();
+                }
+                return true; });
                 player.setOnCompletionListener(mp -> { if (mp==decoder) error(); });
                 player.setOnVideoSizeChangedListener((mp,w,h) -> {
                     if (mp!=decoder || h<=0 || w<=0 || getHeight()==0) return;
@@ -116,6 +140,7 @@ final class PreviewBox extends FrameLayout implements TextureView.SurfaceTexture
                 player.setOnPreparedListener(mp -> { if (mp==decoder) { prepared=true; refresh(); } });
                 player.setOnInfoListener((mp,what,extra) -> {
                     if (mp==decoder && what==MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                        android.util.Log.i("StremioPreview",clip?"Clip frame rendered":"Banner frame rendered");
                         texture.setAlpha(1);
                         if (firstFrame!=null) firstFrame.run();
                     }

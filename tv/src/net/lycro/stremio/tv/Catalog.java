@@ -100,13 +100,62 @@ final class Catalog {
     }
 
     // Same title, kind, year and publisher checks used by the desktop trailer index.
+    // Android's native player probes the URL suffix before following redirects.
+    // Give it one compatible muxed HLS playlist, not a redirector or a set of
+    // alternate audio/subtitle tracks that small devices cannot always probe.
+    static String playlist(URI base,String manifest) {
+        String host=base.getHost();
+        if (!"https".equals(base.getScheme()) || host==null || base.getUserInfo()!=null ||
+                !(host.endsWith(".akamaized.net") || host.endsWith(".fandango.com"))) return "";
+        String[] lines=manifest.split("\\r?\\n");
+        Pattern size=Pattern.compile("RESOLUTION=[0-9]+x([0-9]{2,4})");
+        String best="";
+        int distance=Integer.MAX_VALUE;
+        for (int i=0;i+1<lines.length;i++) {
+            String line=lines[i];
+            if (!line.startsWith("#EXT-X-STREAM-INF:") || line.contains("AUDIO=") || !line.contains("avc1")) continue;
+            Matcher m=size.matcher(line);
+            if (!m.find()) continue;
+            int diff=Math.abs(540-Integer.parseInt(m.group(1)));
+            URI media=base.resolve(lines[i+1].trim());
+            if (diff<distance && "https".equals(media.getScheme()) && base.getRawAuthority().equals(media.getRawAuthority())
+                    && media.getPath().endsWith(".m3u8")) {
+                best=media.toString();
+                distance=diff;
+            }
+        }
+        return best;
+    }
+    static String resolve(String url) {
+        if (!url.startsWith("https://link.theplatform.com/s/NGweTC/media/")) return "";
+        try {
+            HttpsURLConnection c=(HttpsURLConnection)URI.create(url).toURL().openConnection();
+            c.setConnectTimeout(4000);
+            c.setReadTimeout(5000);
+            try {
+                if (c.getResponseCode()!=200) return "";
+                try (InputStream in=c.getInputStream()) {
+                    ByteArrayOutputStream data=new ByteArrayOutputStream();
+                    byte[] buf=new byte[8192];
+                    for(int n;(n=in.read(buf))!=-1;) {
+                        if (data.size()+n>65536) return "";
+                        data.write(buf,0,n);
+                    }
+                    return playlist(c.getURL().toURI(),data.toString("UTF-8"));
+                }
+            } finally { c.disconnect(); }
+        } catch (Exception ignored) { return ""; }
+    }
+
     static final class Review {
         String page="", trailer="", critics="", audience="";
     }
-    private static final android.util.LruCache<String,Review> cache = new android.util.LruCache<>(80);
+    private static final class Reviews {
+        static final android.util.LruCache<String,Review> cache = new android.util.LruCache<>(80);
+    }
     static Review review(JSONObject meta) throws Exception {
         String key = meta.optString("type")+"/"+meta.optString("id");
-        Review hit = cache.get(key);
+        Review hit = Reviews.cache.get(key);
         if (hit!=null) return hit;
         Review result = new Review();
         String name = slug(meta.optString("name"));
@@ -161,8 +210,8 @@ final class Catalog {
                 }
             }
             if (id.matches("[A-Za-z0-9_-]{6,24}"))
-                result.trailer="https://link.theplatform.com/s/NGweTC/media/"+id+"?formats=M3U+none";
-            cache.put(key,result);
+                result.trailer=resolve("https://link.theplatform.com/s/NGweTC/media/"+id+"?formats=M3U+none");
+            Reviews.cache.put(key,result);
             return result;
         }
         return result;

@@ -65,8 +65,14 @@ adb shell am force-stop "$device"
 adb shell am start -W -n "$device/.MainActivity"
 sleep 4
 key DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_CENTER
-sleep 8
+for attempt in $(seq 1 25); do
+  adb logcat -d -s StremioPreview:I > smoke/frames.log
+  if grep -q 'Clip frame rendered' smoke/frames.log; then break; fi
+  sleep 2
+done
 capture clips "Previous"
+cat smoke/frames.log
+grep -q 'Clip frame rendered' smoke/frames.log
 key BACK DPAD_RIGHT DPAD_CENTER
 capture account "Stremio account"
 adb shell am force-stop "$device"

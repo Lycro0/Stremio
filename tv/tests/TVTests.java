@@ -46,6 +46,12 @@ public final class TVTests {
         check(Updates.select(release.put("draft",true),"5.0.0")==null);
         release.put("draft",false).getJSONArray("assets").getJSONObject(0).put("digest","wrong");
         try { Updates.select(release,"5.0.0"); check(false); } catch (IOException expected) { check(true); }
+        java.net.URI base=java.net.URI.create("https://example.akamaized.net/v/master.m3u8");
+        String playlists="#EXT-X-STREAM-INF:RESOLUTION=1920x1080,CODECS=avc1\nlarge.m3u8\n#EXT-X-STREAM-INF:RESOLUTION=960x540,CODECS=avc1\nsmall.m3u8\n";
+        check(Catalog.playlist(base,playlists).endsWith("/v/small.m3u8"));
+        check(Catalog.playlist(base,playlists.replace("small.m3u8","https://example.org/bad.m3u8")).endsWith("/v/large.m3u8"));
+        check(Catalog.playlist(base,playlists.replace("avc1","hevc")).isEmpty());
+        check(Catalog.playlist(base,playlists.replace("CODECS","AUDIO")).isEmpty());
         Random random=new Random(50001);
         for(int i=0;i<50;i++) {
             int season=random.nextInt(20), episode=random.nextInt(1000);
