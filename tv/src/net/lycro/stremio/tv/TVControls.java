@@ -283,6 +283,7 @@ final class TVControls extends FrameLayout {
             case KeyEvent.KEYCODE_DPAD_DOWN: case KeyEvent.KEYCODE_DPAD_UP:
                 reveal();
                 if(held!=0) return true;
+                if(!visible && code==KeyEvent.KEYCODE_DPAD_DOWN) return true;
                 if(bar.isFocused()) {
                     if(code==KeyEvent.KEYCODE_DPAD_DOWN) {
                         if(remembered==null || !remembered.requestFocus()) pause.requestFocus();

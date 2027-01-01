@@ -41,14 +41,22 @@ final class ScrubPreview extends ImageView {
         busy=true;
         app.io.execute(() -> {
             Bitmap frame=null;
-            MediaMetadataRetriever reader=new MediaMetadataRetriever();
+            MediaMetadataRetriever reader=null;
             try {
+                reader=new MediaMetadataRetriever();
                 if("file".equals(video.uri.getScheme())) reader.setDataSource(video.uri.getPath());
                 else reader.setDataSource(video.uri.toString(),new HashMap<String,String>());
                 frame=reader.getScaledFrameAtTime(ms*1000L,MediaMetadataRetriever.OPTION_CLOSEST_SYNC,304,171);
             } catch(Exception unsupported) {
                 // The clock is still available on non-indexed streams.
-            } finally { try { reader.release(); } catch(Exception ignored) {} }
+            } finally {
+                try {
+                    if(reader!=null) {
+                        if(Build.VERSION.SDK_INT>=29) reader.close();
+                        else reader.release();
+                    }
+                } catch(Exception ignored) {}
+            }
             Bitmap image=frame;
             app.runOnUiThread(() -> {
                 busy=false;

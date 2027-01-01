@@ -46,9 +46,7 @@ final class TVTheme {
             dots.addView(mark,p);
         }
     }
-    static void poster(MainActivity app,LinearLayout card,ImageView poster) {
-        poster.setBackground(rounded(app,CARD,5,false));
-        poster.setClipToOutline(true);
+    static void poster(MainActivity app,LinearLayout card) {
         card.setOnFocusChangeListener((v,f) -> {
             v.setBackground(f?rounded(app,0x45e50914,8,true):null);
             v.animate().scaleX(f?1.035f:1).scaleY(f?1.035f:1).setDuration(105).start();

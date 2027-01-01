@@ -107,7 +107,7 @@ final class PlayerTools {
             }
             app.toast("No SDR variant. Choose another stream.");
         });
-        m.add("Switch stream",app::onBackPressed);
+        if(!controls.trailer && Catalog.https(video.uri.toString())) m.add("Switch stream",app::changeSource);
         m.show("Picture and quality");
     }
     void fullscreen() {
@@ -202,7 +202,7 @@ final class PlayerTools {
         String url=video.uri.toString();
         if(Catalog.https(url)) {
             if(!controls.trailer) {
-                m.add("Switch stream",app::onBackPressed);
+                m.add("Switch stream",app::changeSource);
                 m.add("Save video",() -> app.downloadVideo(url));
                 m.add("Save subtitles",controls.tracks::save);
                 if(app.hash.matches("[a-fA-F0-9]{40}")) m.add("Copy magnet",() -> copy("magnet:?xt=urn:btih:"+app.hash));

@@ -69,7 +69,7 @@ public final class MainActivity extends Activity {
     private List<JSONObject> catalog=new ArrayList<>();
     private String currentVideo;
     JSONObject currentTitle;
-    private final Map<String,String> nextVideos=new HashMap<>();
+    private final Map<String,String> nextVideos=new HashMap<>(),episodeParents=new HashMap<>();
 
     private void account() {
         LinearLayout body=page("Stremio account");
@@ -137,7 +137,8 @@ public final class MainActivity extends Activity {
         metadata.clear();
         originalLanguages.clear();
         featured.clear();served.clear();
-        nextVideos.clear();
+        choices=Collections.emptyList();resumeKey="";
+        nextVideos.clear();episodeParents.clear();
         cache.evictAll();
         SessionStore.ACCOUNT.clear(prefs);
         SessionStore.MDB.clear(prefs);
@@ -668,7 +669,7 @@ public final class MainActivity extends Activity {
         nav.getChildAt(0).requestFocus();
         return body;
     }
-    private void artwork(ImageView target, String url, int width) {
+    void artwork(ImageView target, String url, int width) {
         String key = width + ":" + url;
         target.setTag(key);
         Bitmap available = cache.get(key);
@@ -973,6 +974,11 @@ public final class MainActivity extends Activity {
             });
         }
     }
+    private float progressFraction(JSONObject state) {
+        if(state==null) return 0;
+        int duration=state.optInt("duration"),offset=state.optInt("timeOffset");
+        return offset>0 && duration>offset?(float)offset/duration:0;
+    }
     private void posters(LinearLayout body, JSONArray list) {
         if (list.length() == 0) { append(body,label("No titles found.",15,GRAY,false)); return; }
         LinearLayout row = stack(true);
@@ -988,9 +994,8 @@ public final class MainActivity extends Activity {
             card.setPadding(dp(5),dp(5),dp(5),dp(5));
             card.setFocusable(true);
             card.setOnClickListener(v -> details(title));
-            ImageView poster = new ImageView(this);
-            poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            TVTheme.poster(this,card,poster);
+            ImageView poster=new TileArtwork(this,null,progressFraction(progress(library.get(Account.id(title)))));
+            TVTheme.poster(this,card);
             card.addView(poster,dp(105),dp(157));
             urls.add(text(title,"poster"));
             TextView name = label(" "+title.optString("name"),12,WHITE,true);
@@ -1503,6 +1508,7 @@ public final class MainActivity extends Activity {
             if (season < 0 || number < 0) continue;
             if (!seasons.containsKey(season)) seasons.put(season,new TreeMap<>());
             seasons.get(season).put(number,ep);
+            episodeParents.put(text(ep,"id"),Account.id(meta));
         }
         if (seasons.isEmpty()) { append(body,label("No episodes listed.",16,GRAY,false)); return; }
         String previous=null;
@@ -1564,19 +1570,45 @@ public final class MainActivity extends Activity {
             JSONObject episode = entries.get(i);
             String name = "S"+episode.optInt("season")+" E"+episode.optInt("episode",episode.optInt("number"))+"    "+
                 episode.optString("title",episode.optString("name","Episode"));
-            TextView ep = action(name+"      "+date(episode),() -> streams("series",episode.optString("id"),name));
-            if (!prefs.getBoolean("spoilers",false)) {
-                String overview=text(episode,"overview");
-                if (!overview.isEmpty()) {
-                    ep.setText(name+"     "+date(episode)+"\n"+overview);
-                    ep.setMaxLines(3);
-                    ep.setEllipsize(TextUtils.TruncateAt.END);
-                    ep.setTypeface(Typeface.DEFAULT);
-                    ep.setTextSize(14);
-                }
+            String id=episode.optString("id");
+            boolean hide=prefs.getBoolean("spoilers",false);
+            LinearLayout tile=stack(true);
+            tile.setFocusable(true);
+            tile.setOnClickListener(v -> streams("series",id,name));
+            tile.setBackground(TVTheme.rounded(this,TVTheme.SURFACE,8,false));
+            tile.setOnFocusChangeListener((v,f) -> v.setBackground(TVTheme.rounded(this,f?0xff321419:TVTheme.SURFACE,8,f)));
+            tile.setPadding(dp(9),dp(9),dp(14),dp(9));
+            String thumbnail=text(episode,"thumbnail");
+            JSONObject state=progress(library.get(episodeParents.get(id)));
+            float fraction=state!=null && id.equals(state.optString("video_id"))?progressFraction(state):0;
+            if(!hide && https(thumbnail)) tile.addView(new TileArtwork(this,thumbnail,fraction),dp(148),dp(83));
+            LinearLayout lines=stack(false);
+            lines.setPadding(dp(12),0,0,0);
+            LinearLayout heading=stack(true);
+            TextView caption=label(name,15,WHITE,true);
+            caption.setMaxLines(2);
+            caption.setEllipsize(TextUtils.TruncateAt.END);
+            heading.addView(caption,new LinearLayout.LayoutParams(0,WRAP,1));
+            heading.addView(label(date(episode),13,GRAY,false));
+            lines.addView(heading);
+            String overview=text(episode,"overview");
+            if(!hide && !overview.isEmpty()) {
+                TextView summary=label(overview,14,GRAY,false);
+                summary.setMaxLines(3);
+                summary.setEllipsize(TextUtils.TruncateAt.END);
+                summary.setPadding(0,dp(4),0,0);
+                lines.addView(summary);
             }
-            ep.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-            append(list,ep);
+            tile.addView(lines,new LinearLayout.LayoutParams(0,WRAP,1));
+            TextView mark=label("",13,WHITE,true);
+            tile.addView(mark);
+            tile.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                public void onViewAttachedToWindow(View v) {
+                    mark.setText(prefs.getBoolean("seen/"+id,false)?"   ✓  Watched":"");
+                }
+                public void onViewDetachedFromWindow(View v) {}
+            });
+            append(list,tile);
         }
         if (entries.size() > start + 30) append(list,action("More episodes",() -> {
             int index = list.getChildCount()-1;
@@ -1586,7 +1618,46 @@ public final class MainActivity extends Activity {
         }));
     }
 
+    private static final class StreamChoice {
+        final String title;
+        final JSONObject entry;
+        StreamChoice(String title,JSONObject entry) { this.title=title;this.entry=entry; }
+    }
+    private List<StreamChoice> choices=Collections.emptyList();
+    private String resumeKey="";
+    private int retainedPosition;
+    void changeSource() {
+        if(playing==null || positionKey==null || choices.isEmpty()) { onBackPressed();return; }
+        TrackPanel.Menu menu=controls.tracks.new Menu();
+        for(StreamChoice choice:choices) {
+            JSONObject item=choice.entry;
+            String link=item.optString("url");
+            boolean current=link.equals(playing.uri.toString());
+            menu.add((current?"✓   ":"")+choice.title,() -> {
+                if(current) return;
+                int at=playing.getCurrentPosition();
+                boolean start=playing.engine.getPlayWhenReady();
+                String key=positionKey;
+                int sleep=controls.sleepEpisodes;
+                long deadline=controls.sleepAt;
+                positionKey=null;
+                onBackPressed();
+                resumeAt=at;
+                inline=item.optJSONArray("subtitles");
+                hash=item.optString("infoHash");
+                play(link,key);
+                if(controls!=null) {
+                    controls.sleepEpisodes=sleep;
+                    controls.sleepAt=deadline;
+                    if(!start) playing.pause();
+                }
+            });
+        }
+        menu.add("Return to sources",this::onBackPressed);
+        menu.show("Switch stream");
+    }
     private void streams(String type, String id, String name) {
+        List<StreamChoice> offered=new ArrayList<>();
         LinkedHashMap<String,String> sources=new LinkedHashMap<>();
         String resource="stream/"+type+"/"+Uri.encode(id,":");
         if (token!=null) {
@@ -1614,7 +1685,7 @@ public final class MainActivity extends Activity {
             return;
         }
         String key="position/"+type+"/"+id;
-        String parent=metadata.containsKey(id)?id:id.split(":")[0];
+        String parent=episodeParents.containsKey(id)?episodeParents.get(id):metadata.containsKey(id)?id:id.split(":")[0];
         JSONObject state=progress(library.get(parent));
         int resume=token==null ? prefs.getInt(key,0) :
                 state!=null && id.equals(state.optString("video_id",parent)) ? state.optInt("timeOffset") : 0;
@@ -1635,13 +1706,13 @@ public final class MainActivity extends Activity {
                 JSONArray options=data.getJSONArray("streams");
                 int matches=0;
                 for (JSONObject source:Browsing.ranked(options,prefs.getBoolean("smart",true))) {
-                    if (matches>=60) break;
                     if (!https(text(source,"url"))) continue;
                     String url=source.optString("url");
                     String description=source.optString("title",source.optString("description",""));
                     String caption=source.optString("name","Stream")+"   "+description;
                     if (caption.contains("://")) caption="Stream "+(matches+1);
                     if (caption.length()>160) caption=caption.substring(0,160);
+                    offered.add(new StreamChoice(provider.getValue()+"    ·    "+caption,source));
                     LinearLayout streamRow=stack(true);
                     TextView title=action(caption,() -> {
                         if (prefs.getBoolean("external",false)) {
@@ -1655,7 +1726,10 @@ public final class MainActivity extends Activity {
                         currentVideo=id;
                         inline=source.optJSONArray("subtitles");
                         hash=source.optString("infoHash");
-                        resumeAt=restart[0]?0:resume;
+                        choices=offered;
+                        resumeAt=restart[0]?0:key.equals(resumeKey)?retainedPosition:resume;
+                        restart[0]=false;
+                        resumeKey="";
                         play(url,key);
                     });
                     title.setMaxLines(4);
@@ -2020,6 +2094,7 @@ public final class MainActivity extends Activity {
                 if(state!=androidx.media3.common.Player.STATE_ENDED) return;
                 while(!sheets.isEmpty()) sheets.getLast().dismiss();
                 if(positionKey!=null) {
+                    resumeKey="";
                     prefs.edit().putBoolean("seen/"+currentVideo,true).apply();
                     if(offline || token==null) prefs.edit().remove(positionKey).apply();
                     else if(currentTitle!=null) put(currentTitle,null,currentVideo,0,video.getDuration(),null);
@@ -2047,6 +2122,7 @@ public final class MainActivity extends Activity {
                 new Sheet.Builder(MainActivity.this).setTitle("Playback unavailable")
                     .setMessage("Try this stream again or choose another source.")
                     .setPositiveButton("Retry",(d,i) -> { video.engine.prepare();video.start(); })
+                    .setNeutralButton(key==null || offline?null:"Sources",(d,i) -> changeSource())
                     .setNegativeButton("Back",(d,i) -> onBackPressed()).show();
             }
         });
@@ -2058,6 +2134,10 @@ public final class MainActivity extends Activity {
     private void remember() {
         if (playing == null || positionKey == null) return;
         int milliseconds = playing.getCurrentPosition();
+        if(milliseconds>0 && playing.getDuration()>milliseconds && !positionKey.startsWith("offline/")) {
+            resumeKey=positionKey;
+            retainedPosition=milliseconds;
+        }
         if (token!=null && !positionKey.startsWith("offline/")) {
             if (currentTitle!=null && milliseconds>0 && playing.getDuration()>milliseconds)
                 put(currentTitle,null,currentVideo,milliseconds,playing.getDuration(),null);
