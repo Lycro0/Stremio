@@ -101,11 +101,12 @@ export component ClipsPage inherits Rectangle {
         }
     }
 
+    private property <bool> at-end: root.section-index + 1 >= root.sections.length
+        && root.clip-index + 1 >= root.items.length;
     function next-row(reverse: bool) {
-        if (root.sections.length > 0) {
-            root.row-cursor = reverse
-                ? (root.section-index == 0 ? root.sections.length - 1 : root.section-index - 1)
-                : (root.section-index + 1 >= root.sections.length ? 0 : root.section-index + 1);
+        let target = root.section-index + (reverse ? -1 : 1);
+        if (target >= 0 && target < root.sections.length) {
+            root.row-cursor = target;
             root.cursor = reverse ? -1 : 0;
         }
     }
@@ -294,13 +295,15 @@ export component ClipsPage inherits Rectangle {
         }
         PillButton {
             label: @tr("Previous");
+            enabled: root.clip-index > 0 || root.section-index > 0;
             unit: root.unit;
             height: 2.8 * root.unit;
             surface-color: #262626df;
             clicked => { root.advance(true); }
         }
         PillButton {
-            label: @tr("Next");
+            label: root.at-end ? @tr("End") : @tr("Next");
+            enabled: !root.at-end;
             unit: root.unit;
             height: 2.8 * root.unit;
             surface-color: #262626df;

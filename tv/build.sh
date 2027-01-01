@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Android platform 35 and Build Tools 35.0.0. No Gradle, native ABI or Play Services dependency.
+# Android platform 35 and Build Tools 35.1.0. No Gradle, native ABI or Play Services dependency.
 set -euo pipefail
 cd "$(dirname "$0")"
-tools=${BUILD_TOOLS:-"$ANDROID_HOME/build-tools/35.0.0"}
+tools=${BUILD_TOOLS:-"$ANDROID_HOME/build-tools/35.1.0"}
 android=${ANDROID_JAR:-"$ANDROID_HOME/platforms/android-35/android.jar"}
 out="$PWD/build"
 mkdir -p "$out"
@@ -35,7 +35,7 @@ java -jar "$compiler" -1.8 -encoding UTF-8 -g:none -classpath "$android" -d "$tm
   "$tools/zipalign" -f 4 base.apk "$out/tv-unsigned.apk"
 )
 if [[ -n "${TV_KEYSTORE:-}" ]]; then
-  apk="$out/Stremio-TV-5.0.0.apk"
+  apk="$out/Stremio-TV-5.1.0.apk"
   java -jar "$tools/lib/apksigner.jar" sign --ks "$TV_KEYSTORE" --ks-pass "file:$TV_PASSWORD_FILE" --out "$apk" "$out/tv-unsigned.apk"
   java -jar "$tools/lib/apksigner.jar" verify --verbose --print-certs "$apk"
   "$tools/aapt2" dump badging "$apk"

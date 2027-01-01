@@ -307,7 +307,7 @@ impl PreviewPlayer {
     }
 
     fn handle_frame(&self, frame: PreviewFrame) {
-        let Some(projection) = self.update_if_current(frame.generation, |state| {
+        let Some(_) = self.update_if_current(frame.generation, |state| {
             state.loading = false;
             state.has_frame = true;
         }) else {
@@ -316,9 +316,10 @@ impl PreviewPlayer {
         let ui = self.ui.clone();
         let state = self.state.clone();
         let _ = slint::invoke_from_event_loop(move || {
-            if lock_state(&state).generation != frame.generation {
+            let current = lock_state(&state).projection_if_current(frame.generation);
+            let Some(projection) = current.filter(|p| p.has_frame) else {
                 return;
-            }
+            };
             let Some(ui) = ui.upgrade() else {
                 return;
             };
@@ -328,7 +329,7 @@ impl PreviewPlayer {
                 frame.height,
             );
             if ui.get_clips_selected() {
-                let progress = if frame.duration > 0.0 {
+                let progress = if frame.duration.is_finite() && frame.duration > 0.0 && frame.position.is_finite() {
                     frame.position / frame.duration
                 } else {
                     0.0
@@ -370,13 +371,15 @@ impl PreviewPlayer {
         let ui = self.ui.clone();
         let state = self.state.clone();
         let _ = slint::invoke_from_event_loop(move || {
-            if lock_state(&state).generation != projection.generation {
+            let current = lock_state(&state).projection_if_current(projection.generation);
+            let Some(projection) = current else {
                 return;
-            }
+            };
             let Some(ui) = ui.upgrade() else {
                 return;
             };
-            if clear_image {
+            if clear_image && !projection.has_frame {
+                ui.set_clip_fraction(0.0);
                 ui.set_hover_preview_frame(slint::Image::default());
             }
             apply_projection(&ui, &projection);
@@ -430,6 +433,12 @@ impl PreviewState {
                 self.volume = self.last_volume;
             }
         }
+    }
+
+    // Audio, stop and decoder events can overtake a queued render callback.
+    // Keep stop projections valid even though the active id has been cleared.
+    fn projection_if_current(&self, generation: u64) -> Option<UiProjection> {
+        (generation == self.generation).then(|| self.projection())
     }
 
     fn projection(&self) -> UiProjection {
@@ -514,6 +523,19 @@ mod tests {
         state.generation = 4;
         state.active_id = Some("tt0000001".to_owned());
         state
+    }
+
+    #[test]
+    fn queued_callback_uses_latest_audio_and_frame_state() {
+        let mut state = state_with_session();
+        let queued = state.projection();
+        state.muted = !queued.muted;
+        state.has_frame = true;
+        let fresh = state.projection_if_current(queued.generation).unwrap();
+        assert_ne!(fresh.muted, queued.muted);
+        assert!(fresh.has_frame);
+        state.generation += 1;
+        assert!(state.projection_if_current(queued.generation).is_none());
     }
 
     #[test]

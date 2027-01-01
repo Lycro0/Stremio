@@ -409,7 +409,7 @@ public final class MainActivity extends Activity {
                 append(body,action("Clear artwork cache",() -> { cache.evictAll(); toast("Artwork cache cleared"); }));
                 preference(body,"updates","Automatically check for updates",true);
                 append(body,action("Check for updates",() -> checkUpdates(true)));
-                append(body,label("Stremio TV   ·   5.0.0",14,GRAY,false));
+                append(body,label("Stremio TV   ·   5.1.0",14,GRAY,false));
                 break;
             case 6:
                 for(String tip:new String[]{"OK    Show controls or use a skip prompt","Left / Right    Seek when controls are hidden","Play / Pause    Toggle playback","Menu    Audio and subtitles or mute a trailer","Back    Return to the previous screen","Press OK on a category, then Right to edit settings."}) {
