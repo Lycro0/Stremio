@@ -27,7 +27,7 @@ Streaming depends on the provider returning a direct HTTPS URL the player can op
 
 Home and title pages keep artwork on screen for five seconds while preparing an available trailer. Clips starts immediately when ready. Mute is shared across those screens. The featured row offers previous and next controls, and the details page keeps a video area above the episode list. Open Settings to control playback, skip markers, catalog rows, spoiler hiding and search history.
 
-When enabled, trailer and rating lookup sends the title and year to Rotten Tomatoes. Fandango provides trailers. Extra details use Cinemeta Live, TMDB artwork and [TVmaze](https://www.tvmaze.com/api) under CC BY-SA. TheIntroDB receives the IMDb ID, episode information and duration for skip prompts. The app sends your account token only to Stremio. Stream add-ons receive the selected media ID and their own configuration.
+When enabled, trailer and rating lookup sends the title and year to Rotten Tomatoes. Fandango provides trailers. Add-on scores and TMDB community ratings can appear alongside IMDb. In **Settings → Connect ratings services**, you can save personal MDBList and OMDb keys on Android 6 or later. Each connected service receives its own key and the IMDb ID on opening Details. Remove the keys there or sign out. Extra details use Cinemeta Live, TMDB artwork and [TVmaze](https://www.tvmaze.com/api) under CC BY-SA. TheIntroDB receives the IMDb ID, episode information and duration for skip prompts. The app sends your account token only to Stremio. Stream add-ons receive the selected media ID and their own configuration.
 
 ## Updates
 

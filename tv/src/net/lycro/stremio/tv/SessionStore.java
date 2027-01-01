@@ -16,6 +16,8 @@ final class SessionStore {
     private final String alias, data, nonce;
     static final SessionStore ACCOUNT=new SessionStore("session","iv");
     static final SessionStore SOURCE=new SessionStore("source","source-iv");
+    static final SessionStore MDB=new SessionStore("mdb","mdb-iv");
+    static final SessionStore OMDB=new SessionStore("omdb","omdb-iv");
     private SessionStore(String name,String iv) {
         alias="stremio.tv."+name;
         data=name;

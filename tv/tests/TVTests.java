@@ -68,6 +68,19 @@ public final class TVTests {
             JSONObject state=Account.mutation(series,original,null,video,offset,90000,"2027").getJSONObject("state");
             check(state.getString("video_id").equals(video) && state.getInt("timeOffset")==offset && state.getString("watched").equals("keep"));
         }
+        JSONObject scores=new JSONObject("{type:'show',ids:{imdb:'tt123'},ratings:[{source:'trakt',value:8,score:80},{source:'letterboxd',value:3.7,score:74},{source:'metacritic',value:65}]}");
+        check(TitleScores.parse(scores,"tt124","series","mdb").isEmpty());
+        check(TitleScores.parse(scores,"tt123","movie","mdb").isEmpty());
+        check(TitleScores.parse(scores,"tt123","series","mdb").get("trakt").equals("80%"));
+        check(TitleScores.parse(scores,"tt123","series","mdb").get("letterboxd").equals("74%"));
+        check(TitleScores.parse(scores,"tt123","series","mdb").get("metacritic").equals("65/100"));
+        JSONObject omdb=new JSONObject("{Type:'movie',Response:'True',imdbID:'tt123',Metascore:'94'}");
+        check(TitleScores.parse(omdb,"tt123","movie","omdb").get("metacritic").equals("94/100"));
+        check(TitleScores.parse(omdb,"tt123","series","omdb").isEmpty());
+        check(TitleScores.parse(omdb.put("Response","False"),"tt123","movie","omdb").isEmpty());
+        check(TitleScores.tmdb("data-percent=\"93.4\"").equals("93%"));
+        check(TitleScores.tmdb("data-percent=\"105\"").isEmpty());
+        check(TitleScores.parse(new JSONObject("{type:'series',id:'tt123',ratings:{trakt:'11/10',letterboxd:'3.7',bad:80}}"),"tt123","series","addon").size()==1);
         AccountFlow.run();
         JSONObject ep=new JSONObject("{season:2,episode:3,title:'The Return',released:'2026-12-09'}");
         for (String q:new String[]{"3","E03","S02E03","s2 e3","return","2026-12"}) check(Browsing.matchesEpisode(ep,q));

@@ -25,8 +25,13 @@ final class Catalog {
     }
 
     private static byte[] read(String address, int limit) throws IOException {
+        return read(address,limit,true);
+    }
+    private static byte[] read(String address,int limit,boolean follow) throws IOException {
         if (!https(address)) throw new IOException("HTTPS required");
         HttpsURLConnection c = (HttpsURLConnection)URI.create(address).toURL().openConnection();
+        c.setInstanceFollowRedirects(follow);
+        c.setUseCaches(false);
         c.setConnectTimeout(6500);
         c.setReadTimeout(8500);
         try {
@@ -43,6 +48,10 @@ final class Catalog {
                 return bytes.toByteArray();
             }
         } finally { c.disconnect(); }
+    }
+
+    static String ratingResponse(String url) throws Exception {
+        return new String(read(url,1000000,false),"UTF-8");
     }
 
     static JSONObject json(String url) throws Exception {

@@ -130,6 +130,8 @@ public final class MainActivity extends Activity {
         nextVideos.clear();
         cache.evictAll();
         SessionStore.ACCOUNT.clear(prefs);
+        SessionStore.MDB.clear(prefs);
+        SessionStore.OMDB.clear(prefs);
         if (revoke && previous!=null) accountIO.execute(() -> Account.logout(previous));
         showHome();
     }
@@ -282,6 +284,8 @@ public final class MainActivity extends Activity {
         preference(body,"autoskip","Auto-skip intros and recaps",false);
         preference(body,"original","Prefer original audio",true);
         preference(body,"metadata","TVmaze ratings and cast portraits",true);
+        preference(body,"tmdb","TMDB audience scores",true);
+        append(body,action("Connect ratings services",this::ratingKeys));
         preference(body,"smart","Prefer cached and high resolution streams",true);
         preference(body,"external","Use external player for streams",false);
         preference(body,"history","Remember searches",false);
@@ -974,7 +978,8 @@ public final class MainActivity extends Activity {
                 if (!result.critics.isEmpty()) score(scores,result.critics,result.page,Integer.parseInt(result.critics.replace("%",""))>=60?R.drawable.critics:R.drawable.negative);
                 if (!result.audience.isEmpty()) score(scores,result.audience,result.page,Integer.parseInt(result.audience.replace("%",""))>=60?R.drawable.audience:R.drawable.low_audience);
             });
-            append(scores,label(date(meta)+"    "+text(meta,"runtime")+"    "+titles(meta,"genres"),14,GRAY,false));
+            additionalScores(meta,item,scores);
+            append(body,label(date(meta)+"    "+text(meta,"runtime")+"    "+titles(meta,"genres"),14,GRAY,false));
             String synopsis=text(meta,"description");
             if (!synopsis.isEmpty()) {
                 TextView summary=action(synopsis,() -> {});
@@ -1324,6 +1329,85 @@ public final class MainActivity extends Activity {
             return true;
         }
         return super.dispatchKeyEvent(event);
+    }
+    private void ratingKeys() {
+        LinearLayout body=page("Connect ratings services");
+        append(body,label("Optional services receive your key and the IMDb ID when you open Details. Keys stay on this TV until removed or you sign out.",15,GRAY,false));
+        if (android.os.Build.VERSION.SDK_INT<23) {
+            append(body,label("Saving keys requires Android 6 or newer.",16,GRAY,false));
+            return;
+        }
+        for (SessionStore store:new SessionStore[]{SessionStore.MDB,SessionStore.OMDB}) {
+            String name=store==SessionStore.MDB?"MDBList":"OMDb";
+            TextView status=label(name+(store.load(prefs)==null?"":"    ·    Key saved"),17,WHITE,true);
+            append(body,status);
+            EditText input=new EditText(this);
+            input.setHint(name+" API key");
+            input.setSingleLine(true);
+            input.setSaveEnabled(false);
+            input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            append(body,input);
+            LinearLayout controls=stack(true);
+            append(controls,action("Save key",() -> {
+                String key=input.getText().toString().trim();
+                if (!key.matches("[A-Za-z0-9_-]{4,160}")) { toast("Check the API key."); return; }
+                input.setText("");
+                status.setText(name+(store.save(prefs,key)?"    ·    Key saved":"    ·    Unable to secure key"));
+            }));
+            append(controls,action("Remove key",() -> {
+                input.setText("");
+                store.clear(prefs);
+                status.setText(name);
+            }));
+            append(body,controls);
+        }
+    }
+    private void additionalScores(JSONObject meta,JSONObject item,LinearLayout row) {
+        String id=meta.optString("id"), type=meta.optString("type");
+        String query=Uri.encode(meta.optString("name"));
+        long movie=meta.optLong("moviedb_id",item.optLong("moviedb_id",0));
+        String tmdb="https://www.themoviedb.org/"+(type.equals("series")?"tv/":"movie/")+movie;
+        Set<String> seen=new HashSet<>();
+        class Marks {
+            void show(Map<String,String> values) {
+                if (!row.isAttachedToWindow() || isDestroyed()) return;
+                for (Map.Entry<String,String> entry:values.entrySet()) {
+                    String service=entry.getKey(), value=entry.getValue();
+                    if (value.isEmpty() || !seen.add(service)) continue;
+                    switch (service) {
+                        case "trakt": score(row,value,"https://trakt.tv/search?query="+query,R.drawable.trakt); break;
+                        case "tmdb": score(row,value,movie>0?tmdb:"https://www.themoviedb.org/search?query="+query,R.drawable.tmdb); break;
+                        case "letterboxd": score(row,value,"https://letterboxd.com/search/"+query+"/",R.drawable.letterboxd); break;
+                        case "metacritic": score(row,value,"https://www.metacritic.com/search/"+query+"/",R.drawable.metacritic); break;
+                        case "ebert": score(row,value,"https://www.rogerebert.com/search?q="+query,R.drawable.ebert); break;
+                        case "myanimelist": score(row,value,"https://myanimelist.net/anime.php?q="+query,R.drawable.anime); break;
+                    }
+                }
+            }
+        }
+        Marks marks=new Marks();
+        marks.show(TitleScores.parse(item,id,type,"addon"));
+        marks.show(TitleScores.parse(meta,id,type,"addon"));
+        if (movie>0 && prefs.getBoolean("tmdb",true) && !seen.contains("tmdb")) io.execute(() -> {
+            try {
+                String rating=TitleScores.tmdb(ratingResponse(tmdb));
+                ui.post(() -> marks.show(Collections.singletonMap("tmdb",rating)));
+            } catch (Exception ignored) {}
+        });
+        for (SessionStore store:new SessionStore[]{SessionStore.MDB,SessionStore.OMDB}) {
+            String key=store.load(prefs);
+            if (key==null) continue;
+            boolean mdb=store==SessionStore.MDB;
+            String path=mdb?"https://api.mdblist.com/imdb/"+(type.equals("series")?"show/":"movie/")+id+"?apikey="
+                    :"https://www.omdbapi.com/?i="+id+"&apikey=";
+            io.execute(() -> {
+                try {
+                    JSONObject result=new JSONObject(ratingResponse(path+Uri.encode(key)));
+                    Map<String,String> ratings=TitleScores.parse(result,id,type,mdb?"mdb":"omdb");
+                    ui.post(() -> marks.show(ratings));
+                } catch (Exception ignored) {}
+            });
+        }
     }
     private void extraDetails(JSONObject meta,LinearLayout scores,LinearLayout cast,LinearLayout body) {
         String id=meta.optString("id"), type=meta.optString("type");

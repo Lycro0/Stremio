@@ -17,6 +17,9 @@ cp ../app/ui/assets/images/ratings/rating-audience-positive.png "$tmp/res/drawab
 cp ../app/ui/assets/images/ratings/rating-audience-negative.png "$tmp/res/drawable/low_audience.png"
 cp ../app/ui/assets/images/ratings/rating-critics-negative.png "$tmp/res/drawable/negative.png"
 cp ../app/ui/assets/images/ratings/rating-tvmaze.png "$tmp/res/drawable/tvmaze.png"
+for icon in tmdb trakt metacritic letterboxd anime ebert; do
+  cp "../app/ui/assets/images/ratings/rating-$icon.png" "$tmp/res/drawable/$icon.png"
+done
 "$tools/aapt2" compile --dir "$tmp/res" -o "$tmp/resources.zip"
 "$tools/aapt2" link -I "$android" --manifest AndroidManifest.xml -o "$tmp/base.apk" --java "$tmp" "$tmp/resources.zip"
 compiler="$out/ecj.jar"
