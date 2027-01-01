@@ -651,7 +651,7 @@ public final class MainActivity extends Activity {
         if (next.getTag() instanceof Integer) {
             int lastFocus = (Integer)next.getTag();
             View previous = next.findViewById(lastFocus);
-            if (previous != null) previous.requestFocus();
+            if (previous != null && !previous.requestFocus()) previous.requestFocusFromTouch();
         }
     }
     LinearLayout page(String title) {

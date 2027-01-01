@@ -1,0 +1,118 @@
+package net.lycro.stremio.probe;
+
+import android.app.*;
+import android.content.Intent;
+import android.os.*;
+import android.view.*;
+import android.widget.TextView;
+import java.io.*;
+import java.util.Collections;
+import java.util.Map;
+import java.lang.reflect.*;
+import org.json.*;
+
+/** Separate instrumentation package, never linked into the application. */
+public final class TrackProbe extends Instrumentation {
+    private String sidecar;
+    private Activity activity;
+    private Throwable error;
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        sidecar=args.getString("sidecar");
+        start();
+    }
+    interface Call { void run() throws Exception; }
+    private void ui(Call call) throws Exception {
+        runOnMainSync(() -> {
+            try { call.run(); } catch(Throwable failed) { error=failed; }
+        });
+        if(error!=null) throw new Exception(error);
+    }
+    private static Object field(Object owner,String key) throws Exception {
+        Field field=owner.getClass().getDeclaredField(key);
+        field.setAccessible(true);
+        return field.get(owner);
+    }
+    private static Object invoke(Object owner,String name,Class<?>[] types,Object...args) throws Exception {
+        Method f=owner.getClass().getDeclaredMethod(name,types);
+        f.setAccessible(true);
+        return f.invoke(owner,args);
+    }
+    private static View find(View root,String query) {
+        if(!root.isShown()) return null;
+        if(query.contentEquals(String.valueOf(root.getContentDescription())) ||
+                root instanceof TextView && ((TextView)root).getText().toString().contains(query)) return root;
+        if(root instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup)root;
+            for(int i=group.getChildCount()-1;i>=0;i--) {
+                View v=find(group.getChildAt(i),query);
+                if(v!=null) return v;
+            }
+        }
+        return null;
+    }
+    private void expect(String query,boolean click) throws Exception {
+        boolean[] found={false};
+        for(int attempt=0;attempt<40;attempt++) {
+            ui(() -> {
+                View v=find(activity.getWindow().getDecorView(),query);
+                if(v!=null) {
+                    if(click && !v.performClick()) throw new Exception("Cannot select "+query);
+                    found[0]=true;
+                }
+            });
+            if(found[0]) { android.util.Log.i("TrackProbe","Verified "+query);return; }
+            SystemClock.sleep(250);
+        }
+        throw new AssertionError("Missing "+query);
+    }
+    @Override public void onStart() {
+        Bundle result=new Bundle();
+        try {
+            File file=new File(getTargetContext().getCacheDir(),"tracks.mkv");
+            try(InputStream in=getContext().getAssets().open(file.getName());OutputStream out=new FileOutputStream(file)) {
+                byte[] buffer=new byte[4096];
+                for(int n;(n=in.read(buffer))!=-1;) out.write(buffer,0,n);
+            }
+            activity=startActivitySync(new Intent().setClassName(getTargetContext(),"net.lycro.stremio.tv.MainActivity")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            ui(() -> {
+                JSONObject title=new JSONObject("{type:'movie',name:'Track check',id:'tt1',video:'tt1'}");
+                invoke(activity,"playOffline",new Class[]{JSONObject.class,File.class},title,file);
+                Object panel=field(field(activity,"controls"),"tracks");
+                invoke(panel,"search",new Class[]{JSONArray.class,Map.class},
+                        new JSONArray().put(new JSONObject().put("url",sidecar).put("lang","fr")),Collections.emptyMap());
+            });
+            expect("Audio tracks",true);
+            expect("Korean",true);
+            SystemClock.sleep(900);
+            expect("Audio tracks",true);
+            expect("✓  Korean",false);
+            expect("English",true);
+            expect("Subtitles",true);
+            expect("English",true);
+            expect("Embedded caption check",false);
+            expect("Subtitles",true);
+            expect("Secondary captions",true);
+            expect("fr   ·   Stream",true);
+            expect("External caption check",false);
+            expect("Embedded caption check",false);
+            expect("Subtitles",true);
+            expect("Off",true);
+            SystemClock.sleep(1000);
+            ui(() -> {
+                View root=activity.getWindow().getDecorView();
+                if(find(root,"External caption check")!=null || find(root,"Embedded caption check")!=null)
+                    throw new AssertionError("Subtitles still visible");
+                Object film=field(activity,"playing");
+                if(!(Boolean)invoke(film,"isPlaying",new Class[0])) throw new AssertionError("Playback stalled");
+            });
+            result.putString("check","TRACK_SWITCH_PASS");
+            finish(Activity.RESULT_OK,result);
+        } catch(Throwable failure) {
+            android.util.Log.e("TrackProbe","Failed",failure);
+            result.putString("failure",failure.toString());
+            finish(Activity.RESULT_CANCELED,result);
+        }
+    }
+}

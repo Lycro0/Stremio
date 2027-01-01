@@ -29,6 +29,7 @@ final class Sheet extends FrameLayout {
         app.sheets.add(this);
         setBackgroundColor(0x99000000);
         setOnClickListener(v -> dismiss());
+        setFocusable(false);
         ScrollView scroll=new ScrollView(app);
         scroll.setOverScrollMode(OVER_SCROLL_NEVER);
         scroll.setVerticalScrollBarEnabled(false);
@@ -36,6 +37,7 @@ final class Sheet extends FrameLayout {
         scroll.setBackground(app.panel(TVTheme.SHEET,false));
         content=app.stack(false);
         content.setClickable(true);
+        content.setFocusable(false);
         content.setPadding(app.dp(24),app.dp(16),app.dp(16),app.dp(16));
         scroll.addView(content);
         LayoutParams params=new LayoutParams(Math.min(app.dp(542),app.getResources().getDisplayMetrics().widthPixels-app.dp(60)),-2,Gravity.CENTER);
@@ -50,7 +52,7 @@ final class Sheet extends FrameLayout {
         app.sheets.removeLast();
         app.root.removeView(this);
         underneath.setDescendantFocusability(focusMode);
-        if(previous!=null && previous.isShown()) previous.requestFocus();
+        if(previous!=null && previous.isShown() && !previous.requestFocus()) previous.requestFocusFromTouch();
         if(app.controls!=null) app.controls.reveal();
     }
     static final class Builder {
@@ -103,7 +105,7 @@ final class Sheet extends FrameLayout {
                 ArrayList<View> candidates=content.getFocusables(FOCUS_FORWARD);
                 if(!candidates.isEmpty()) first=candidates.get(0);
             }
-            if(first!=null) first.requestFocus();
+            if(first!=null && !first.requestFocus()) first.requestFocusFromTouch();
             return sheet;
         }
     }

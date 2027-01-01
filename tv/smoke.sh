@@ -29,6 +29,9 @@ adb shell wm size 1920x1080
 adb shell wm density 320
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put secure show_ime_with_hard_keyboard 0
+bash tv/tests/fixture.sh
+adb uninstall net.lycro.stremio.probe
+adb uninstall "$device"
 adb install -r "$apk"
 adb shell am start -W -n "$device/.MainActivity"
 sleep 8
@@ -91,6 +94,11 @@ adb logcat -d -s StremioTransport:I > smoke/player.log
 test "$(grep -c "Commit scrub" smoke/player.log)" = 1
 key MENU
 capture tools "Playback tools"
+python3 - <<'VERIFY'
+import xml.etree.ElementTree as ET
+assert any(n.get("focused") == "true" and n.get("text") == "Playback information"
+           for n in ET.parse("smoke/tools.xml").iter("node"))
+VERIFY
 key BACK
 python3 tv/tests/touch.py player
 key BACK
