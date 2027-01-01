@@ -36,8 +36,8 @@ capture() {
   sleep 1
   echo "Checking $1"
   adb exec-out screencap -p >"smoke/$1.png"
-  timeout 30 adb shell uiautomator dump /sdcard/tree.xml
-  adb exec-out cat /sdcard/tree.xml >"smoke/$1.xml"
+  timeout 30 adb shell uiautomator dump "/sdcard/check-$1.xml"
+  adb exec-out cat "/sdcard/check-$1.xml" >"smoke/$1.xml"
   grep -q "package=\"$device\"" "smoke/$1.xml"
   grep -Fq "$2" "smoke/$1.xml"
 }

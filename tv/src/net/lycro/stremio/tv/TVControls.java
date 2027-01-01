@@ -179,6 +179,9 @@ final class TVControls extends FrameLayout {
         video.seekTo(TVPlayback.target(video.getCurrentPosition(),video.getDuration(),seconds));
         reveal();
     }
+    private static void update(TextView label,String value) {
+        if (!value.contentEquals(label.getText())) label.setText(value);
+    }
     private final Runnable tick=new Runnable() {
         public void run() {
             if(!isAttachedToWindow() || media==null) return;
@@ -196,9 +199,9 @@ final class TVControls extends FrameLayout {
                 } else {
                     int pos=video.getCurrentPosition(), total=video.getDuration();
                     bar.setProgress(TVPlayback.progress(pos,total));
-                    elapsed.setText(TVPlayback.time(pos));
-                    remaining.setText(total>0?"−"+TVPlayback.time(total-pos):"");
-                    pause.setText(video.isPlaying()?"Pause":"Play");
+                    update(elapsed,TVPlayback.time(pos));
+                    update(remaining,total>0?"−"+TVPlayback.time(total-pos):"");
+                    update(pause,video.isPlaying()?"Pause":"Play");
                 }
             }
             postDelayed(this,350);
