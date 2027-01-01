@@ -14,11 +14,24 @@ adb disconnect STICK_IP:5555
 
 Disable debugging after the installation. Launch Stremio TV from the applications list.
 
-## Use
+## Sign in and watch
 
-Home and Search use Cinemeta. The details page offers verified trailer links when the title and year match the trailer index. My List and progress are local to this device. Open Sources to add or replace a direct-stream provider using its HTTPS manifest link. The provider receives the requested media ID. Only enter addresses you trust. To disconnect it, select Remove source.
+1. Choose **Sign in** on Home. Use your Stremio email and password. This is the same account login used on iPhone. The app retrieves your installed add-ons and library. It keeps your session in Android Keystore-backed storage on API 23 and newer where available. Older devices require signing in again after the app exits.
+2. Open an IMDb-backed movie or series. Choose **Play** or select an episode. The TV queries compatible HTTPS add-ons from your account, including configured debrid providers. You don't need to re-enter their manifest addresses. Choose **Account** to refresh the collection or sign out. Guest users can still add one source manually.
+3. Press Menu during playback to select available audio and embedded subtitle tracks. Left and Right seek by ten seconds. Press OK while a skip prompt is visible to skip that section. The TV can hand a stream to an external player if enabled in Settings. This shares the full playback URL with that player. Only choose a player you trust.
+4. **My List** and progress use the active Stremio account while signed in. Changes use the existing library record. Guest saves stay local. Home includes up to eight compatible installed movie and series catalogs. Search uses Cinemeta.
 
-Choose a film or select an episode and then a source. Media support depends on the device's Android player, codecs and network. No account sync, torrent engine or DRM session manager is included in this first edition.
+Streaming depends on the provider returning a direct HTTPS URL the player can open. A torrent-only result, a DRM session, or a source requiring a local streaming server or special proxy headers will not work as a direct stream. Codec support depends on your TV. The external player controls its own progress.
+
+## Trailers and metadata
+
+Home and title pages keep artwork on screen for five seconds while preparing an available trailer. Clips starts immediately when ready. Mute is shared across those screens. The featured row offers previous and next controls, and the details page keeps a video area above the episode list. Open Settings to control playback, skip markers, catalog rows, spoiler hiding and search history.
+
+When enabled, trailer and rating lookup sends the title and year to Rotten Tomatoes. Fandango provides trailers. Extra details use Cinemeta Live, TMDB artwork and [TVmaze](https://www.tvmaze.com/api) under CC BY-SA. TheIntroDB receives the IMDb ID, episode information and duration for skip prompts. The app sends your account token only to Stremio. Stream add-ons receive the selected media ID and their own configuration.
+
+## Updates
+
+**Settings → Check for updates** looks up the latest public stable release. Automatic checks run at startup at most once every six hours. Accept the download, then approve your TV’s installer. The TV checks the GitHub digest, package name, version and signing certificate. If your device requests permission to install apps, grant it to Stremio TV and retry. You can disable automatic checks in Settings.
 
 ## Build and sign
 

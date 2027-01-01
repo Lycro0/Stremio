@@ -52,6 +52,14 @@ public final class TVTests {
         check(Catalog.playlist(base,playlists.replace("small.m3u8","https://example.org/bad.m3u8")).endsWith("/v/large.m3u8"));
         check(Catalog.playlist(base,playlists.replace("avc1","hevc")).isEmpty());
         check(Catalog.playlist(base,playlists.replace("CODECS","AUDIO")).isEmpty());
+        check(TVPlayback.lookup("tt123:2:3",61099).endsWith("duration_ms=61000&imdb_id=tt123&season=2&episode=3"));
+        check(TVPlayback.lookup("tt123:1:3&extra",321000)==null);
+        JSONObject response=new JSONObject("{intro:[{start_ms:500,end_ms:11000},{start_ms:-200,end_ms:0},{}],credits:[{start_ms:55000}]}");
+        java.util.List<TVPlayback.Segment> ranges=TVPlayback.segments(response,60000);
+        check(ranges.size()==2 && ranges.get(0).opening() && ranges.get(1).end==60000);
+        check(ranges.get(0).contains(500) && !ranges.get(0).contains(11000));
+        check(TVPlayback.language("kor").equals("ko") && TVPlayback.language("Korean, English").equals("ko"));
+        check(TVPlayback.language("Japanese").equals("ja") && TVPlayback.language("en-US").equals("en"));
         Random random=new Random(50001);
         for(int i=0;i<50;i++) {
             int season=random.nextInt(20), episode=random.nextInt(1000);

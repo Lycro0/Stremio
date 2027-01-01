@@ -124,6 +124,7 @@ public final class MainActivity extends Activity {
         library.clear();
         addons=new JSONArray();
         metadata.clear();
+        originalLanguages.clear();
         nextVideos.clear();
         cache.evictAll();
         SessionStore.clear(prefs);
@@ -272,11 +273,16 @@ public final class MainActivity extends Activity {
         preference(body,"synopsis","Show Home descriptions",true);
         preference(body,"spoilers","Hide episode previews",false);
         preference(body,"autonext","Offer the next episode",true);
+        preference(body,"segments","Show skip prompts from TheIntroDB",true);
+        preference(body,"autoskip","Auto-skip intros and recaps",false);
+        preference(body,"original","Prefer original audio",true);
+        preference(body,"metadata","TVmaze ratings and cast portraits",true);
         preference(body,"external","Use external player for streams",false);
         preference(body,"history","Remember searches",false);
         append(body,action("Clear recent searches",() -> { prefs.edit().remove("searches").apply(); toast("Searches cleared"); }));
         preference(body,"updates","Automatically check for updates",true);
         append(body,action("Check for updates",() -> checkUpdates(true)));
+        append(body,action("TVmaze   ·   CC BY-SA",() -> browse("https://www.tvmaze.com/api")));
         append(body,label("Stremio TV   ·   5.0.0   ·   Reload Home to apply browsing preferences.",14,GRAY,false));
     }
     private void checkUpdates(boolean manual) {
@@ -442,14 +448,14 @@ public final class MainActivity extends Activity {
             try {
                 JSONObject response = json(url);
                 ui.post(() -> {
-                    if (isDestroyed()) return;
+                    if (isDestroyed() || (!host.isAttachedToWindow() && history.isEmpty())) return;
                     host.removeView(loading);
                     try { callback.done(response); }
                     catch (Exception e) { append(host,label("Source returned incomplete data.",15,GRAY,false)); }
                 });
             } catch (Exception e) {
                 ui.post(() -> {
-                    if (isDestroyed()) return;
+                    if (isDestroyed() || (!host.isAttachedToWindow() && history.isEmpty())) return;
                     host.removeView(loading);
                     TextView retry = action("Couldn’t load this source. Retry",() -> {});
                     retry.setOnClickListener(v -> {
@@ -828,7 +834,7 @@ public final class MainActivity extends Activity {
         back.requestFocus();
         fetch(body,BASE+"/meta/"+type+"/"+id+".json",data -> {
             JSONObject meta=data.getJSONObject("meta");
-            if (!id.equals(meta.optString("id"))) throw new IllegalArgumentException();
+            if (!id.equals(meta.optString("id")) || !type.equals(meta.optString("type"))) throw new IllegalArgumentException();
             metadata.put(id,meta);
             boolean series=type.equals("series");
             if (!series) append(buttons,action("Play",() -> streams(type,id,item.optString("name"))));
@@ -848,8 +854,8 @@ public final class MainActivity extends Activity {
             artwork(preview.art,text(meta,"background"),1000);
             preview.bind(meta,result -> {
                 if (!result.trailer.isEmpty()) trailer.setOnClickListener(v -> play(result.trailer,null));
-                if (!result.critics.isEmpty()) score(scores,result.critics,result.page,R.drawable.critics);
-                if (!result.audience.isEmpty()) score(scores,result.audience,result.page,R.drawable.audience);
+                if (!result.critics.isEmpty()) score(scores,result.critics,result.page,Integer.parseInt(result.critics.replace("%",""))>=60?R.drawable.critics:R.drawable.negative);
+                if (!result.audience.isEmpty()) score(scores,result.audience,result.page,Integer.parseInt(result.audience.replace("%",""))>=60?R.drawable.audience:R.drawable.low_audience);
             });
             append(scores,label(date(meta)+"    "+text(meta,"runtime")+"    "+titles(meta,"genres"),14,GRAY,false));
             String synopsis=text(meta,"description");
@@ -870,7 +876,8 @@ public final class MainActivity extends Activity {
                 String actor=names.optString(i);
                 append(cast,action(actor,() -> searchFor(actor)));
             }
-            if (cast.getChildCount()>0) append(body,horizontal(cast));
+            extraDetails(meta,scores,cast,body);
+            append(body,horizontal(cast));
             if (series) episodes(body,meta);
             JSONArray related=new JSONArray();
             String genre=meta.optJSONArray("genres")==null?"":meta.optJSONArray("genres").optString(0);
@@ -1112,6 +1119,130 @@ public final class MainActivity extends Activity {
             });
         }
     }
+    private final Map<String,String> originalLanguages=new HashMap<>();
+    private TVPlayback.Segment skip;
+    private void cueSkips(VideoView video,FrameLayout host) {
+        skip=null;
+        if (!prefs.getBoolean("segments",true)) return;
+        int duration=video.getDuration();
+        String url=TVPlayback.lookup(currentVideo,duration);
+        if (url==null) return;
+        io.execute(() -> {
+            try {
+                List<TVPlayback.Segment> segments=TVPlayback.segments(json(url),duration);
+                if (segments.isEmpty()) return;
+                ui.post(() -> {
+                    if (playing!=video || isDestroyed()) return;
+                    TextView label=label("",15,BG,true);
+                    label.setPadding(dp(15),dp(10),dp(15),dp(10));
+                    label.setBackground(panel(WHITE,false));
+                    FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(WRAP,WRAP,Gravity.END|Gravity.BOTTOM);
+                    params.setMargins(0,0,dp(40),dp(76));
+                    host.addView(label,params);
+                    ui.post(new Runnable() {
+                        public void run() {
+                            if (playing!=video || isDestroyed()) return;
+                            int position=video.getCurrentPosition();
+                            skip=null;
+                            for (TVPlayback.Segment part:segments) if (part.contains(position)) {
+                                skip=part;
+                                if (part.opening() && prefs.getBoolean("autoskip",false) && video.isPlaying()) {
+                                    video.seekTo(part.end);
+                                    segments.remove(part);
+                                    skip=null;
+                                }
+                                break;
+                            }
+                            label.setVisibility(skip==null?View.GONE:View.VISIBLE);
+                            if (skip!=null) label.setText("OK    Skip "+skip.name);
+                            ui.postDelayed(this,350);
+                        }
+                    });
+                });
+            } catch (Exception ignored) {}
+        });
+    }
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        int key=event.getKeyCode();
+        if (playing!=null && skip!=null && event.getAction()==KeyEvent.ACTION_DOWN && event.getRepeatCount()==0
+                && (key==KeyEvent.KEYCODE_DPAD_CENTER || key==KeyEvent.KEYCODE_ENTER)) {
+            playing.seekTo(skip.end);
+            skip=null;
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+    private void extraDetails(JSONObject meta,LinearLayout scores,LinearLayout cast,LinearLayout body) {
+        String id=meta.optString("id"), type=meta.optString("type");
+        String language=text(meta,"original_language");
+        if (language.isEmpty()) language=text(meta,"language");
+        if (!language.isEmpty()) originalLanguages.put(id,language);
+        String extra=TextUtils.join("    ·    ",nonempty(language,text(meta,"country"),text(meta,"status"),text(meta,"awards")));
+        if (!extra.isEmpty()) append(body,label(extra,14,GRAY,false));
+        if (!prefs.getBoolean("metadata",true)) return;
+        if (type.equals("series")) io.execute(() -> {
+            try {
+                JSONObject show=json("https://api.tvmaze.com/lookup/shows?imdb="+id);
+                if (!id.equals(show.getJSONObject("externals").optString("imdb"))) return;
+                String original=text(show,"language");
+                String url=text(show,"url");
+                double rating=show.getJSONObject("rating").optDouble("average");
+                ui.post(() -> {
+                    if (isDestroyed() || !scores.isAttachedToWindow()) return;
+                    if (!original.isEmpty() && !originalLanguages.containsKey(id)) originalLanguages.put(id,original);
+                    if (url.startsWith("https://www.tvmaze.com/shows/") && rating>0 && rating<=10)
+                        score(scores,String.valueOf(rating),url,R.drawable.tvmaze);
+                });
+            } catch(Exception ignored) {}
+        });
+        io.execute(() -> {
+            try {
+                JSONObject credits=json("https://cinemeta-live.strem.io/meta/"+type+"/"+id+".json").getJSONObject("meta");
+                if (!id.equals(credits.optString("id")) || !type.equals(credits.optString("type"))) return;
+                JSONArray names=credits.getJSONArray("credits_cast");
+                ui.post(() -> {
+                    if (isDestroyed() || !cast.isAttachedToWindow() || cast.hasFocus() || names.length()==0) return;
+                    cast.removeAllViews();
+                    for (int i=0;i<Math.min(12,names.length());i++) {
+                        JSONObject entry=names.optJSONObject(i);
+                        if (entry==null || text(entry,"name").isEmpty()) continue;
+                        String person=text(entry,"name");
+                        LinearLayout tile=stack(false);
+                        tile.setGravity(Gravity.CENTER_HORIZONTAL);
+                        tile.setPadding(dp(5),dp(6),dp(5),dp(6));
+                        tile.setFocusable(true);
+                        tile.setOnFocusChangeListener((v,focus) -> v.setBackground(panel(focus?0xff222226:BG,focus)));
+                        tile.setOnClickListener(v -> searchFor(person));
+                        String path=text(entry,"profile_path");
+                        if (path.matches("/[A-Za-z0-9_-]{1,110}\\.jpg")) {
+                            ImageView photo=new ImageView(this);
+                            photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                            GradientDrawable circle=new GradientDrawable();
+                            circle.setShape(GradientDrawable.OVAL);
+                            circle.setColor(0xff222222);
+                            photo.setBackground(circle);
+                            photo.setClipToOutline(true);
+                            tile.addView(photo,dp(60),dp(60));
+                            artwork(photo,"https://image.tmdb.org/t/p/w185"+path,185);
+                        }
+                        for (String value:new String[]{person,text(entry,"character")}) {
+                            TextView caption=label(value,12,person.equals(value)?WHITE:GRAY,person.equals(value));
+                            caption.setSingleLine(true);
+                            caption.setGravity(Gravity.CENTER);
+                            caption.setEllipsize(TextUtils.TruncateAt.END);
+                            tile.addView(caption,dp(108),dp(18));
+                        }
+                        append(cast,tile);
+                    }
+                });
+            } catch (Exception ignored) {}
+        });
+    }
+    private static List<String> nonempty(String... values) {
+        List<String> items=new ArrayList<>();
+        for (String value:values) if (!value.isEmpty() && !"N/A".equals(value)) items.add(value);
+        return items;
+    }
     private int resumeAt;
     private void tracks() {
         android.media.MediaPlayer owner=media;
@@ -1148,6 +1279,17 @@ public final class MainActivity extends Activity {
         try {
             android.media.MediaPlayer.TrackInfo[] list=player.getTrackInfo();
             Set<Integer> chosen=new HashSet<>();
+            if (prefs.getBoolean("original",true) && currentTitle!=null) {
+                String original=TVPlayback.language(originalLanguages.containsKey(Account.id(currentTitle))
+                        ? originalLanguages.get(Account.id(currentTitle)):"");
+                for (int i=0;!original.isEmpty() && i<list.length;i++) {
+                    if (list[i].getTrackType()==2 && original.equals(TVPlayback.language(list[i].getLanguage()))) {
+                        player.selectTrack(i);
+                        chosen.add(2);
+                        break;
+                    }
+                }
+            }
             for (int i=0;i<list.length;i++) {
                 int kind=list[i].getTrackType();
                 if ((kind!=2 && kind!=3 && kind!=4) || chosen.contains(kind)) continue;
@@ -1186,6 +1328,7 @@ public final class MainActivity extends Activity {
                 player.setVolume(volume,volume);
             } else {
                 restoreTracks(player);
+                cueSkips(video,page);
                 toast("Menu   ·   Audio and subtitles");
             }
             int position = key == null ? 0 : resumeAt;
@@ -1258,6 +1401,7 @@ public final class MainActivity extends Activity {
             playing.stopPlayback();
             playing = null;
             media=null;
+            skip=null;
             positionKey = null;
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
