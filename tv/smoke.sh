@@ -2,7 +2,7 @@
 set -euo pipefail
 mkdir -p smoke
 device=net.lycro.stremio.tv
-apk=Stremio-TV-5.0.0.apk
+apk=Stremio-TV-5.1.0.apk
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 timeout 300 sdkmanager 'system-images;android-30;default;x86_64' 'emulator' >smoke/sdk.txt
 echo 'Android emulator package installed'
@@ -81,6 +81,17 @@ key MEDIA_PAUSE
 capture transport "Sleep timer"
 key MEDIA_FAST_FORWARD
 capture seeking "Play"
+adb logcat -d -s StremioTransport:I > smoke/player.log
+grep -q "First video frame" smoke/player.log
+key DPAD_UP
+capture focused-seek "Seek"
+adb shell input keyevent --longpress DPAD_RIGHT
+sleep 1
+adb logcat -d -s StremioTransport:I > smoke/player.log
+test "$(grep -c "Commit scrub" smoke/player.log)" = 1
+key MENU
+capture tools "Playback tools"
+key BACK
 key BACK
 key BACK DPAD_RIGHT DPAD_CENTER
 capture account "Stremio account"

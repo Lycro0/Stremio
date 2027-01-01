@@ -121,12 +121,15 @@ final class Account {
         return false;
     }
     static boolean streams(JSONObject manifest, String type, String id) {
+        return supports(manifest,"stream",type,id);
+    }
+    static boolean supports(JSONObject manifest,String resource,String type,String id) {
         JSONArray rules = manifest.optJSONArray("resources");
         if (rules==null) return false;
         for (int i=0;i<rules.length();i++) {
             JSONObject rule = rules.optJSONObject(i);
-            if (rule==null && "stream".equals(rules.optString(i))) rule = manifest;
-            else if (rule==null || !"stream".equals(rule.optString("name"))) continue;
+            if (rule==null && resource.equals(rules.optString(i))) rule = manifest;
+            else if (rule==null || !resource.equals(rule.optString("name"))) continue;
             JSONArray types = rule.optJSONArray("types");
             if (matches(types==null ? manifest.optJSONArray("types") : types,type,false)
                     && matches(rule.optJSONArray("idPrefixes"),id,true)) return true;

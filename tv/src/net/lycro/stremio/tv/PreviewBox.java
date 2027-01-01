@@ -44,7 +44,7 @@ final class PreviewBox extends FrameLayout implements TextureView.SurfaceTexture
     }
     private Review info;
     private int generation;
-    Runnable firstFrame, unavailable;
+    Runnable firstFrame, unavailable, completed;
     PreviewBox(Context context,ExecutorService io,SharedPreferences prefs,boolean clip) {
         super(context);
         this.io=io;
@@ -123,13 +123,13 @@ final class PreviewBox extends FrameLayout implements TextureView.SurfaceTexture
                 surface=new Surface(texture.getSurfaceTexture());
                 player.setSurface(surface);
                 player.setVolume(0,0);
-                player.setLooping(!clip || prefs.getBoolean("loop",true));
+                player.setLooping(!clip || prefs.getBoolean("loop",false));
                 player.setOnErrorListener((mp,what,extra) -> { if (mp==decoder) {
                     android.util.Log.w("StremioPreview","Player failed "+what+"/"+extra);
                     error();
                 }
                 return true; });
-                player.setOnCompletionListener(mp -> { if (mp==decoder) error(); });
+                player.setOnCompletionListener(mp -> { if (mp==decoder) { if(completed!=null) completed.run(); else error(); } });
                 player.setOnVideoSizeChangedListener((mp,w,h) -> {
                     if (mp!=decoder || h<=0 || w<=0 || getHeight()==0) return;
                     float ratio=(float)w*getHeight()/(h*getWidth());

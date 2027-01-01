@@ -27,11 +27,13 @@ if [[ ! -s "$compiler" ]]; then
   curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/eclipse/jdt/ecj/3.39.0/ecj-3.39.0.jar -o "$compiler"
 fi
 echo "01f5a92ac19bb2b3bf85e295a68f2c73c264369109158b566ce9b490af982948  $compiler" | sha256sum -c -
-java -jar "$compiler" -1.8 -encoding UTF-8 -g:none -classpath "$android" -d "$tmp/classes" "$tmp/net/lycro/stremio/tv/R.java" src/net/lycro/stremio/tv/*.java
+deps=$(python3 media.py)
+IFS=: read -ra libraries <<< "$deps"
+java -jar "$compiler" -1.8 -encoding UTF-8 -g:none -classpath "$android:$deps" -d "$tmp/classes" "$tmp/net/lycro/stremio/tv/R.java" src/net/lycro/stremio/tv/*.java
 (
   cd "$tmp"
-  java -cp "$tools/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 22 --lib "$android" --output . classes/net/lycro/stremio/tv/*.class
-  zip -q base.apk classes.dex
+  java -cp "$tools/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 22 --lib "$android" --output . classes/net/lycro/stremio/tv/*.class "${libraries[@]}"
+  zip -q base.apk classes*.dex
   "$tools/zipalign" -f 4 base.apk "$out/tv-unsigned.apk"
 )
 if [[ -n "${TV_KEYSTORE:-}" ]]; then

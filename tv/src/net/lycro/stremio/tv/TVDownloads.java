@@ -1,6 +1,5 @@
 package net.lycro.stremio.tv;
 
-import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.text.format.Formatter;
 import android.widget.LinearLayout;
@@ -47,7 +46,7 @@ final class TVDownloads {
     void offer(String url,JSONObject title,String video,String caption) {
         if(active!=null) { app.toast("A download is already running. Open My List › Downloads."); return; }
         if(title==null || !video.matches("tt[0-9]+(:[0-9]+:[0-9]+)?")) { app.toast("Download unavailable."); return; }
-        new AlertDialog.Builder(app).setTitle("Download "+caption+"?")
+        new Sheet.Builder(app).setTitle("Download "+caption+"?")
                 .setMessage(size(folder.getUsableSpace())+" available. Keep Stremio open. Only save direct video files you have permission to download.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Download",(d,i) -> {
                     if(active!=null) return;
@@ -109,7 +108,7 @@ final class TVDownloads {
                     TextView play=app.action("Play    "+item.getString("caption")+"   ·   "+size(file.length()),() -> app.playOffline(item,file));
                     play.setMaxLines(2);
                     row.addView(play,new LinearLayout.LayoutParams(0,-2,1));
-                    app.append(row,app.action("Delete",() -> new AlertDialog.Builder(app).setTitle("Delete this download?")
+                    app.append(row,app.action("Delete",() -> new Sheet.Builder(app).setTitle("Delete this download?")
                             .setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,i) -> {
                                 if(file.delete()) {
                                     prefs.edit().remove(key).remove("offline/"+item.optString("video")).apply();

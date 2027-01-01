@@ -24,7 +24,7 @@ final class Catalog {
         return "https".equals(u.getScheme()) && u.getHost() != null && u.getUserInfo() == null;
     }
 
-    private static byte[] read(String address, int limit) throws IOException {
+    static byte[] read(String address, int limit) throws IOException {
         return read(address,limit,true);
     }
     private static byte[] read(String address,int limit,boolean follow) throws IOException {

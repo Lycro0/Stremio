@@ -12,6 +12,36 @@ public final class TVTests {
     }
     public static void main(String[] args) throws Exception {
         String manifest="https://example.test/config/abc%2F123/manifest.json?profile=viewer";
+        for(int trial=0;trial<60;trial++) {
+            CatalogCursor page=CatalogCursor.addon(manifest,"Catalog",new JSONObject("{type:'series',id:'a/b',extra:[{name:'skip'},{name:'genre',isRequired:true}]}"),"Sci Fi");
+            check(page.url().endsWith("catalog/series/a%2Fb/genre=Sci%20Fi.json?profile=viewer"));
+            int fresh=0,raw=0;
+            org.json.JSONArray list=null;
+            for(int n=0;n<6;n++) {
+                list=new org.json.JSONArray();
+                int count=12+trial%25;
+                for(int j=0;j<count;j++) list.put(new JSONObject().put("id","tt"+(n*(count-1)+j)));
+                raw+=count;
+                fresh+=page.accept(list).length();
+                check(!page.exhausted && page.url().contains("&skip="+raw+".json?profile=viewer"));
+            }
+            check(fresh==raw-5 && fresh>49);
+            check(page.accept(list).length()==0 && page.exhausted);
+            Scrub scrub=new Scrub();
+            int position=trial*100;
+            for(long at:new long[]{0,100,700,1600,3000}) scrub.move(1,at,position,600000);
+            check(scrub.value()==position+220000);
+            check(scrub.finish()==position+220000 && scrub.finish()==-1);
+            scrub.move(-1,1,position,600000);
+            check(scrub.finish()==0);
+            scrub.point(2,600000);
+            check(scrub.finish()==599999);
+        }
+        Captions subtitles=new Captions(("WEBVTT\n\n00:03.000 --> 00:05.500\n<i>later</i>\n\n1\n00:00:01,100 --> 00:00:03,000\nfirst\nline\n").getBytes("UTF-8"));
+        check(subtitles.at(1100).equals("first\nline"));
+        check(subtitles.at(3000).equals("later"));
+        check(subtitles.at(5500).isEmpty() && subtitles.at(-1).isEmpty());
+        check(new Captions("Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,test".getBytes("UTF-8")).at(2000).equals("test"));
         check("https://example.test/config/abc%2F123/stream/series/tt123:1:2.json?profile=viewer".equals(
                 Account.endpoint(manifest,"stream/series/tt123:1:2")));
         for (String bad:new String[]{"http://example.test/manifest.json","file:///test/manifest.json","https://user@example.test/manifest.json","https://example.test/notmanifest.json","https://example.test/manifest.json#frag"})

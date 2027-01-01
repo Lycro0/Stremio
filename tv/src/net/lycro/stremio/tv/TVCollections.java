@@ -1,9 +1,7 @@
 package net.lycro.stremio.tv;
 
-import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.text.InputFilter;
-import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import org.json.JSONArray;
@@ -60,7 +58,7 @@ final class TVCollections {
                 String key=keys.get(i);
                 labels[i+1]=(read(key).containsKey(Account.id(title))?"✓  ":"+  ")+name(key);
             }
-            new AlertDialog.Builder(app).setTitle("Add or remove title").setItems(labels,(d,i) -> {
+            new Sheet.Builder(app).setTitle("Add or remove title").setItems(labels,(d,i) -> {
                 if (i==0) edit(null,title,null);
                 else {
                     String key=keys.get(i-1);
@@ -70,11 +68,11 @@ final class TVCollections {
         }));
     }
     private void edit(String existing,JSONObject first,Runnable refresh) {
-        EditText field=new EditText(app);
+        Field field=new Field(app);
         field.setHint("Collection name");
         field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(42)});
         if(existing!=null) field.setText(name(existing));
-        new AlertDialog.Builder(app).setTitle(existing==null?"New collection":"Rename collection")
+        new Sheet.Builder(app).setTitle(existing==null?"New collection":"Rename collection")
                 .setView(field).setNegativeButton("Cancel",null).setPositiveButton("Save",(d,i) -> {
                     String value=field.getText().toString().trim();
                     if(value.isEmpty()) return;
@@ -105,7 +103,7 @@ final class TVCollections {
                     }));
                     if(!key.equals(LIKED)) {
                         app.append(line,app.action("Rename",() -> edit(key,null,this)));
-                        app.append(line,app.action("Delete",() -> new AlertDialog.Builder(app).setTitle("Delete "+name(key)+"?")
+                        app.append(line,app.action("Delete",() -> new Sheet.Builder(app).setTitle("Delete "+name(key)+"?")
                                 .setMessage("This will remove the local collection from this profile.")
                                 .setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,i) -> {
                                     prefs.edit().remove("collection/"+key).remove("titles/"+key).apply();

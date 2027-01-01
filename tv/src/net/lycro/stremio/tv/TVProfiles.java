@@ -1,6 +1,5 @@
 package net.lycro.stremio.tv;
 
-import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
@@ -84,7 +83,7 @@ final class TVProfiles {
         page.addView(choices,-2,-2);
         LinearLayout actions=app.stack(true);
         if(ids.size()<6) app.append(actions,app.action("+  Add profile",() -> edit(null)));
-        app.append(actions,app.action("Manage profiles",() -> new AlertDialog.Builder(app)
+        app.append(actions,app.action("Manage profiles",() -> new Sheet.Builder(app)
                 .setTitle("Manage profiles").setItems(names(),(dialog,i) -> {
                     String id=ids.get(i);
                     unlock(id,() -> edit(id));
@@ -101,8 +100,8 @@ final class TVProfiles {
         for(int i=0;i<ids.size();i++) names[i]=name(ids.get(i));
         return names;
     }
-    private EditText input(String hint,boolean pin) {
-        EditText field=new EditText(app);
+    private Field input(String hint,boolean pin) {
+        Field field=new Field(app);
         field.setHint(hint);
         field.setSingleLine(true);
         field.setSaveEnabled(false);
@@ -112,8 +111,8 @@ final class TVProfiles {
     }
     private void unlock(String id,Runnable action) {
         if (!locked(id)) { action.run(); return; }
-        EditText field=input("4-digit PIN",true);
-        AlertDialog dialog=new AlertDialog.Builder(app).setTitle(name(id)).setView(field)
+        Field field=input("4-digit PIN",true);
+        Sheet dialog=new Sheet.Builder(app).setTitle(name(id)).setView(field)
                 .setPositiveButton("Unlock",null).setNegativeButton("Back",null).show();
         dialog.getButton(-1).setOnClickListener(v -> {
             String pin=field.getText().toString();
@@ -133,7 +132,7 @@ final class TVProfiles {
         String id=create?"viewer-"+UUID.randomUUID():existing;
         LinearLayout body=app.stack(false);
         body.setPadding(dp(22),dp(5),dp(22),dp(5));
-        EditText field=input("Profile name",false);
+        Field field=input("Profile name",false);
         if(!create) field.setText(name(id));
         body.addView(field);
         int[] color={roster.getInt("color/"+id,COLORS[ids.size()%COLORS.length])};
@@ -147,16 +146,17 @@ final class TVProfiles {
             badge.setBackground(app.panel(color[0],true));
         });
         app.append(body,badge);
-        EditText pin=input(locked(id)?"New PIN or leave blank":"Optional 4-digit PIN",true);
+        Field pin=input(locked(id)?"New PIN or leave blank":"Optional 4-digit PIN",true);
         if (Build.VERSION.SDK_INT>=23) body.addView(pin);
-        CheckBox clear=new CheckBox(app);
+        TextView clear=app.action("Remove PIN",() -> {});
+        clear.setOnClickListener(v -> { clear.setSelected(!clear.isSelected());clear.setText(clear.isSelected()?"✓  Remove PIN":"Remove PIN"); });
         clear.setText("Remove PIN");
         if (locked(id)) body.addView(clear);
-        AlertDialog.Builder builder=new AlertDialog.Builder(app).setTitle(create?"Add profile":"Edit profile").setView(body)
+        Sheet.Builder builder=new Sheet.Builder(app).setTitle(create?"Add profile":"Edit profile").setView(body)
                 .setNegativeButton("Cancel",null).setPositiveButton("Save",null);
         if(!create && !id.equals("tv")) builder.setNeutralButton("Delete",(d,w) -> confirmDelete(id));
-        AlertDialog dialog=builder.show();
-        View save=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        Sheet dialog=builder.show();
+        View save=dialog.getButton(Sheet.BUTTON_POSITIVE);
         if(save.getId()==View.NO_ID) save.setId(View.generateViewId());
         View last=locked(id)?clear:Build.VERSION.SDK_INT>=23?pin:badge;
         last.setNextFocusDownId(save.getId());
@@ -166,7 +166,7 @@ final class TVProfiles {
             if(value.isEmpty()) { field.setError("Enter a name"); return; }
             for(String other:ids) if(!id.equals(other) && name(other).equalsIgnoreCase(value)) { field.setError("Name already in use"); return; }
             SharedPreferences.Editor edit=roster.edit();
-            if(clear.isChecked()) {
+            if(clear.isSelected()) {
                 lock.clear(data(id));
                 edit.remove("lock/"+id);
             } else if(!secret.isEmpty()) {
@@ -185,7 +185,7 @@ final class TVProfiles {
         });
     }
     private void confirmDelete(String id) {
-        new AlertDialog.Builder(app).setTitle("Delete "+name(id)+"?")
+        new Sheet.Builder(app).setTitle("Delete "+name(id)+"?")
             .setMessage("This clears the profile and its settings from this TV. The Stremio account stays intact.")
             .setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w) -> {
                 SharedPreferences p=data(id);

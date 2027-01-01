@@ -10,8 +10,8 @@
         android:allowBackup="false" android:usesCleartextTraffic="false">
         <provider android:name=".UpgradeProvider" android:authorities="net.lycro.stremio.tv.updates"
             android:exported="false" android:grantUriPermissions="true"/>
-        <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="landscape"
-            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|orientation">
+        <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="landscape" android:supportsPictureInPicture="true" android:resizeableActivity="true"
+            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|orientation|smallestScreenSize|screenLayout">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
