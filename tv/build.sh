@@ -12,6 +12,8 @@ mkdir "$tmp/classes" "$tmp/res"
 cp -R res/. "$tmp/res/"
 cp ../app/ui/assets/images/app_icon.png "$tmp/res/drawable/mark.png"
 cp ../app/ui/assets/images/ratings/rating-imdb.png "$tmp/res/drawable/imdb.png"
+cp ../app/ui/assets/images/ratings/rating-critics-positive.png "$tmp/res/drawable/critics.png"
+cp ../app/ui/assets/images/ratings/rating-audience-positive.png "$tmp/res/drawable/audience.png"
 "$tools/aapt2" compile --dir "$tmp/res" -o "$tmp/resources.zip"
 "$tools/aapt2" link -I "$android" --manifest AndroidManifest.xml -o "$tmp/base.apk" --java "$tmp" "$tmp/resources.zip"
 compiler="$out/ecj.jar"
@@ -27,7 +29,7 @@ java -jar "$compiler" -1.8 -encoding UTF-8 -g:none -classpath "$android" -d "$tm
   "$tools/zipalign" -f 4 base.apk "$out/tv-unsigned.apk"
 )
 if [[ -n "${TV_KEYSTORE:-}" ]]; then
-  apk="$out/Stremio-TV-4.2.0.apk"
+  apk="$out/Stremio-TV-5.0.0.apk"
   java -jar "$tools/lib/apksigner.jar" sign --ks "$TV_KEYSTORE" --ks-pass "file:$TV_PASSWORD_FILE" --out "$apk" "$out/tv-unsigned.apk"
   java -jar "$tools/lib/apksigner.jar" verify --verbose --print-certs "$apk"
   "$tools/aapt2" dump badging "$apk"

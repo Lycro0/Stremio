@@ -2,7 +2,7 @@
 set -euo pipefail
 mkdir -p smoke
 device=net.lycro.stremio.tv
-apk=Stremio-TV-4.2.0.apk
+apk=Stremio-TV-5.0.0.apk
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 timeout 300 sdkmanager 'system-images;android-30;default;x86_64' 'emulator' >smoke/sdk.txt
 echo 'Android emulator package installed'
@@ -61,6 +61,19 @@ key DPAD_RIGHT DPAD_CENTER
 capture library "Save titles from their details page"
 key BACK DPAD_RIGHT DPAD_CENTER
 capture source "Streaming source"
+adb shell am force-stop "$device"
+adb shell am start -W -n "$device/.MainActivity"
+sleep 4
+key DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_CENTER
+sleep 8
+capture clips "Previous"
+key BACK DPAD_RIGHT DPAD_CENTER
+capture account "Stremio account"
+adb shell am force-stop "$device"
+adb shell am start -W -n "$device/.MainActivity"
+sleep 4
+key DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_CENTER
+capture settings "Mute all trailers"
 adb shell am force-stop "$device"
 adb shell am start -W -n "$device/.MainActivity"
 sleep 6

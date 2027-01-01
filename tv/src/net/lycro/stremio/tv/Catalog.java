@@ -100,12 +100,20 @@ final class Catalog {
     }
 
     // Same title, kind, year and publisher checks used by the desktop trailer index.
-    static String trailer(JSONObject meta) throws Exception {
+    static final class Review {
+        String page="", trailer="", critics="", audience="";
+    }
+    private static final android.util.LruCache<String,Review> cache = new android.util.LruCache<>(80);
+    static Review review(JSONObject meta) throws Exception {
+        String key = meta.optString("type")+"/"+meta.optString("id");
+        Review hit = cache.get(key);
+        if (hit!=null) return hit;
+        Review result = new Review();
         String name = slug(meta.optString("name"));
         String year = meta.optString("releaseInfo", meta.optString("year"));
-        if (year.length() < 4 || name.isEmpty() || name.length() > 128) return "";
+        if (year.length() < 4 || name.isEmpty() || name.length() > 128) return result;
         year = year.substring(0,4);
-        if (!year.matches("[0-9]{4}")) return "";
+        if (!year.matches("[0-9]{4}")) return result;
         boolean series = "series".equals(meta.optString("type"));
         String root = "https://www.rottentomatoes.com/" + (series ? "tv/" : "m/");
         for (String path : new String[]{name, name + "_" + year}) {
@@ -120,16 +128,43 @@ final class Catalog {
             JSONObject video = data.optJSONObject("video");
             if (!canonical.startsWith(root) || (!title.equals(name) && !title.equals(name + "_" + year))
                 || !data.optString("@type").equals(series ? "TVSeries" : "Movie")
-                || !data.optString("dateCreated").startsWith(year) || video == null
-                || !"MPX".equals(video.optString("sourceOrganization"))) continue;
-            String label = video.optString("name").toLowerCase(Locale.US);
-            String source = video.optString("contentUrl");
-            String prefix = canonical + "/videos/";
-            if (!label.contains("trailer") || label.contains("red band") || !source.startsWith(prefix)) continue;
-            String id = source.substring(prefix.length());
+                || !data.optString("dateCreated").startsWith(year)) continue;
+            result.page=canonical;
+            JSONObject score=data.optJSONObject("aggregateRating");
+            int critics=score==null?-1:score.optInt("ratingValue",-1);
+            if (critics>=0 && critics<=100) result.critics=critics+"%";
+            Matcher fans=Pattern.compile("\"audienceScore\"\\s*:\\s*\\{[^}]*?\"scorePercent\":\"(100|[0-9]{1,2})%\"").matcher(html);
+            if (fans.find()) result.audience=fans.group(1)+"%";
+            String id="";
+            if (video!=null && "MPX".equals(video.optString("sourceOrganization"))) {
+                String label = video.optString("name").toLowerCase(Locale.US);
+                String source = video.optString("contentUrl");
+                String prefix = canonical + "/videos/";
+                if (label.contains("trailer") && !label.contains("red band") && source.startsWith(prefix))
+                    id=source.substring(prefix.length());
+            }
+            if (id.isEmpty()) {
+                int start=html.indexOf("data-qa=\"videos-carousel\"");
+                int end=html.indexOf("</carousel-slider>",start);
+                if (start>=0 && end>start) {
+                    for (String tile:html.substring(start,end).split("<tile-video")) {
+                        int close=tile.indexOf("</tile-video>");
+                        if (close<0) continue;
+                        String content=tile.substring(0,close);
+                        Matcher caption=Pattern.compile("alt=\"([^\"]+): (Series Trailer|Season 1 Trailer|Official Trailer|Trailer( [1-3])?)\"").matcher(content);
+                        Matcher token=Pattern.compile("data-public-id=\"([A-Za-z0-9_-]{6,24})\"").matcher(content);
+                        if (caption.find() && slug(caption.group(1)).equals(name) && content.contains("data-mpx-id=") && token.find()) {
+                            id=token.group(1);
+                            break;
+                        }
+                    }
+                }
+            }
             if (id.matches("[A-Za-z0-9_-]{6,24}"))
-                return "https://link.theplatform.com/s/NGweTC/media/" + id + "?formats=M3U+none";
+                result.trailer="https://link.theplatform.com/s/NGweTC/media/"+id+"?formats=M3U+none";
+            cache.put(key,result);
+            return result;
         }
-        return "";
+        return result;
     }
 }
