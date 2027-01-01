@@ -19,7 +19,7 @@ final class TVControls extends FrameLayout {
     final Runnable next;
     final Timeline bar;
     private final TextView elapsed,remaining,clock;
-    private final ImageView pause,audio;
+    private final ImageView pause,audio,full;
     private final Volume volume;
     private final LinearLayout actions,top;
     private final TextView prompt;
@@ -47,7 +47,7 @@ final class TVControls extends FrameLayout {
         image.setFocusable(true);
         image.setColorFilter(Color.WHITE);
         image.setOnFocusChangeListener((v,f) -> {
-            GradientDrawable bg=app.panel(f?0xffe50924:Color.TRANSPARENT,false);
+            GradientDrawable bg=app.panel(f?TVTheme.RED:Color.TRANSPARENT,false);
             bg.setStroke(0,Color.TRANSPARENT);
             bg.setShape(GradientDrawable.OVAL);
             v.setBackground(bg);
@@ -76,7 +76,7 @@ final class TVControls extends FrameLayout {
         top.addView(name,new LinearLayout.LayoutParams(0,-2,1));
         clock=app.label("",13,Color.WHITE,true);
         top.addView(clock);
-        icon(top,R.drawable.ic_minimize,"Fullscreen",tools::fullscreen);
+        full=icon(top,R.drawable.ic_minimize,"Exit fullscreen",tools::fullscreen);
         addView(top,new LayoutParams(-1,-2,Gravity.TOP));
         LinearLayout bottom=app.stack(false);
         bottom.setPadding(dp(18),0,dp(18),dp(7));
@@ -123,10 +123,16 @@ final class TVControls extends FrameLayout {
         prompt.setVisibility(GONE);
         addView(prompt,p);
         setVisibility(INVISIBLE);
+        setOnClickListener(v -> hide());
+        video.setOnClickListener(v -> reveal());
         applyAudio();
         video.engine.setPlaybackSpeed(Float.parseFloat(RATES[rate]));
     }
     private void promptHide() { prompt.setVisibility(GONE);pause.requestFocus(); }
+    void fullscreenIcon(boolean wide) {
+        full.setImageResource(wide?R.drawable.ic_minimize:R.drawable.ic_maximize);
+        full.setContentDescription(wide?"Exit fullscreen":"Fullscreen");
+    }
     void ready() {
         reveal();
         removeCallbacks(tick);
@@ -150,7 +156,7 @@ final class TVControls extends FrameLayout {
             float x=edge+(end-edge)*(muted?0:level)/100;
             brush.setStrokeWidth(dp(3));brush.setColor(0x66ffffff);
             canvas.drawLine(edge,y,end,y,brush);
-            brush.setColor(isFocused()?0xffed1433:Color.WHITE);
+            brush.setColor(isFocused()?TVTheme.RED:Color.WHITE);
             canvas.drawLine(edge,y,x,y,brush);
             canvas.drawCircle(x,y,dp(isFocused()?7:5),brush);
         }

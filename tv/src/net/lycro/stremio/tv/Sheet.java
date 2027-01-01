@@ -33,7 +33,7 @@ final class Sheet extends FrameLayout {
         scroll.setOverScrollMode(OVER_SCROLL_NEVER);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setFocusable(false);
-        scroll.setBackground(app.panel(0xfa18181c,false));
+        scroll.setBackground(app.panel(TVTheme.SHEET,false));
         content=app.stack(false);
         content.setClickable(true);
         content.setPadding(app.dp(24),app.dp(16),app.dp(16),app.dp(16));

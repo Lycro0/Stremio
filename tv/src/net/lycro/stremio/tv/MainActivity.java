@@ -25,7 +25,7 @@ import java.util.concurrent.*;
 import static net.lycro.stremio.tv.Catalog.*;
 
 public final class MainActivity extends Activity {
-    private static final int WHITE = Color.WHITE, GRAY = 0xffcbccd3, BG = 0xff000000, RED = 0xffff2b42;
+    private static final int WHITE = Color.WHITE, GRAY = TVTheme.SECONDARY, BG = 0xff000000, RED = TVTheme.RED;
     private static final int MATCH = -1, WRAP = -2;
     private final Handler ui = new Handler(android.os.Looper.getMainLooper());
     final ExecutorService io = Executors.newFixedThreadPool(4);
@@ -136,6 +136,7 @@ public final class MainActivity extends Activity {
         addons=new JSONArray();
         metadata.clear();
         originalLanguages.clear();
+        featured.clear();served.clear();
         nextVideos.clear();
         cache.evictAll();
         SessionStore.ACCOUNT.clear(prefs);
@@ -223,7 +224,7 @@ public final class MainActivity extends Activity {
         section(continueRow,"Continue watching",() -> pagedPosters(page("Continue watching"),new JSONArray(rows),0));
         posters(continueRow,new JSONArray(rows));
     }
-    private final Set<String> served=new HashSet<>();
+    private final Set<String> served=new HashSet<>(),featured=new HashSet<>();
     private List<CatalogCursor> sources() {
         List<CatalogCursor> result=new ArrayList<>();
         for(int i=0;i<addons.length();i++) {
@@ -456,6 +457,7 @@ public final class MainActivity extends Activity {
                 choose(body,"rate","Default speed",TVControls.RATES,2,"×");
                 choose(body,"step","Seek distance",TVControls.STEPS,1," seconds");
                 choose(body,"hide","Hide controls after",TVControls.DELAYS,1," seconds");
+                choose(body,"filter","GPU upscaling",FilmSurface.FILTERS,0,"");
                 preference(body,"crop","Fill screen",false);
                 preference(body,"external","Use an external player",false);
                 append(body,label("An external player receives the full stream address and controls playback and progress.",14,GRAY,false));
@@ -603,7 +605,7 @@ public final class MainActivity extends Activity {
     GradientDrawable panel(int color, boolean focused) {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(color);
-        bg.setCornerRadius(dp(11));
+        bg.setCornerRadius(dp(8));
         bg.setStroke(focused?dp(2):1,focused?RED:0x26ffffff);
         return bg;
     }
@@ -614,9 +616,9 @@ public final class MainActivity extends Activity {
         button.setMinHeight(dp(44));
         button.setFocusable(true);
         button.setClickable(true);
-        button.setBackground(panel(0xff242426,false));
+        button.setBackground(panel(0xd12a2a2a,false));
         button.setOnFocusChangeListener((v,f) -> {
-            v.setBackground(panel(f ? 0xffb90726 : 0xc329292e,f));
+            v.setBackground(panel(f ? TVTheme.SELECTED : 0xd12a2a2a,f));
             button.setTextColor(WHITE);
         });
         button.setOnClickListener(v -> fn.run());
@@ -645,6 +647,7 @@ public final class MainActivity extends Activity {
         }
         root.removeAllViews();
         root.addView(next, MATCH, MATCH);
+        if(playing==null) TVTheme.transition(next);
         if (next.getTag() instanceof Integer) {
             int lastFocus = (Integer)next.getTag();
             View previous = next.findViewById(lastFocus);
@@ -743,10 +746,15 @@ public final class MainActivity extends Activity {
         item.setBackgroundColor(Color.TRANSPARENT);
         item.setTextColor(GRAY);
         item.setOnFocusChangeListener((v,f) -> {
-            item.setBackground(panel(f?0xffac0921:Color.TRANSPARENT,f));
+            item.setBackground(panel(f?TVTheme.SELECTED:Color.TRANSPARENT,f));
             item.setTextColor(f?WHITE:GRAY);
         });
         return item;
+    }
+    private void spotlight() {
+        ArrayList<JSONObject> recent=new ArrayList<>(catalog);
+        Collections.sort(recent,(a,b) -> b.optString("released").compareTo(a.optString("released")));
+        pagedPosters(page("New & Hot"),new JSONArray(recent),0);
     }
     private void showHome() {
         reloadLibrary=null;
@@ -757,7 +765,7 @@ public final class MainActivity extends Activity {
         home = scroll;
         LinearLayout body = stack(false);
         scroll.addView(body);
-        body.setPadding(dp(36),dp(16),dp(28),dp(36));
+        body.setPadding(dp(20),dp(6),dp(12),dp(36));
         LinearLayout nav = stack(true);
         append(nav,label("STREMIO    ",21,RED,true));
         append(nav,navItem("Home",this::showHome));
@@ -769,9 +777,17 @@ public final class MainActivity extends Activity {
         append(nav,navItem("Settings",this::settings));
         append(nav,navItem("Profiles",this::profiles));
         append(nav,navItem("Sources",() -> entry(true)));
+        int[] icons={0,R.drawable.ic_home,R.drawable.ic_search,R.drawable.ic_library,R.drawable.ic_discover,0,0,R.drawable.ic_settings,R.drawable.ic_person,0};
+        for(int i=1;i<nav.getChildCount();i++) {
+            TextView link=(TextView)nav.getChildAt(i);
+            link.setPadding(dp(7),dp(4),dp(7),dp(4));
+            if(icons[i]!=0) TVTheme.glyph(this,link,icons[i],WHITE);
+        }
         append(body,horizontal(nav));
         FrameLayout hero = new FrameLayout(this);
         int height = Math.max(210, Math.min(320, getResources().getConfiguration().screenHeightDp / 2));
+        hero.setBackground(TVTheme.rounded(this,TVTheme.SURFACE,12,false));
+        hero.setClipToOutline(true);
         body.addView(hero,MATCH,dp(height));
         PreviewBox box=new PreviewBox(this,io,prefs,false);
         hero.addView(box,MATCH,MATCH);
@@ -784,79 +800,155 @@ public final class MainActivity extends Activity {
         hero.addView(fade,MATCH,MATCH);
         LinearLayout info = stack(false);
         info.setGravity(Gravity.CENTER_VERTICAL);
-        info.setPadding(dp(12),0,dp(10),0);
-        hero.addView(info,(int)(getResources().getDisplayMetrics().widthPixels*.58),MATCH);
-        TextView header = label("Discover films and series",27,WHITE,true);
-        header.setMaxLines(2);
-        TextView copy = label("Browse popular titles or search by name.",14,GRAY,false);
-        copy.setMaxLines(height < 250 ? 2 : 3);
+        info.setPadding(dp(18),dp(15),dp(6),0);
+        hero.addView(info,(int)(getResources().getDisplayMetrics().widthPixels*.62),MATCH);
+        FrameLayout identity=new FrameLayout(this);
+        TextView header=label("Discover films and series",30,WHITE,true);
+        header.setMaxLines(1);
+        header.setEllipsize(TextUtils.TruncateAt.END);
+        identity.addView(header,new FrameLayout.LayoutParams(MATCH,WRAP,Gravity.CENTER_VERTICAL));
+        ImageView logo=new ImageView(this);
+        logo.setScaleType(ImageView.ScaleType.FIT_START);
+        identity.addView(logo,dp(200),MATCH);
+        info.addView(identity,MATCH,dp(height<250?40:54));
+        FrameLayout tags=new FrameLayout(this);
+        info.addView(tags,MATCH,dp(38));
+        TextView copy=label("Browse popular titles or search by name.",14,0xffd2d2d2,false);
+        copy.setMaxLines(2);
         copy.setEllipsize(TextUtils.TruncateAt.END);
-        append(info,header);
-        FrameLayout tags = new FrameLayout(this);
-        info.addView(tags,MATCH,dp(36));
         append(info,copy);
-        LinearLayout controls = stack(true);
-        List<JSONObject> pool = new ArrayList<>();
+        LinearLayout actions=stack(true);
+        LinearLayout dots=stack(true);
+        FrameLayout.LayoutParams placement=new FrameLayout.LayoutParams(WRAP,WRAP,Gravity.TOP|Gravity.START);
+        placement.setMargins(dp(18),dp(14),0,0);
+        hero.addView(dots,placement);
+        List<JSONObject> pool=new ArrayList<>();
         catalog=pool;
+        HeroDeck deck=new HeroDeck(featured);
+        LinearLayout save=stack(true);
+        Runnable showDetails=() -> { if(deck.current()!=null) details(deck.current()); };
+        TextView detailsButton=action("Details",showDetails);
+        append(actions,detailsButton);
+        TextView play=TVTheme.primary(this,"Watch now",() -> {
+            JSONObject item=deck.current();
+            if(item==null) return;
+            if("series".equals(item.optString("type"))) { details(item);return; }
+            String id=Account.id(item);
+            if(!metadata.containsKey(id)) metadata.put(id,item);
+            streams("movie",id,item.optString("name"));
+        });
+        append(actions,play);
+        actions.addView(save);
+        append(info,horizontal(actions));
+        LinearLayout navigation=stack(true);
+        FrameLayout.LayoutParams navPlace=new FrameLayout.LayoutParams(WRAP,WRAP,Gravity.END|Gravity.BOTTOM);
+        navPlace.setMargins(0,0,dp(8),dp(10));
+        hero.addView(navigation,navPlace);
         box.firstFrame=() -> {
             ui.removeCallbacks(rotate);
             ui.postDelayed(rotate,22000);
         };
-        int[] index = {0};
-        Runnable display = () -> {
-            if (pool.isEmpty()) return;
-            JSONObject t = pool.get(index[0]);
-            header.setText(t.optString("name"));
-            copy.setText(text(t,"description"));
-            tags.removeAllViews();
-            tags.addView(facts(t));
-            copy.setVisibility(prefs.getBoolean("synopsis",true)?View.VISIBLE:View.GONE);
-            artwork(scene,text(t,"background"),1080);
-            box.bind(t,review -> {
-                LinearLayout row=(LinearLayout)tags.getChildAt(0);
-                if (!review.critics.isEmpty()) row.addView(label("  RT "+review.critics,14,WHITE,true),Math.min(2,row.getChildCount()));
-            });
-        };
-        features = items -> {
-            if (home!=scroll) return;
-            boolean first=pool.isEmpty();
-            int active=Browsing.add(pool,items,first?-1:index[0],mix);
-            if (pool.isEmpty()) return;
-            index[0]=Math.max(0,active);
-            if (first) {
-                display.run();
-                ui.removeCallbacks(rotate);
-                ui.postDelayed(rotate,22000);
+        class Rotation implements Runnable,FeatureFeed {
+            final ArrayDeque<CatalogCursor> pages=new ArrayDeque<>();
+            boolean fetching;
+            Rotation() {
+                pages.add(CatalogCursor.top("movie",""));
+                pages.add(CatalogCursor.top("series",""));
             }
-        };
-        rotate = new Runnable() {
-            public void run() {
-                if (pool.size() > 1 && resumed && screen() == home && prefs.getBoolean("rotate",true) && scroll.getScrollY()<dp(height/2)) {
-                    index[0] = (index[0]+1)%pool.size();
-                    display.run();
-                }
+            void select() {
+                JSONObject t=deck.current();
+                header.setText(t.optString("name"));
+                logo.setImageDrawable(null);
+                header.setVisibility(View.VISIBLE);
+                String art=text(t,"logo");
+                if(art.isEmpty()) art="https://images.metahub.space/logo/medium/"+Account.id(t)+"/img";
+                String url=art;
+                MainActivity.this.art.execute(() -> {
+                    try {
+                        Bitmap result=image(url,390);
+                        ui.post(() -> {
+                            if(deck.current()!=t || result==null || isDestroyed()) return;
+                            logo.setImageBitmap(result);
+                            header.setVisibility(View.INVISIBLE);
+                        });
+                    } catch(Exception ignored) {}
+                });
+                TVTheme.progress(MainActivity.this,dots,deck.position(),pool.size());
+                copy.setText(text(t,"description"));
+                tags.removeAllViews();
+                LinearLayout facts=facts(t);
+                tags.addView(facts);
+                copy.setVisibility(prefs.getBoolean("synopsis",true)?View.VISIBLE:View.GONE);
+                artwork(scene,text(t,"background"),1280);
+                boolean restore=save.hasFocus() || tags.hasFocus();
+                save.removeAllViews();
+                append(save,saveButton(t));
+                if(restore) detailsButton.requestFocus();
+                box.bind(t,review -> {
+                    if(review.critics.isEmpty() || deck.current()!=t) return;
+                    TextView score=label(review.critics,13,WHITE,true);
+                    TVTheme.glyph(MainActivity.this,score,R.drawable.critics,WHITE);
+                    score.getCompoundDrawables()[0].setTintList(null);
+                    facts.addView(score,Math.min(2,facts.getChildCount()));
+                });
+                ui.removeCallbacks(this);
                 ui.postDelayed(this,22000);
             }
-        };
-        append(controls,action("Details",() -> { if (!pool.isEmpty()) details(pool.get(index[0])); }));
-        for (int step : new int[]{-1,1}) {
-            append(controls,action(step < 0 ? "‹  Prev" : "Next  ›",() -> {
-                if (pool.isEmpty()) return;
-                index[0] = (index[0]+pool.size()+step)%pool.size();
-                display.run();
-                ui.removeCallbacks(rotate);
-                ui.postDelayed(rotate,22000);
-            }));
+            void advance(int step,boolean manual) {
+                if(deck.move(step,pool,library.keySet())) { select();return; }
+                if(step<0) { if(manual) toast("First title");return; }
+                if(fetching) return;
+                if(pages.isEmpty()) { if(manual) toast("End of featured titles");return; }
+                fetching=true;
+                CatalogCursor page=pages.remove();
+                io.execute(() -> {
+                    try {
+                        JSONArray fresh=page.accept(json(page.url()).getJSONArray("metas"));
+                        ui.post(() -> {
+                            if(isDestroyed() || home!=scroll) return;
+                            fetching=false;
+                            if(!page.exhausted) pages.add(page);
+                            Browsing.add(pool,fresh,-1,mix);
+                            advance(1,manual);
+                        });
+                    } catch(Exception e) { ui.post(() -> {
+                        fetching=false;
+                        if(home==scroll && !isDestroyed()) advance(1,manual);
+                    }); }
+                });
+            }
+            public void add(JSONArray items) {
+                if(home!=scroll) return;
+                Browsing.add(pool,items,-1,mix);
+                if(deck.current()==null && !pool.isEmpty()) advance(1,false);
+            }
+            public void run() {
+                if(home!=scroll) return;
+                if(resumed && screen()==home && sheets.isEmpty() && prefs.getBoolean("rotate",true)
+                        && scroll.getScrollY()<dp(height/2)) advance(1,false);
+                else ui.postDelayed(this,22000);
+            }
         }
-        append(controls,sound(box));
-        append(info,horizontal(controls));
+        Rotation rotation=new Rotation();
+        features=rotation;
+        rotate=rotation;
+        append(navigation,action("‹",() -> rotation.advance(-1,true)));
+        append(navigation,action("›",() -> rotation.advance(1,true)));
+        append(navigation,sound(box));
+        LinearLayout chips=stack(true);
+        append(chips,action("Series",() -> openCatalog(CatalogCursor.top("series",""))));
+        append(chips,action("Films",() -> openCatalog(CatalogCursor.top("movie",""))));
+        append(chips,action("New & Hot",this::spotlight));
+        append(chips,action("Categories   ▾",this::discover));
+        append(chips,action("Downloads",downloads::show));
+        append(chips,action("Collections",collections::show));
+        append(body,horizontal(chips));
         continueRow=stack(false);
         body.addView(continueRow);
         resumeRow();
         // Some launchers leave the window in touch mode. The first remote
         // direction should move the highlight instead of just acquiring one.
         View homeButton = nav.getChildAt(1);
-        View detailsButton = controls.getChildAt(0);
         homeButton.setId(View.generateViewId());
         detailsButton.setId(View.generateViewId());
         homeButton.setNextFocusDownId(detailsButton.getId());
@@ -894,28 +986,28 @@ public final class MainActivity extends Activity {
             LinearLayout card = stack(false);
             card.setPadding(dp(5),dp(5),dp(5),dp(5));
             card.setFocusable(true);
-            card.setOnFocusChangeListener((v,f) -> v.setBackground(panel(f ? 0xff302832 : BG,f)));
             card.setOnClickListener(v -> details(title));
             ImageView poster = new ImageView(this);
             poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            poster.setBackgroundColor(0xff1d1d21);
+            TVTheme.poster(this,card,poster);
             card.addView(poster,dp(105),dp(157));
             urls.add(text(title,"poster"));
             TextView name = label(" "+title.optString("name"),12,WHITE,true);
+            name.setGravity(Gravity.CENTER);
             name.setSingleLine();
             name.setEllipsize(TextUtils.TruncateAt.END);
             card.addView(name,dp(105),dp(26));
             row.addView(card);
         }
         Runnable visible = () -> {
-            if (isDestroyed() || !rail.isShown()) return;
+            if (isDestroyed() || !rail.isShown() || playing!=null) return;
+            boolean onScreen=rail.getGlobalVisibleRect(new android.graphics.Rect());
             int left = rail.getScrollX() - dp(230), right = rail.getScrollX() + rail.getWidth() + dp(230);
             for (int i=0;i<row.getChildCount();i++) {
                 LinearLayout card = (LinearLayout)row.getChildAt(i);
                 ImageView image = (ImageView)card.getChildAt(0);
-                if (card.getRight()<left || card.getLeft()>right) {
-                    image.setTag(null);
-                    image.setImageDrawable(null);
+                if (!onScreen || card.getRight()<left || card.getLeft()>right) {
+                    if(image.getTag()!=null) { image.setTag(null);image.setImageDrawable(null); }
                 } else if (image.getTag()==null) artwork(image,urls.get(i),235);
             }
         };
@@ -1164,10 +1256,10 @@ public final class MainActivity extends Activity {
         int h=Math.max(190,getResources().getConfiguration().screenHeightDp*45/100);
         screen.addView(hero,MATCH,dp(h));
         PreviewBox preview=new PreviewBox(this,io,prefs,false);
-        hero.addView(preview,new FrameLayout.LayoutParams(dp(h*16/9),MATCH,Gravity.RIGHT));
+        hero.addView(preview,new FrameLayout.LayoutParams(MATCH,MATCH));
         artwork(preview.art,text(item,"background"),1000);
         View tint=new View(this);
-        tint.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,new int[]{BG,BG,0x00000000,0x00000000}));
+        tint.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,new int[]{BG,0xe9000000,0x43000000,0x00000000}));
         hero.addView(tint,MATCH,MATCH);
         LinearLayout info=stack(false);
         info.setGravity(Gravity.CENTER_VERTICAL);
@@ -1196,12 +1288,12 @@ public final class MainActivity extends Activity {
             if (!id.equals(meta.optString("id")) || !type.equals(meta.optString("type"))) throw new IllegalArgumentException();
             metadata.put(id,meta);
             boolean series=type.equals("series");
-            if (!series) append(buttons,action("Play",() -> streams(type,id,item.optString("name"))));
+            if (!series) append(buttons,TVTheme.primary(this,"Play",() -> streams(type,id,item.optString("name"))));
             else {
                 JSONObject state=progress(library.get(id));
                 String video=state==null?"":state.optString("video_id");
                 if (video.startsWith(id+":") && state.optInt("timeOffset")>0)
-                    append(buttons,action("Resume",() -> streams(type,video,item.optString("name"))));
+                    append(buttons,TVTheme.primary(this,"Resume",() -> streams(type,video,item.optString("name"))));
             }
             append(buttons,saveButton(meta));
             TextView trailer=action("Trailer",() -> toast("No verified trailer available yet."));
@@ -1866,6 +1958,21 @@ public final class MainActivity extends Activity {
         resumeAt=prefs.getInt(key,0);
         playMedia(Uri.fromFile(file),key);
     }
+    void restartWithFilter(int mode) {
+        FilmSurface previous=playing;
+        Uri uri=previous.uri;
+        String key=positionKey;
+        int at=previous.getCurrentPosition();
+        boolean run=previous.engine.getPlayWhenReady();
+        int old=prefs.getInt("filter",0);
+        prefs.edit().putInt("filter",mode).apply();
+        positionKey=null;
+        onBackPressed();
+        resumeAt=at;
+        playMedia(uri,key);
+        if(!run) playing.pause();
+        if(!prefs.getBoolean("remember",true)) prefs.edit().putInt("filter",old).apply();
+    }
     private void playMedia(Uri uri,String key) {
         boolean offline=key!=null && key.startsWith("offline/");
         positionKey = key;
@@ -1921,6 +2028,15 @@ public final class MainActivity extends Activity {
             @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
                 if(playing!=video || video.released) return;
                 android.util.Log.w("StremioTransport",error.getErrorCodeName());
+                if(video.filter>0) {
+                    ui.post(() -> {
+                        if(playing!=video) return;
+                        while(!sheets.isEmpty()) sheets.getLast().dismiss();
+                        restartWithFilter(0);
+                        toast("Retrying with direct output.");
+                    });
+                    return;
+                }
                 wait.setVisibility(View.GONE);
                 new Sheet.Builder(MainActivity.this).setTitle("Playback unavailable")
                     .setMessage("Try this stream again or choose another source.")

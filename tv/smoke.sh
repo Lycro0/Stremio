@@ -92,6 +92,7 @@ test "$(grep -c "Commit scrub" smoke/player.log)" = 1
 key MENU
 capture tools "Playback tools"
 key BACK
+python3 tv/tests/touch.py player
 key BACK
 key BACK DPAD_RIGHT DPAD_CENTER
 capture account "Stremio account"
@@ -138,6 +139,7 @@ sleep 3
 key DPAD_CENTER
 sleep 4
 capture original-home "Unmute"
+python3 tv/tests/touch.py discover
 adb logcat -d -s AndroidRuntime:E > smoke/crash.log
 ! grep -q 'FATAL EXCEPTION' smoke/crash.log
 echo "Android TV installation, launcher, remote navigation and restart passed"

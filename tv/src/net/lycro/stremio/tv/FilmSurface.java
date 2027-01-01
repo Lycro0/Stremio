@@ -20,11 +20,9 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 final class FilmSurface extends FrameLayout {
     final ExoPlayer engine;
     final SurfaceView surface;
-    final UriSource source;
-    static final class UriSource {
-        final android.net.Uri uri;
-        UriSource(android.net.Uri uri) { this.uri=uri; }
-    }
+    final android.net.Uri uri;
+    static final String[] FILTERS={"Off · direct output","Lanczos · 720p","Lanczos · 1080p","Lanczos · display resolution"};
+    int filter;
     private final TextView[] text=new TextView[2];
     private final ImageView bitmap;
     final Captions[] external=new Captions[2];
@@ -65,7 +63,8 @@ final class FilmSurface extends FrameLayout {
     FilmSurface(MainActivity app,SharedPreferences prefs,android.net.Uri uri,boolean trailer,String original) {
         super(app);
         this.app=app;
-        source=new UriSource(uri);
+        this.uri=uri;
+        filter=trailer?0:prefs.getInt("filter",0);
         setBackgroundColor(Color.BLACK);
         setFocusable(true);
         surface=new SurfaceView(app);
@@ -110,7 +109,7 @@ final class FilmSurface extends FrameLayout {
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT,"off".equals(lang));
         if(!"off".equals(lang) && !lang.isEmpty()) tracks.setPreferredTextLanguage(lang);
         if(!trailer && prefs.getBoolean("original",true) && !original.isEmpty())
-            tracks.setPreferredAudioLanguages(original,audio);
+            tracks.setPreferredAudioLanguages(audio.isEmpty()?new String[]{original}:new String[]{original,audio});
         else if(!audio.isEmpty()) tracks.setPreferredAudioLanguage(audio);
         engine.setTrackSelectionParameters(tracks.build());
         engine.addListener(new Player.Listener() {
@@ -133,7 +132,14 @@ final class FilmSurface extends FrameLayout {
         });
     }
     void open(int resume) {
-        engine.setMediaItem(MediaItem.fromUri(source.uri),Math.max(0,resume));
+        if(filter>0) {
+            int w=app.getResources().getDisplayMetrics().widthPixels;
+            int h=app.getResources().getDisplayMetrics().heightPixels;
+            int max=filter==1?720:filter==2?1080:h;
+            engine.setVideoEffects(java.util.Collections.singletonList(
+                androidx.media3.effect.LanczosResample.scaleToFit(Math.min(w,max*16/9),Math.min(h,max))));
+        }
+        engine.setMediaItem(MediaItem.fromUri(uri),Math.max(0,resume));
         engine.prepare();
         post(sidecars);
     }

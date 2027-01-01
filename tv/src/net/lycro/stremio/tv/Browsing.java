@@ -33,7 +33,7 @@ final class Browsing {
     static int add(List<JSONObject> pool,JSONArray items,int current,Random random) {
         Set<String> seen=new HashSet<>();
         for (JSONObject item:pool) seen.add(item.optString("id"));
-        for (int i=0;i<items.length() && pool.size()<400;i++) {
+        for (int i=0;i<items.length();i++) {
             JSONObject item=items.optJSONObject(i);
             if (item==null || !item.optString("id").matches("tt[0-9]+")
                     || !item.optString("background").startsWith("https://")

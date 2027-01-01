@@ -80,7 +80,7 @@ final class PreviewBox extends FrameLayout implements TextureView.SurfaceTexture
     }
     void sound() {
         if (decoder==null) return;
-        float volume=prefs.getBoolean("muted",false)?0:1;
+        float volume=prefs.getBoolean("muted",false)?0:prefs.getInt("previewLevel",100)/100f;
         decoder.setVolume(volume,volume);
     }
     private void stop() {
@@ -123,7 +123,7 @@ final class PreviewBox extends FrameLayout implements TextureView.SurfaceTexture
                 surface=new Surface(texture.getSurfaceTexture());
                 player.setSurface(surface);
                 player.setVolume(0,0);
-                player.setLooping(!clip || prefs.getBoolean("loop",false));
+                player.setLooping(clip && prefs.getBoolean("loop",false));
                 player.setOnErrorListener((mp,what,extra) -> { if (mp==decoder) {
                     android.util.Log.w("StremioPreview","Player failed "+what+"/"+extra);
                     error();

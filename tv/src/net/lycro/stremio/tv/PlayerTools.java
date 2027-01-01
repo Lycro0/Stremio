@@ -15,7 +15,7 @@ final class PlayerTools {
     final FilmSurface video;
     final MainActivity app;
     private Bitmap capture;
-    private boolean immersive=true;
+    private boolean full=true;
 
     PlayerTools(TVControls c) { controls=c;video=c.video;app=c.app; }
     private TrackPanel.Menu menu() { return controls.tracks.new Menu(); }
@@ -68,6 +68,12 @@ final class PlayerTools {
     }
     void picture() {
         TrackPanel.Menu m=menu();
+        if(!controls.trailer) m.add("Upscaling   ·   "+FilmSurface.FILTERS[video.filter],() ->
+            new Sheet.Builder(app).setTitle("Upscaling")
+                .setMessage("Lanczos uses the GPU and restarts the stream at this position. Choose direct output on slower devices.")
+                .setSingleChoiceItems(FilmSurface.FILTERS,video.filter,(d,i) -> {
+                    if(i!=video.filter) app.restartWithFilter(i);
+                }).show());
         m.add("Automatic quality",() -> video.engine.setTrackSelectionParameters(video.engine.getTrackSelectionParameters()
                 .buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO).clearVideoSizeConstraints().build()));
         for(Tracks.Group group:video.engine.getCurrentTracks().getGroups()) {
@@ -104,12 +110,14 @@ final class PlayerTools {
         m.add("Switch stream",app::onBackPressed);
         m.show("Picture and quality");
     }
-    @SuppressWarnings("deprecation")
     void fullscreen() {
-        immersive=!immersive;
-        if(immersive) app.getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        else app.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        app.getWindow().getDecorView().setSystemUiVisibility(immersive?View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION:View.SYSTEM_UI_FLAG_VISIBLE);
+        full=!full;
+        android.widget.FrameLayout.LayoutParams bounds=(android.widget.FrameLayout.LayoutParams)video.getLayoutParams();
+        int horizontal=full?0:app.dp(60);
+        int vertical=full?0:app.dp(34);
+        bounds.setMargins(horizontal,vertical,horizontal,vertical);
+        video.setLayoutParams(bounds);
+        controls.fullscreenIcon(full);
     }
     private void pip() {
         if(Build.VERSION.SDK_INT>=26 && app.getPackageManager().hasSystemFeature("android.software.picture_in_picture")) {
@@ -191,7 +199,7 @@ final class PlayerTools {
         m.add("Picture in picture",this::pip);
         m.add("Capture frame",this::capture);
         m.add("Show last capture",this::revealCapture);
-        String url=video.source.uri.toString();
+        String url=video.uri.toString();
         if(Catalog.https(url)) {
             if(!controls.trailer) {
                 m.add("Switch stream",app::onBackPressed);
@@ -203,7 +211,7 @@ final class PlayerTools {
             m.add("External player",() -> {
                 try {
                     video.pause();
-                    app.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(video.source.uri,"video/*"));
+                    app.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(video.uri,"video/*"));
                 } catch(RuntimeException missing) { app.toast("No external player available."); }
             });
         }

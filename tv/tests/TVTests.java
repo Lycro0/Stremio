@@ -144,6 +144,17 @@ public final class TVTests {
         check(Browsing.add(pool,incoming,current,random)==current && pool.size()==75);
         check(Browsing.selection(pool,"movie",false).isEmpty());
         check(Browsing.selection(pool,"series",true).size()==75);
+        java.util.Set<String> history=new java.util.HashSet<>();
+        HeroDeck deck=new HeroDeck(history);
+        java.util.Set<String> blocked=java.util.Collections.singleton("tt2");
+        for(int i=0;i<74;i++) {
+            check(deck.move(1,pool,blocked));
+            check(!blocked.contains(Account.id(deck.current())) && history.size()==i+1);
+            java.util.Collections.shuffle(pool,random);
+        }
+        JSONObject last=deck.current();
+        check(!deck.move(1,pool,blocked) && deck.current()==last);
+        check(deck.move(-1,pool,blocked) && deck.move(1,pool,blocked) && deck.current()==last);
         System.out.println(checks+" TV checks passed for accounts, providers, progress and update selection.");
     }
 }

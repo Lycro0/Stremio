@@ -20,15 +20,16 @@ cp ../app/ui/assets/images/ratings/rating-tvmaze.png "$tmp/res/drawable/tvmaze.p
 for icon in tmdb trakt metacritic letterboxd anime ebert; do
   cp "../app/ui/assets/images/ratings/rating-$icon.png" "$tmp/res/drawable/$icon.png"
 done
+deps=$(python3 media.py)
+IFS=: read -ra libraries <<< "$deps"
+unzip -oq "$out/media/media3-effect-1.5.1.aar" "assets/shaders/*" -d "$tmp"
 "$tools/aapt2" compile --dir "$tmp/res" -o "$tmp/resources.zip"
-"$tools/aapt2" link -I "$android" --manifest AndroidManifest.xml -o "$tmp/base.apk" --java "$tmp" "$tmp/resources.zip"
+"$tools/aapt2" link -I "$android" --manifest AndroidManifest.xml -A "$tmp/assets" -o "$tmp/base.apk" --java "$tmp" "$tmp/resources.zip"
 compiler="$out/ecj.jar"
 if [[ ! -s "$compiler" ]]; then
   curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/eclipse/jdt/ecj/3.39.0/ecj-3.39.0.jar -o "$compiler"
 fi
 echo "01f5a92ac19bb2b3bf85e295a68f2c73c264369109158b566ce9b490af982948  $compiler" | sha256sum -c -
-deps=$(python3 media.py)
-IFS=: read -ra libraries <<< "$deps"
 java -jar "$compiler" -1.8 -encoding UTF-8 -g:none -classpath "$android:$deps" -d "$tmp/classes" "$tmp/net/lycro/stremio/tv/R.java" src/net/lycro/stremio/tv/*.java
 (
   cd "$tmp"

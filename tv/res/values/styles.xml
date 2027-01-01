@@ -1,8 +1,10 @@
 <resources>
     <style name="TV" parent="android:style/Theme.Material.NoActionBar.Fullscreen">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#ff3348</item>
-        <item name="android:windowBackground">#09090C</item>
+        <item name="android:colorAccent">#e50914</item>
+        <item name="android:windowBackground">#000000</item>
         <item name="android:windowNoTitle">true</item>
+        <item name="android:scrollbars">none</item>
+        <item name="android:overScrollMode">never</item>
     </style>
 </resources>
