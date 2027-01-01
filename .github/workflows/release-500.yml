@@ -47,7 +47,13 @@ jobs:
         if: steps.vcpkg-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          vcpkg install --triplet=x64-windows-v3-static-md-release --overlay-triplets="$PWD/triplets" --overlay-ports="$PWD/vcpkg-overlays" --x-install-root="$PWD/vcpkg_installed"
+          # A Windows file handle can temporarily block the Boost source tree rename.
+          foreach ($attempt in 1..3) {
+            vcpkg install --triplet=x64-windows-v3-static-md-release --overlay-triplets="$PWD/triplets" --overlay-ports="$PWD/vcpkg-overlays" --x-install-root="$PWD/vcpkg_installed"
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            if ($attempt -eq 3) { exit $LASTEXITCODE }
+            Start-Sleep -Seconds 12
+          }
       - name: Save vcpkg cache
         if: steps.vcpkg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4

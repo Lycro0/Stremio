@@ -91,6 +91,60 @@ fn percentage(value: &str) -> Option<String> {
     (n <= 100).then(|| format!("{n}%"))
 }
 
+/// Some older series only publish an MPX trailer in the title video carousel.
+/// Each caption and identifier must belong to the same tile.
+fn carousel_trailer(html: &str, name: &str) -> Option<String> {
+    let slides = html
+        .split_once(r#"data-qa="videos-carousel""#)?
+        .1
+        .split_once("</carousel-slider>")?
+        .0;
+    slides.split("<tile-video").skip(1).find_map(|tile| {
+        let tile = tile.split_once("</tile-video>")?.0;
+        let caption = tile.split_once("alt=\"")?.1.split_once('"')?.0;
+        let (title, kind) = caption.rsplit_once(": ")?;
+        if slug(title) != name
+            || !matches!(
+                slug(kind).as_str(),
+                "official_trailer"
+                    | "series_trailer"
+                    | "season_1_trailer"
+                    | "trailer"
+                    | "trailer_1"
+                    | "trailer_2"
+                    | "trailer_3"
+            )
+        {
+            return None;
+        }
+        let provider = tile.split_once("data-mpx-id=\"")?.1.split_once('"')?.0;
+        let id = tile.split_once("data-public-id=\"")?.1.split_once('"')?.0;
+        (!provider.is_empty()
+            && provider.bytes().all(|v| v.is_ascii_digit())
+            && (6..=24).contains(&id.len())
+            && id
+                .bytes()
+                .all(|v| v.is_ascii_alphanumeric() || matches!(v, b'_' | b'-')))
+        .then(|| format!("https://link.theplatform.com/s/NGweTC/media/{id}?formats=M3U+none"))
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn only_match_own_carousel_trailer() {
+    let page = r#"<carousel-slider data-qa="videos-carousel"><tile-video alt="Dexter: Series Trailer" data-mpx-id="1234" data-public-id="uY8KGi5l4Lgk"></tile-video></carousel-slider>"#;
+    assert!(carousel_trailer(page, "dexter").is_some());
+    assert!(carousel_trailer(page, "dexter_new_blood").is_none());
+    assert!(
+        carousel_trailer(
+            &page.replace("Series Trailer", "Red Band Trailer"),
+            "dexter"
+        )
+        .is_none()
+    );
+    assert!(carousel_trailer(&page.replace("uY8KGi5l4Lgk", "evil/../file"), "dexter").is_none());
+}
+
 fn parse(html: &str, name: &str, year: &str, series: bool) -> Option<Review> {
     let json = html
         .split_once("application/ld+json\">")?
@@ -128,6 +182,9 @@ fn parse(html: &str, name: &str, year: &str, series: bool) -> Option<Review> {
         result.trailer = Some(format!(
             "https://link.theplatform.com/s/NGweTC/media/{id}?formats=M3U+none"
         ));
+    }
+    if result.trailer.is_none() {
+        result.trailer = carousel_trailer(html, name);
     }
     result.critics = data["aggregateRating"]["ratingValue"]
         .as_str()
