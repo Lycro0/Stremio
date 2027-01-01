@@ -1,0 +1,95 @@
+name: Stremio 5.0.0 iPhone verification
+on:
+  push:
+    branches: [release/iphone-5.0.0]
+permissions:
+  contents: read
+jobs:
+  iphone:
+    # arm64 macOS runners are capacity-constrained; Intel builds iOS arm64 fine.
+    runs-on: macos-26-intel
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: xcodebuild -version
+      - run: echo "IOS_BUILD_NUMBER=48" >> "$GITHUB_ENV"
+      - name: Stage and verify embedded runtime
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fLsS --retry 10 --retry-all-errors --retry-delay 10 --max-time 180 https://github.com/Lycro0/Stremio/releases/download/ios-preview-2-1/StremioOLED.ipa -o runtime.ipa
+          echo "6d2d432d5cb760ad12ae26beacf78cdc2f11b99668b8db54e83c9713bfd4d935  runtime.ipa" | shasum -a 256 -c -
+          framework="Payload/StremioOLED.app/Frameworks/discord_partner_sdk.framework"
+          unzip -oq runtime.ipa "$framework/*"
+          echo "DISCORD_IOS_FRAMEWORK=$RUNNER_TEMP/$framework" >> "$GITHUB_ENV"
+      - name: Build and test
+        run: |
+          set -o pipefail
+          bash ios/build.sh 2>&1 | tee "$RUNNER_TEMP/build.log" | grep -Ev '^    (/|cd |export )|^(SwiftCompile|SwiftDriver|CompileC|Copy|Process|Extract|Ld |Touch|Register|    cd )' || { tail -50 "$RUNNER_TEMP/build.log"; exit 1; }
+          grep -Ei 'warning:|error:|passed| PASS|BUILD SUCCEEDED' "$RUNNER_TEMP/build.log" || true
+      - name: Verify iPhone version and build
+        run: |
+          set -euo pipefail
+          plist=Payload/StremioOLED.app/Info.plist
+          test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "5.0.0"
+          test "$(plutil -extract CFBundleIdentifier raw "$plist")" = "net.lycro.stremiooled"
+          test "$(plutil -extract CFBundleVersion raw "$plist")" = "48"
+          for icon in imdb critics-positive critics-negative audience-positive audience-negative tmdb tvmaze trakt metacritic kitsu anime ebert letterboxd; do
+            test -s "Payload/StremioOLED.app/rating-$icon.png"
+          done
+          mv stremio.ipa Stremio-5.0.0.ipa
+          shasum -a 256 Stremio-5.0.0.ipa > ipa.sha256
+      - uses: actions/upload-artifact@v7
+        with:
+          name: iphone
+          path: |
+            Stremio-5.0.0.ipa
+            ipa.sha256
+          if-no-files-found: error
+
+  simulator:
+    name: iPhone Simulator
+    runs-on: macos-26-intel
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build and launch on iOS Simulator
+        run: bash scripts/ios_simulator.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: simulator-smoke
+          path: |
+            smoke/home.png
+            smoke/clips.png
+            smoke/detail.png
+            smoke/series.png
+            smoke/search.png
+            smoke/library.png
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: playback-check
+          path: smoke/native-*
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: simulator-other
+          path: |
+            smoke/*
+            !smoke/native-*
+            !smoke/home.png
+            !smoke/clips.png
+            !smoke/detail.png
+            !smoke/series.png
+            !smoke/search.png
+            !smoke/library.png
+          if-no-files-found: warn

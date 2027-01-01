@@ -34,7 +34,7 @@ struct SettingsView: View {
     @State private var resetBrowsing = false
     @AppStorage("browse.portraits") private var portraits = true
     @AppStorage("browse.hideSpoilers") private var hideSpoilers = false
-    @AppStorage("clips.muted") private var muteClips = true
+    @AppStorage("clips.muted") private var muteClips = false
     @AppStorage("clips.autoplay") private var autoplay = true
     @AppStorage("clips.preload") private var preload = true
     @AppStorage("search.remember") private var rememberSearch = true
@@ -96,7 +96,7 @@ struct SettingsView: View {
                     fill = false
                     loop = true
                     rotate = true
-                    muteClips = true
+                    muteClips = false
                     autoplay = true
                     preload = true
                 }
@@ -189,7 +189,7 @@ struct SettingsView: View {
                     Toggle("Favor lists with titles you watch or save", isOn: $personalize)
                 }
                 Toggle("Shuffle unseen Discover titles", isOn: $shuffleDiscover)
-                Toggle("Play muted Home trailers", isOn: $homeAutoplay)
+                Toggle("Autoplay Home and title trailers", isOn: $homeAutoplay)
                 Toggle("Preload the next Home trailer", isOn: $warmNext)
                 Toggle("Show Home descriptions", isOn: $synopsis)
                 Toggle("Show Home ratings", isOn: $scores)
@@ -202,7 +202,7 @@ struct SettingsView: View {
                 Toggle("Autoplay trailers in Clips", isOn: $autoplay)
                 Toggle("Loop clips", isOn: $loop)
                 Toggle("Fill screen in Clips", isOn: $fill)
-                Toggle("Mute trailers in Clips", isOn: $muteClips)
+                Toggle("Mute all trailers", isOn: $muteClips)
                 Toggle("Preload the next clip", isOn: $preload)
                 Toggle("Rotten Tomatoes scores and trailers", isOn: Binding(get: { !disableIndex }, set: { disableIndex = !$0 }))
                 Button("Reset browsing settings") { resetBrowsing = true }
@@ -235,6 +235,7 @@ struct SettingsView: View {
         if matches(GroupName.about.rawValue) {
             Section("About stremio") {
                 LabeledContent("Version", value: version)
+                UpdateSettings()
                 Link("Profile artwork · DreamWorks Animation", destination: URL(string: "https://www.dreamworks.com/movies/how-to-train-your-dragon")!)
                 Link("Source code (GPL-3.0)", destination: URL(string: "https://github.com/Lycro0/Stremio")!)
                 Link("Terms of Service", destination: URL(string: "https://www.stremio.com/tos")!)

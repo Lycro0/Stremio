@@ -19,8 +19,6 @@ private struct DetailMeta {
     var directors = [String]()
     var writers = [String]()
     var certification = ""
-    var trailers = [String]()
-    var trailerID: String?
     var videos = [String: DetailVideo]()
 
     init() {}
@@ -68,13 +66,6 @@ private struct DetailMeta {
         writers = people("writer", "writers")
         certification = text("certification")
         if certification.isEmpty { certification = text("ageRating") }
-        let streams = meta["trailerStreams"] as? [API.Object] ?? []
-        let raw = meta["trailers"] as? [API.Object] ?? []
-        let ids = streams.compactMap { $0["ytId"] as? String } + raw.compactMap { $0["source"] as? String }
-        for id in ids {
-            if let clean = TrailerPlayer.extractID(id), !trailers.contains(clean) { trailers.append(clean) }
-        }
-        trailerID = trailers.first
         for item in meta["videos"] as? [API.Object] ?? [] {
             guard let id = item["id"] as? String else { continue }
             var thumb: URL?
@@ -127,7 +118,15 @@ private enum DetailProgress {
     }
 }
 
+// A related title can be presented over a sheet without dismissing it.
+@MainActor private final class DetailPreviews: ObservableObject {
+    static let shared = DetailPreviews()
+    @Published var stack = [UUID]()
+}
+
 struct Detail: View {
+    @ObservedObject private var owners = DetailPreviews.shared
+    @State private var owner = UUID()
     let title: Title
     var openSources = false
     var episodeID: String? = nil
@@ -279,7 +278,12 @@ struct Detail: View {
     @State private var showPicker = false
     @State private var downloading = false
     @State private var previewing = false
-    @State private var previewMuted = true
+    @AppStorage("clips.muted") private var previewMuted = false
+    @AppStorage("home.autoplay") private var autoplay = true
+    @State private var onScreen = false
+    private var eligibleForPreview: Bool {
+        onScreen && owners.stack.last == owner && !blocked && !previewFailed && scenePhase == .active && !showPicker && playing == nil && trailerItem == nil
+    }
     @State private var previewFailed = false
     @State private var nativePreview = ClipPreview()
     @Environment(\.scenePhase) private var scenePhase
@@ -312,7 +316,20 @@ struct Detail: View {
             .alert("This episode isn’t available from your metadata add-ons.", isPresented: $unavailableEpisode) {
                 Button("OK") {}
             }
-            .onDisappear { previewing = false }
+            .onAppear {
+                if !owners.stack.contains(owner) { owners.stack.append(owner) }
+                onScreen = true
+            }
+            .onDisappear {
+                onScreen = false
+                previewing = false
+                owners.stack.removeAll { $0 == owner }
+            }
+            .task(id: eligibleForPreview && autoplay && !reduceMotion) {
+                guard eligibleForPreview, autoplay, !reduceMotion else { previewing = false; return }
+                do { try await Task.sleep(nanoseconds: HomeRotation.dwell) } catch { return }
+                if !Task.isCancelled && eligibleForPreview { previewing = true }
+            }
             .onAppear { reaction = ViewerPrefs.current.integer(forKey: reactionKey) }
             .task { if !metadataReady { await load() } }
             .task(id: title.catalogIdentity + String(portraits)) { await loadPeople() }
@@ -360,7 +377,7 @@ struct Detail: View {
         .onChange(of: progressTick) { _ in refreshSuggestion() }
         .onChange(of: season) { _ in episodeQuery = "" }
         .onChange(of: playing?.id) { _ in progressTick += 1 }
-        .fullScreenCover(item: $trailerItem) { item in TrailerPlayer(youtubeID: item.id, direct: item.id == meta.trailerID || item.id.isEmpty ? nativePreview.direct : nil) }
+        .fullScreenCover(item: $trailerItem) { _ in TrailerPlayer(direct: nativePreview.direct) }
     }
 
     @ViewBuilder private var page: some View {
@@ -392,9 +409,14 @@ struct Detail: View {
                                 Button {
                                     withAnimation(reduceMotion ? nil : .easeInOut) { expandedDescription.toggle() }
                                 } label: {
-                                    Text(meta.description).font(CinemaType.synopsis).lineSpacing(4)
-                                        .foregroundColor(NetflixTheme.synopsis).multilineTextAlignment(.leading)
-                                        .lineLimit(expandedDescription ? nil : 3)
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        Text(meta.description).font(CinemaType.synopsis).lineSpacing(4)
+                                            .foregroundColor(NetflixTheme.synopsis).multilineTextAlignment(.leading)
+                                            .lineLimit(expandedDescription ? nil : 3)
+                                        if meta.description.count > 110 {
+                                            Text(expandedDescription ? "Show less" : "Read more").font(.caption.bold())
+                                        }
+                                    }
                                 }.accessibilityHint(expandedDescription ? "Collapse description" : "Expand description")
                             }
                             if people.isEmpty {
@@ -422,23 +444,21 @@ struct Detail: View {
         return hero
             .overlay {
                 if let id = trailer, !previewFailed {
-                    if previewing {
-                        NativeTrailer(url: id, muted: previewMuted,
-                                  playing: scenePhase == .active && !showPicker && playing == nil && trailerItem == nil) {
+                    if eligibleForPreview && (previewing || (autoplay && !reduceMotion)) {
+                        NativeTrailer(url: id, muted: previewMuted, playing: previewing) {
                             previewing = false
                             previewFailed = true
-                        }.id(id)
-                    } else {
+                        }.id(id).opacity(previewing ? 1 : 0).allowsHitTesting(false)
+                    }
+                    if !previewing {
                         Button { previewing = true } label: {
                             Image(systemName: "play.circle").font(.system(size: 46)).shadow(radius: 3)
                         }.accessibilityLabel("Preview trailer")
                     }
-                } else if let id = meta.trailerID, !nativePreview.restricted, let url = URL(string: "https://www.youtube.com/watch?v=" + id) {
-                    Link("Open trailer ↗", destination: url).buttonStyle(.borderedProminent)
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                if previewing {
+                if previewing && trailer != nil && !previewFailed {
                     Button { previewMuted.toggle() } label: {
                         Image(systemName: previewMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                             .font(.footnote).frame(width: 32, height: 32)
@@ -605,20 +625,13 @@ struct Detail: View {
                 if metadataReady && related.isEmpty { await loadRelated() }
             }
         case .trailers:
-            if nativePreview.direct != nil && meta.trailers.isEmpty {
-                Button("Play trailer") { trailerItem = DetailTrailer(id: "") }
-            } else if meta.trailers.isEmpty { Text("No trailers available.").foregroundStyle(.secondary) }
-            ForEach(Array(meta.trailers.enumerated()), id: \.element) { index, id in
-                Button { trailerItem = DetailTrailer(id: id) } label: {
-                    VStack(alignment: .leading) {
-                        NetflixTheme.card.aspectRatio(16.0 / 9, contentMode: .fit)
-                            .overlay { CachedArtwork(url: URL(string: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg"), name: title.name, slot: .episode) }
-                            .overlay { Image(systemName: "play.circle.fill").font(.largeTitle).shadow(radius: 3) }
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                        Text("Trailer \(index + 1) · " + title.name).font(.subheadline.bold())
-                    }
-                }.accessibilityLabel("Play trailer \(index + 1) for " + title.name)
-            }
+            if nativePreview.direct != nil && !previewFailed {
+                Button { trailerItem = DetailTrailer(id: title.id) } label: {
+                    Label("Play full trailer", systemImage: "play.circle.fill").font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(NetflixTheme.card, in: RoundedRectangle(cornerRadius: 8))
+                }
+            } else { Text("No trailers available.").foregroundStyle(.secondary) }
         }
     }
 

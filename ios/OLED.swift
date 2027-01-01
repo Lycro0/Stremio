@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @StateObject var discord = DiscordPresence()
     @StateObject var viewers = ViewerDirectory()
+    @ObservedObject private var updates = AppUpdates.shared
     private var profile: Profile { viewers.session }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var launching = true
@@ -77,6 +78,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                 }
             }
             .defaultAppStorage(viewers.defaults)
+            .task { await updates.check(manual: false) }
+            .sheet(item: $updates.prompt) { UpdateDownload(asset: $0) }
             .accessibilityHidden(launching)
             .overlay {
                 if launching {
@@ -115,6 +118,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                     .environmentObject(profile)
                     .environmentObject(discord)
                     .defaultAppStorage(viewers.defaults)
+            .task { await updates.check(manual: false) }
+            .sheet(item: $updates.prompt) { UpdateDownload(asset: $0) }
             }
         }
     }

@@ -43,7 +43,7 @@ struct TitleLink<Label: View>: View {
         NavigationStack {
             Detail(title: title, openSources: openSources, episodeID: episodeID, release: release)
         }
-        .presentationDragIndicator(.visible)
+        .presentationDragIndicator(.hidden)
         .tint(.white)
         .modifier(TitleSheetStyle())
     }

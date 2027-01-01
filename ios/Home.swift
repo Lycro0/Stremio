@@ -301,7 +301,8 @@ struct HomeView: View {
     @State private var heroMeta = [String: HomeMeta]()
     @State private var heroIndex = 0
     @StateObject private var trailers = ClipPlayback()
-    @State private var heroMuted = true
+    @AppStorage("clips.muted") private var heroMuted = false
+    @State private var previewSelection: String?
     @AppStorage("home.preload") private var warmNext = true
     @AppStorage("preview.disableIndex") private var disableIndex = false
     @State private var seed = Int.random(in: 0..<Int.max)
@@ -361,7 +362,7 @@ struct HomeView: View {
                 #if targetEnvironment(simulator)
                 if ProcessInfo.processInfo.arguments.contains("-StremioDetails"), path.isEmpty,
                    let demo = Title(["id": "tt0903747", "type": "series", "name": "Breaking Bad"]) {
-                    path.append(demo)
+                    path.append(AppShellState.previewSample ?? demo)
                 }
                 if ProcessInfo.processInfo.arguments.contains("-StremioSwitcher") { choosingProfile = true }
                 if ProcessInfo.processInfo.arguments.contains("-StremioSeries") { selection = "Series" }
@@ -721,7 +722,7 @@ struct HomeView: View {
     private var heroActive: Bool {
         heroVisible && shell.tab == 0 && shell.detailDepth == 0 && path.isEmpty && scene == .active && !reduceMotion
             && !DemoCatalog.enabled && !editing && !choosingProfile && !pickingGenre
-            && !spotlightOpen && !activity && !ProcessInfo.processInfo.isLowPowerModeEnabled
+            && !spotlightOpen && !activity
     }
 
     private func trailer(_ index: Int) -> URL? {
@@ -735,7 +736,8 @@ struct HomeView: View {
     private func syncTrailers() {
         let current = trailer(heroIndex)
         let next = warmNext ? trailer((heroIndex + 1) % max(1, heroItems.count)) : nil
-        trailers.configure(current: current, next: next, playing: current != nil, muted: heroMuted)
+        let ready = heroItems.indices.contains(heroIndex) && previewSelection == heroItems[heroIndex].catalogIdentity
+        trailers.configure(current: current, next: next, playing: current != nil && ready, muted: heroMuted)
     }
 
     private struct RotationKey: Equatable {
@@ -758,7 +760,12 @@ struct HomeView: View {
                     seed = Int.random(in: 0..<Int.max)
                     rebuildFeatures(restart: true)
                 } else {
-                    withAnimation { heroIndex += 1 }
+                    // Prefer a title with a native stream without dropping the rest of the queue.
+                    let end = min(heroIndex + 4, heroItems.count)
+                    if let playable = ((heroIndex + 1)..<end).first(where: { trailer($0) != nil }) {
+                        heroItems.swapAt(heroIndex + 1, playable)
+                    }
+                    heroIndex += 1
                 }
                 return
             }
@@ -774,31 +781,50 @@ struct HomeView: View {
         return VStack(spacing: 12) {
             Color.clear.frame(height: min(530, max(420, UIScreen.main.bounds.width * 1.17)))
                 .overlay {
-                    TabView(selection: $heroIndex) {
-                        ForEach(Array(items.enumerated()), id: \.element.catalogIdentity) { index, title in
-                            HomeHeroCard(title: title, meta: heroMeta[title.catalogIdentity],
-                                         resume: resume.first { $0.title.catalogIdentity == title.catalogIdentity && !$0.upNext },
-                                         player: index == heroIndex ? current.flatMap { trailers.players[$0] } : nil,
-                                         index: index, total: items.count, muted: $heroMuted, saved: $saved)
-                                .tag(index)
+                    // Only the selected card owns a layer. Appending new catalogs
+                    // must never recycle the visible page or its playback clock.
+                    ZStack {
+                        if items.indices.contains(heroIndex) {
+                            let title = items[heroIndex]
+                            HomeHeroCard(title: title, meta: heroMeta[key.id],
+                                         resume: resume.first { $0.title.catalogIdentity == key.id && !$0.upNext },
+                                         player: previewSelection == key.id ? current.flatMap { trailers.players[$0] } : nil,
+                                         index: heroIndex, total: items.count, muted: $heroMuted, saved: $saved)
+                                .id(key.id)
                         }
                     }
-                    .tabViewStyle(.page(indexDisplayMode: .never))
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(DragGesture(minimumDistance: 18).onEnded { value in
+                        guard let step = HomeRotation.swipe(x: Double(value.translation.width),
+                                                           y: Double(value.translation.height)), items.count > 1 else { return }
+                        heroIndex = (heroIndex + step + items.count) % items.count
+                    })
+                    .accessibilityAdjustableAction { direction in
+                        guard items.count > 1 else { return }
+                        heroIndex = (heroIndex + (direction == .increment ? 1 : -1) + items.count) % items.count
+                    }
                     .onGeometryChange(for: Bool.self) { geo in
                         let rect = geo.frame(in: .named("feed"))
                         return rect.midY > 60 && rect.midY < UIScreen.main.bounds.height - 65
                     } action: { heroVisible = $0 }
                     .onDisappear {
                         heroVisible = false
+                        previewSelection = nil
                         trailers.configure(current: nil, next: nil, playing: false, muted: true)
                     }
                     .task(id: key) { await rotateFeature(key) }
-                    .onChange(of: heroIndex) { _ in heroMuted = true }
-                    .onChange(of: heroMuted) { _ in syncTrailers() }
-                    .onChange(of: heroActive) { if !$0 { heroMuted = true } }
-                    .task(id: [current, next]) {
+                    .task(id: heroActive && autoplay ? key.id : "") {
+                        previewSelection = nil
+                        syncTrailers()
+                        guard heroActive, autoplay, !key.id.isEmpty else { return }
+                        do { try await Task.sleep(nanoseconds: HomeRotation.dwell) } catch { return }
+                        guard !Task.isCancelled, heroActive, heroItems.indices.contains(heroIndex),
+                              key.id == heroItems[heroIndex].catalogIdentity else { return }
+                        previewSelection = key.id
                         syncTrailers()
                     }
+                    .onChange(of: heroMuted) { _ in syncTrailers() }
+                    .onChange(of: [current, next]) { _ in syncTrailers() }
                     .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { event in
                         if let url = trailer(heroIndex), let player = trailers.players[url],
                            let item = event.object as? AVPlayerItem, item === player.currentItem {
@@ -1526,7 +1552,7 @@ private struct SpotlightPanel: View {
                         .overlay {
                             CachedArtwork(url: info?.background ?? title.landscapeArtwork, name: title.name,
                                           slot: .backdrop, mediaID: title.id)
-                            if info?.direct != nil || info?.youtube != nil {
+                            if info?.direct != nil {
                                 Button { trailer = true } label: {
                                     Image(systemName: "play.circle").font(.system(size: 48)).shadow(radius: 4)
                                 }.accessibilityLabel("Play trailer")
@@ -1568,14 +1594,14 @@ private struct SpotlightPanel: View {
                     guard let item = try? await StremioServices.client.metadata(title, manifest: url) else { continue }
                     found = true
                     result.merge(item)
-                    if result.restricted || result.youtube != nil { break }
+                    if result.restricted || result.direct != nil { break }
                 }
                 if !found { result.restricted = !Parental.allows(certification: nil, genres: []) }
                 await result.enrich(title)
                 if !Task.isCancelled { preview = (title, result) }
             }
             .fullScreenCover(isPresented: $trailer) {
-                TrailerPlayer(youtubeID: info?.youtube ?? "", direct: info?.direct)
+                TrailerPlayer(direct: info?.direct)
             }
         }
     }

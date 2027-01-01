@@ -1,6 +1,13 @@
 import Foundation
 
 enum HomeRotation {
+    static let dwell: UInt64 = 5_000_000_000
+
+    static func swipe(x: Double, y: Double) -> Int? {
+        guard abs(x) > 48, abs(x) > 1.4 * abs(y) else { return nil }
+        return x < 0 ? 1 : -1
+    }
+
     /// Mix catalogues in rounds. Matches give a list up to three slots per
     /// round. New lists always get turns, even beside a large favourite.
     static func order(rows: [[String]], known: Set<String>, personalized: Bool,

@@ -16,6 +16,14 @@ import Foundation
             precondition(parse(html.replacingOccurrences(of: "the_glory/videos/oZKiqPaFhIfw", with: bad))?.trailer == nil)
         }
         precondition(parse(html.replacingOccurrences(of: "Trailer", with: "Clip"))?.trailer == nil)
+        let legacy = html.replacingOccurrences(of: "MPX", with: "none") + """
+        <carousel-slider data-qa="videos-carousel"><tile-video><rt-img alt="The Glory: Series Trailer"></rt-img><rt-button data-mpx-id="123" data-public-id="uY8KGi5l4Lgk"></rt-button></tile-video></carousel-slider>
+        """
+        precondition(parse(legacy)?.trailer?.lastPathComponent == "uY8KGi5l4Lgk")
+        for bad in ["Dexter: Series Trailer", "The Glory: Red Band Trailer", "The Glory: Clip"] {
+            precondition(parse(legacy.replacingOccurrences(of: "The Glory: Series Trailer", with: bad))?.trailer == nil)
+        }
+        precondition(parse(legacy.replacingOccurrences(of: "uY8KGi5l4Lgk", with: "../evil"))?.trailer == nil)
         print("Trailer identity, source and review checks passed")
     }
 }

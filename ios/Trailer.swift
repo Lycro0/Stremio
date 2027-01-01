@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct TrailerPlayer: View {
-    let youtubeID: String
+    @AppStorage("clips.muted") private var muted = false
     var direct: URL? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
@@ -12,13 +12,16 @@ struct TrailerPlayer: View {
         ZStack(alignment: .topTrailing) {
             Color.black.ignoresSafeArea()
             if let direct, !failed {
-                NativeTrailer(url: direct, muted: false, playing: phase == .active && !paused) { failed = true }
+                NativeTrailer(url: direct, muted: muted, playing: phase == .active && !paused) { failed = true }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle()).onTapGesture { paused.toggle() }
+                    .overlay(alignment: .bottomTrailing) {
+                        Button { muted.toggle() } label: {
+                            Image(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                .frame(width: 44, height: 44).background(.ultraThinMaterial, in: Circle())
+                        }.accessibilityLabel(muted ? "Unmute trailer" : "Mute trailer").padding()
+                    }
                     .overlay { if paused { Image(systemName: "play.fill").font(.largeTitle).allowsHitTesting(false) } }
-            } else if !youtubeID.isEmpty, let url = URL(string: "https://www.youtube.com/watch?v=" + youtubeID) {
-                Link("Watch on YouTube ↗", destination: url)
-                    .buttonStyle(.borderedProminent).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Text("Trailer unavailable").frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -34,27 +37,5 @@ struct TrailerPlayer: View {
         }
         .preferredColorScheme(.dark)
         .statusBarHidden()
-    }
-
-    /// Accepts a bare id or a youtube.com / youtu.be URL and returns the 11-char video id.
-    static func extractID(_ raw: String) -> String? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        if let components = URLComponents(string: trimmed), let host = components.host?.lowercased() {
-            if host.contains("youtu.be") {
-                let id = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                return isValid(id) ? id : nil
-            }
-            if host.contains("youtube") {
-                if let v = components.queryItems?.first(where: { $0.name == "v" })?.value, isValid(v) { return v }
-                let last = components.path.split(separator: "/").last.map(String.init) ?? ""
-                return isValid(last) ? last : nil
-            }
-        }
-        return isValid(trimmed) ? trimmed : nil
-    }
-
-    private static func isValid(_ id: String) -> Bool {
-        !id.isEmpty && id.count <= 20 && id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
     }
 }

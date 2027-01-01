@@ -2,6 +2,11 @@ import Foundation
 
 @main enum HomeRotationTests {
     static func main() {
+        precondition(HomeRotation.dwell == 5_000_000_000)
+        precondition(HomeRotation.swipe(x: -80, y: 5) == 1)
+        precondition(HomeRotation.swipe(x: 100, y: -3) == -1)
+        precondition(HomeRotation.swipe(x: 60, y: -80) == nil)
+        precondition(HomeRotation.swipe(x: 42, y: 0) == nil)
         var random = SystemRandomNumberGenerator()
         for trial in 1...50 {
             let count = Int.random(in: 2...300, using: &random)

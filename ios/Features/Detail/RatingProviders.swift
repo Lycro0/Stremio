@@ -212,12 +212,26 @@ struct RatingStrip: View {
     }
 
     private func link(_ source: TitleRatings.Source) -> URL? {
+        func search(_ site: String, _ key: String) -> URL? {
+            var parts = URLComponents(string: site)
+            parts?.queryItems = [URLQueryItem(name: key, value: title.name)]
+            return parts?.url
+        }
+        func path(_ base: String) -> URL? {
+            let query = title.name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+            return URL(string: base + query + "/")
+        }
         switch source {
-        case .imdb: return CinemaCredit.supports(title.type, title.id) ? URL(string: "https://www.imdb.com/title/" + title.id + "/") : nil
-        case .tomatoes, .audience: return review.page
-        case .tmdb: return movieURL
-        case .tvmaze, .kitsu: return extras.attribution
-        default: return nil
+        case .imdb: return CinemaCredit.supports(title.type, title.id) ? URL(string: "https://www.imdb.com/title/" + title.id + "/") : search("https://www.imdb.com/find/", "q")
+        case .tomatoes, .audience: return review.page ?? search("https://www.rottentomatoes.com/search", "search")
+        case .tmdb: return movieURL ?? search("https://www.themoviedb.org/search", "query")
+        case .tvmaze: return extras.attribution?.host?.hasSuffix("tvmaze.com") == true ? extras.attribution : search("https://www.tvmaze.com/search", "q")
+        case .kitsu: return extras.attribution?.host?.contains("kitsu.") == true ? extras.attribution : search("https://kitsu.app/explore/anime", "text")
+        case .trakt: return search("https://trakt.tv/search", "query")
+        case .letterboxd: return path("https://letterboxd.com/search/")
+        case .users, .metacritic: return path("https://www.metacritic.com/search/")
+        case .anime: return search("https://myanimelist.net/anime.php", "q")
+        case .ebert: return search("https://www.rogerebert.com/search", "q")
         }
     }
 

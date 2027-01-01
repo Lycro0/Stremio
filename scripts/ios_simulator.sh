@@ -64,9 +64,13 @@ capture series -StremioHome -StremioSeries
 capture offline -StremioHome -StremioFixtures
 capture search -StremioSearch
 capture clips -StremioClips
-for tab in Home Clips; do
-  xcrun simctl launch --stdout="$PWD/smoke/native-$tab.log" "$device" "$bundle" "-Stremio$tab" -StremioPreviewCheck
-  sleep 10
+for tab in Home Clips Details; do
+  args=("-Stremio$tab" -StremioPreviewCheck)
+  if [[ "$tab" == Details ]]; then args+=(-StremioHome); fi
+  xcrun simctl launch --stdout="$PWD/smoke/native-$tab.log" "$device" "$bundle" "${args[@]}"
+  sleep 4
+  xcrun simctl io "$device" screenshot "smoke/native-$tab-before.png"
+  sleep 8
   xcrun simctl io "$device" screenshot "smoke/native-$tab-a.png"
   sleep 4
   xcrun simctl io "$device" screenshot "smoke/native-$tab-b.png"

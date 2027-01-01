@@ -1,5 +1,7 @@
 #!/bin/bash
 set -euo pipefail
+swiftc -swift-version 5 -parse-as-library ios/StremioCore/ReleaseAsset.swift ios/tests/ReleaseAssetTests.swift -o release-asset-tests
+./release-asset-tests
 swiftc -swift-version 5 -parse-as-library ios/StremioCore/HomeRotation.swift ios/tests/HomeRotationTests.swift -o rotation-tests
 ./rotation-tests
 swiftc -swift-version 5 -parse-as-library ios/Features/Clips/PreviewIndex.swift ios/tests/PreviewTests.swift -o preview-tests

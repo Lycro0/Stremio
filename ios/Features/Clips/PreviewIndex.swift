@@ -45,6 +45,28 @@ struct ReviewPage: Equatable {
                 result.duration = video["duration"] as? String
             }
         }
+        // Older series can list the series trailer only in the title's video carousel.
+        // Stay inside one tile and check its own caption, provider and public ID.
+        if result.trailer == nil, let start = html.range(of: "data-qa=\"videos-carousel\""),
+           let end = html[start.upperBound...].range(of: "</carousel-slider>") {
+            for fragment in html[start.upperBound..<end.lowerBound].components(separatedBy: "<tile-video").dropFirst() {
+                guard let close = fragment.range(of: "</tile-video>") else { continue }
+                let tile = fragment[..<close.lowerBound]
+                func attr(_ name: String) -> String? {
+                    guard let a = tile.range(of: name + "=\""), let b = tile[a.upperBound...].firstIndex(of: "\"") else { return nil }
+                    return String(tile[a.upperBound..<b])
+                }
+                guard let caption = attr("alt"), let colon = caption.lastIndex(of: ":"),
+                      slug(String(caption[..<colon])) == slug(name),
+                      let provider = attr("data-mpx-id"), !provider.isEmpty, provider.allSatisfy(\.isNumber),
+                      let id = attr("data-public-id"), (6...24).contains(id.count),
+                      id.allSatisfy({ $0.isASCII && ($0.isNumber || $0.isLetter || $0 == "_" || $0 == "-") }) else { continue }
+                let label = slug(String(caption[caption.index(after: colon)...]))
+                guard ["series_trailer", "official_trailer", "trailer", "season_1_trailer", "trailer_1", "trailer_2", "trailer_3"].contains(label) else { continue }
+                result.trailer = URL(string: "https://link.theplatform.com/s/NGweTC/media/" + id + "?formats=M3U+none")
+                break
+            }
+        }
         if let aggregate = data["aggregateRating"] as? Object {
             result.reviews = aggregate["reviewCount"] as? Int
             if let score = aggregate["ratingValue"] as? String, let n = Int(score), (0...100).contains(n) {
