@@ -8,6 +8,18 @@ import java.util.Locale;
 
 /** Segment times, player positions and Stremio resume offsets are in milliseconds. */
 final class TVPlayback {
+    static int target(int current,int duration,int seconds) {
+        if (duration<=0) return Math.max(0,current);
+        return (int)Math.max(0,Math.min(duration-1L,current+1000L*seconds));
+    }
+    static int progress(int current,int duration) {
+        return duration<=0?0:(int)Math.min(10000L,Math.max(0L,current*10000L/duration));
+    }
+    static String time(int milliseconds) {
+        int seconds=Math.max(0,milliseconds)/1000;
+        return seconds>=3600?String.format(Locale.US,"%d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60)
+                :String.format(Locale.US,"%d:%02d",seconds/60,seconds%60);
+    }
     static final class Segment {
         final String name;
         final int start, end;

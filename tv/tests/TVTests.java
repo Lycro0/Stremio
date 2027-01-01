@@ -81,6 +81,14 @@ public final class TVTests {
         check(TitleScores.tmdb("data-percent=\"93.4\"").equals("93%"));
         check(TitleScores.tmdb("data-percent=\"105\"").isEmpty());
         check(TitleScores.parse(new JSONObject("{type:'series',id:'tt123',ratings:{trakt:'11/10',letterboxd:'3.7',bad:80}}"),"tt123","series","addon").size()==1);
+        check(TVPlayback.time(3070000).equals("51:10"));
+        check(TVPlayback.time(3671000).equals("1:01:11"));
+        check(TVPlayback.progress(3070000,3220000)==9534);
+        check(TVPlayback.target(3000,10000,-10)==0);
+        check(TVPlayback.target(3000,10000,10)==9999);
+        check(TVPlayback.target(100,Integer.MAX_VALUE,5)==5100);
+        check(TVPlayback.progress(Integer.MAX_VALUE,Integer.MAX_VALUE)==10000);
+        check(TVPlayback.progress(123,-1)==0);
         AccountFlow.run();
         JSONObject ep=new JSONObject("{season:2,episode:3,title:'The Return',released:'2026-12-09'}");
         for (String q:new String[]{"3","E03","S02E03","s2 e3","return","2026-12"}) check(Browsing.matchesEpisode(ep,q));

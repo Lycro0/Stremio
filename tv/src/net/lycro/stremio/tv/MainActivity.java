@@ -37,7 +37,15 @@ public final class MainActivity extends Activity {
     private final ArrayDeque<View> history = new ArrayDeque<>();
     private FrameLayout root;
     private SharedPreferences prefs;
+    private String viewerName;
+    private boolean askViewer;
+    void presentPicker(View view) { show(view,false); }
+    void revokeSession(String key) { accountIO.execute(() -> Account.logout(key)); }
+    @Override public Object onRetainNonConfigurationInstance() { return askViewer; }
+    private void profiles() { askViewer=true; recreate(); }
+
     private VideoView playing;
+    private TVControls controls;
     private String positionKey;
     private boolean resumed;
     private View home;
@@ -267,33 +275,146 @@ public final class MainActivity extends Activity {
         });
         append(body,option);
     }
+    private void choose(LinearLayout body,String key,String title,String[] values,int initial,String unit) {
+        TextView button=action("",() -> {});
+        button.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
+        Runnable refresh=() -> button.setText(title+"    ·    "+values[prefs.getInt(key,initial)]+unit);
+        refresh.run();
+        button.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
+                .setTitle(title).setSingleChoiceItems(values,prefs.getInt(key,initial),(d,i) -> {
+                    prefs.edit().putInt(key,i).apply();
+                    refresh.run();
+                    d.dismiss();
+                }).show());
+        append(body,button);
+    }
+    private void languagePicker(LinearLayout body,boolean audio) {
+        String[] codes={audio?"":"off","en","ja","ko","es","fr","de","zh","it","pt","ru","hi","ar","nl","pl","tr","sv","da","fi","th","id","vi"};
+        String[] names=new String[codes.length];
+        names[0]=audio?"Player default":"Off";
+        for(int i=1;i<codes.length;i++) names[i]=Locale.forLanguageTag(codes[i]).getDisplayLanguage();
+        String key=audio?"soundtrack":"subtitles", title=audio?"Fallback audio":"Subtitles";
+        TextView button=action("",() -> {});
+        button.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
+        Runnable refresh=() -> {
+            String code=TVPlayback.language(prefs.getString(key,codes[0]));
+            int i=Arrays.asList(codes).indexOf(code);
+            button.setText(title+"    ·    "+(i>=0?names[i]:code));
+        };
+        refresh.run();
+        button.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
+                .setTitle(title).setSingleChoiceItems(names,Arrays.asList(codes).indexOf(TVPlayback.language(prefs.getString(key,codes[0]))),(d,i) -> {
+                    prefs.edit().putString(key,codes[i]).apply();
+                    refresh.run();
+                    d.dismiss();
+                }).show());
+        append(body,button);
+    }
     private void settings() {
-        LinearLayout body=page("Settings");
-        append(body,action(token==null?"Sign in to Stremio":"Stremio account",this::account));
-        preference(body,"autoplay","Home and title trailers",true);
-        preference(body,"muted","Mute all trailers",false);
-        preference(body,"rotate","Rotate Home titles",true);
-        preference(body,"reviews","Rotten Tomatoes ratings and trailers",true);
-        preference(body,"loop","Loop clips",true);
-        preference(body,"fill","Fill screen in Clips",false);
-        preference(body,"catalogs","Show installed catalogs on Home",true);
-        preference(body,"synopsis","Show Home descriptions",true);
-        preference(body,"spoilers","Hide episode previews",false);
-        preference(body,"autonext","Offer the next episode",true);
-        preference(body,"segments","Show skip prompts from TheIntroDB",true);
-        preference(body,"autoskip","Auto-skip intros and recaps",false);
-        preference(body,"original","Prefer original audio",true);
-        preference(body,"metadata","TVmaze ratings and cast portraits",true);
-        preference(body,"tmdb","TMDB audience scores",true);
-        append(body,action("Connect ratings services",this::ratingKeys));
-        preference(body,"smart","Prefer cached and high resolution streams",true);
-        preference(body,"external","Use external player for streams",false);
-        preference(body,"history","Remember searches",false);
-        append(body,action("Clear recent searches",() -> { prefs.edit().remove("searches").apply(); toast("Searches cleared"); }));
-        preference(body,"updates","Automatically check for updates",true);
-        append(body,action("Check for updates",() -> checkUpdates(true)));
-        append(body,action("TVmaze   ·   CC BY-SA",() -> browse("https://www.tvmaze.com/api")));
-        append(body,label("Stremio TV   ·   5.0.0   ·   Reload Home to apply browsing preferences.",14,GRAY,false));
+        LinearLayout layout=stack(true);
+        layout.setPadding(dp(38),dp(22),dp(38),dp(22));
+        layout.setGravity(Gravity.TOP);
+        layout.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,new int[]{0xff15151a,0xff08080a}));
+        LinearLayout menu=stack(false);
+        ScrollView side=new ScrollView(this);
+        side.addView(menu);
+        layout.addView(side,dp(254),MATCH);
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout body=stack(false);
+        body.setPadding(dp(28),0,0,dp(24));
+        scroll.addView(body);
+        layout.addView(scroll,new LinearLayout.LayoutParams(0,MATCH,1));
+        TextView back=action("‹  Back",this::onBackPressed);
+        append(menu,back);
+        append(menu,label("Settings",28,WHITE,true));
+        append(menu,label(viewerName,16,GRAY,false));
+        String[] groups={"Home & Clips","Playback","Audio & subtitles","Profiles & account","Sources & ratings","Privacy & updates","Remote help"};
+        int[] active={-1};
+        for (int i=0;i<groups.length;i++) {
+            int index=i;
+            TextView tab=action(groups[i],() -> {});
+            tab.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
+            tab.setOnClickListener(v -> {
+                if(active[0]!=index) {
+                    if (active[0]>=0) ((TextView)menu.getChildAt(active[0]+3)).setText(groups[active[0]]);
+                    tab.setText("▍ "+groups[index]);
+                    active[0]=index;
+                    body.removeAllViews();
+                    append(body,label(groups[index],24,WHITE,true));
+                    settingsGroup(body,index);
+                    scroll.scrollTo(0,0);
+                }
+            });
+            append(menu,tab);
+        }
+        show(layout,true);
+        menu.getChildAt(3).performClick();
+        menu.getChildAt(3).requestFocus();
+    }
+    private void settingsGroup(LinearLayout body,int index) {
+        switch (index) {
+            case 0:
+                preference(body,"autoplay","Home and title trailers",true);
+                preference(body,"muted","Mute all trailers",false);
+                preference(body,"rotate","Rotate Home titles",true);
+                preference(body,"loop","Loop clips",true);
+                preference(body,"fill","Fill screen in Clips",false);
+                preference(body,"catalogs","Show installed catalogs on Home",true);
+                preference(body,"synopsis","Show Home descriptions",true);
+                preference(body,"spoilers","Hide episode previews",false);
+                append(body,label("Reload Home to apply changes to rows and descriptions.",14,GRAY,false));
+                break;
+            case 1:
+                preference(body,"remember","Remember player changes",true);
+                preference(body,"autonext","Offer the next episode",true);
+                preference(body,"segments","Show skip prompts from TheIntroDB",true);
+                preference(body,"autoskip","Auto-skip intros and recaps",false);
+                if(android.os.Build.VERSION.SDK_INT>=23) choose(body,"rate","Default speed",TVControls.RATES,2,"×");
+                choose(body,"step","Seek distance",TVControls.STEPS,1," seconds");
+                choose(body,"hide","Hide controls after",TVControls.DELAYS,1," seconds");
+                preference(body,"crop","Fill screen",false);
+                preference(body,"external","Use an external player",false);
+                append(body,label("An external player receives the full stream address and controls playback and progress.",14,GRAY,false));
+                break;
+            case 2:
+                preference(body,"original","Prefer original audio",true);
+                languagePicker(body,true);
+                languagePicker(body,false);
+                preference(body,"playerMuted","Mute full videos",false);
+                append(body,action("System caption appearance",() -> {
+                    try { startActivity(new android.content.Intent(android.provider.Settings.ACTION_CAPTIONING_SETTINGS)); }
+                    catch(Exception unavailable) { toast("Open Accessibility in your TV settings."); }
+                }));
+                break;
+            case 3:
+                append(body,action("Switch or manage profiles",this::profiles));
+                append(body,action(token==null?"Sign in to Stremio":"Stremio account",this::account));
+                append(body,label("Each viewer has separate settings and sign-in. Profiles that use the same account share its Stremio library and progress.",15,GRAY,false));
+                break;
+            case 4:
+                append(body,action("Streaming add-ons",() -> entry(true)));
+                preference(body,"smart","Prefer cached and high resolution streams",true);
+                preference(body,"reviews","Rotten Tomatoes ratings and trailers",true);
+                preference(body,"metadata","TVmaze ratings and cast portraits",true);
+                preference(body,"tmdb","TMDB audience scores",true);
+                append(body,action("Connect ratings services",this::ratingKeys));
+                append(body,action("TVmaze   ·   CC BY-SA",() -> browse("https://www.tvmaze.com/api")));
+                break;
+            case 5:
+                preference(body,"history","Remember searches",false);
+                append(body,action("Clear recent searches",() -> { prefs.edit().remove("searches").apply(); toast("Searches cleared"); }));
+                append(body,action("Clear artwork cache",() -> { cache.evictAll(); toast("Artwork cache cleared"); }));
+                preference(body,"updates","Automatically check for updates",true);
+                append(body,action("Check for updates",() -> checkUpdates(true)));
+                append(body,label("Stremio TV   ·   5.0.0",14,GRAY,false));
+                break;
+            case 6:
+                for(String tip:new String[]{"OK    Show controls or use a skip prompt","Left / Right    Seek when controls are hidden","Play / Pause    Toggle playback","Menu    Audio and subtitles or mute a trailer","Back    Return to the previous screen","Press OK on a category, then Right to edit settings."}) {
+                    TextView text=label(tip,16,WHITE,false);
+                    text.setPadding(0,dp(10),0,dp(10));
+                    append(body,text);
+                }
+        }
     }
     private void checkUpdates(boolean manual) {
         if (checking || downloading || (!manual && (!prefs.getBoolean("updates",true)
@@ -354,10 +475,14 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        prefs = getSharedPreferences("tv", MODE_PRIVATE);
         root = new FrameLayout(this);
         root.setBackgroundColor(BG);
         setContentView(root);
+        new TVProfiles(this).start(Boolean.TRUE.equals(getLastNonConfigurationInstance()));
+    }
+    void openViewer(SharedPreferences prefs,String name) {
+        this.prefs=prefs;
+        viewerName=name;
         token=SessionStore.ACCOUNT.load(prefs);
         guestManifest=SessionStore.SOURCE.load(prefs);
         if (prefs.contains("manifest")) {
@@ -371,14 +496,14 @@ public final class MainActivity extends Activity {
         checkUpdates(false);
     }
 
-    private int dp(int size) { return Math.round(size * getResources().getDisplayMetrics().density); }
-    private LinearLayout stack(boolean across) {
+    int dp(int size) { return Math.round(size * getResources().getDisplayMetrics().density); }
+    LinearLayout stack(boolean across) {
         LinearLayout view = new LinearLayout(this);
         view.setOrientation(across ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         if (across) view.setGravity(Gravity.CENTER_VERTICAL);
         return view;
     }
-    private TextView label(String value, int size, int color, boolean bold) {
+    TextView label(String value, int size, int color, boolean bold) {
         TextView view = new TextView(this);
         view.setText(value);
         view.setTextSize(size);
@@ -387,14 +512,14 @@ public final class MainActivity extends Activity {
         view.setLineSpacing(0,1.1f);
         return view;
     }
-    private GradientDrawable panel(int color, boolean focused) {
+    GradientDrawable panel(int color, boolean focused) {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(color);
         bg.setCornerRadius(dp(11));
         if (focused) bg.setStroke(dp(3), WHITE);
         return bg;
     }
-    private TextView action(String name, Runnable fn) {
+    TextView action(String name, Runnable fn) {
         TextView button = label(name, 15, WHITE, true);
         button.setGravity(Gravity.CENTER);
         button.setPadding(dp(14),dp(10),dp(14),dp(10));
@@ -409,7 +534,7 @@ public final class MainActivity extends Activity {
         button.setOnClickListener(v -> fn.run());
         return button;
     }
-    private void append(LinearLayout parent, View child) {
+    void append(LinearLayout parent, View child) {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(parent.getOrientation() == LinearLayout.VERTICAL ? MATCH : WRAP, WRAP);
         p.setMargins(0,dp(4),dp(8),dp(4));
         parent.addView(child,p);
@@ -513,6 +638,19 @@ public final class MainActivity extends Activity {
         }
         return row;
     }
+    private TextView navItem(String name,Runnable route) {
+        TextView item=action(name,route);
+        item.setTextSize(14);
+        item.setPadding(dp(11),dp(6),dp(11),dp(6));
+        item.setMinHeight(dp(37));
+        item.setBackgroundColor(Color.TRANSPARENT);
+        item.setTextColor(GRAY);
+        item.setOnFocusChangeListener((v,f) -> {
+            item.setBackground(panel(f?WHITE:Color.TRANSPARENT,false));
+            item.setTextColor(f?BG:GRAY);
+        });
+        return item;
+    }
     private void showHome() {
         reloadLibrary=null;
         history.clear();
@@ -525,14 +663,15 @@ public final class MainActivity extends Activity {
         body.setPadding(dp(36),dp(16),dp(28),dp(36));
         LinearLayout nav = stack(true);
         append(nav,label("STREMIO    ",21,RED,true));
-        append(nav,action("Home",this::showHome));
-        append(nav,action("Search",() -> entry(false)));
-        append(nav,action("My List",this::library));
-        append(nav,action("Sources",() -> entry(true)));
-        append(nav,action("Clips",this::clips));
-        append(nav,action(token==null?"Sign in":"Account",this::account));
-        append(nav,action("Settings",this::settings));
-        append(nav,action("Discover",this::discover));
+        append(nav,navItem("Home",this::showHome));
+        append(nav,navItem("Search",() -> entry(false)));
+        append(nav,navItem("My List",this::library));
+        append(nav,navItem("Discover",this::discover));
+        append(nav,navItem("Clips",this::clips));
+        append(nav,navItem(token==null?"Sign in":"Account",this::account));
+        append(nav,navItem("Settings",this::settings));
+        append(nav,navItem("Profiles",this::profiles));
+        append(nav,navItem("Sources",() -> entry(true)));
         append(body,horizontal(nav));
         FrameLayout hero = new FrameLayout(this);
         int height = Math.max(210, Math.min(320, getResources().getConfiguration().screenHeightDp / 2));
@@ -543,6 +682,9 @@ public final class MainActivity extends Activity {
         View shade = new View(this);
         shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,new int[]{BG,0xdc09090c,0x2209090c}));
         hero.addView(shade,MATCH,MATCH);
+        View fade=new View(this);
+        fade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0,0,0,0,0xfb000000}));
+        hero.addView(fade,MATCH,MATCH);
         LinearLayout info = stack(false);
         info.setGravity(Gravity.CENTER_VERTICAL);
         info.setPadding(dp(12),0,dp(10),0);
@@ -1072,6 +1214,17 @@ public final class MainActivity extends Activity {
         append(row,action("+10s",() -> preview.seek(10000)));
         append(row,sound(preview));
         append(row,action("Details",() -> { if (!available.isEmpty()) details(available.get(cursor[0])); }));
+        append(row,action("Full screen",() -> {
+            if (!available.isEmpty()) {
+                JSONObject selected=available.get(cursor[0]);
+                io.execute(() -> {
+                    try {
+                        String url=review(selected).trailer;
+                        ui.post(() -> { if (screen.isAttachedToWindow() && https(url)) play(url,null); });
+                    } catch(Exception e) { ui.post(() -> toast("Trailer unavailable")); }
+                });
+            }
+        }));
         show(screen,true);
         next.requestFocus();
         // Two outstanding requests at most. Stop filling when the page closes.
@@ -1289,7 +1442,7 @@ public final class MainActivity extends Activity {
                     label.setPadding(dp(15),dp(10),dp(15),dp(10));
                     label.setBackground(panel(WHITE,false));
                     FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(WRAP,WRAP,Gravity.END|Gravity.BOTTOM);
-                    params.setMargins(0,0,dp(40),dp(76));
+                    params.setMargins(0,0,dp(40),dp(132));
                     host.addView(label,params);
                     ui.post(new Runnable() {
                         public void run() {
@@ -1322,12 +1475,7 @@ public final class MainActivity extends Activity {
             skip=null;
             return true;
         }
-        if (playing!=null && (key==KeyEvent.KEYCODE_DPAD_LEFT || key==KeyEvent.KEYCODE_DPAD_RIGHT ||
-                key==KeyEvent.KEYCODE_MENU || key==KeyEvent.KEYCODE_DPAD_CENTER ||
-                key==KeyEvent.KEYCODE_ENTER || key==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)) {
-            if (event.getAction()==KeyEvent.ACTION_DOWN && media!=null) onKeyDown(key,event);
-            return true;
-        }
+        if (playing!=null && controls!=null && controls.handle(event)) return true;
         return super.dispatchKeyEvent(event);
     }
     private void ratingKeys() {
@@ -1501,13 +1649,18 @@ public final class MainActivity extends Activity {
                         if (index<ids.size()) {
                             int i=ids.get(index);
                             owner.selectTrack(i);
-                            prefs.edit().putString(list[i].getTrackType()==2?"soundtrack":"subtitles",list[i].getLanguage()).apply();
+                            if (prefs.getBoolean("remember",true)) {
+                                boolean audio=list[i].getTrackType()==2;
+                                SharedPreferences.Editor edit=prefs.edit().putString(audio?"soundtrack":"subtitles",list[i].getLanguage());
+                                if (audio) edit.putBoolean("original",false);
+                                edit.apply();
+                            }
                         } else {
                             for (int kind:new int[]{3,4}) {
                                 int selected=owner.getSelectedTrack(kind);
                                 if (selected>=0) owner.deselectTrack(selected);
                             }
-                            prefs.edit().putString("subtitles","off").apply();
+                            if(prefs.getBoolean("remember",true)) prefs.edit().putString("subtitles","off").apply();
                         }
                     } catch (Exception unsupported) { toast("This track is unavailable."); }
                 }).show();
@@ -1530,11 +1683,11 @@ public final class MainActivity extends Activity {
             for (int i=0;i<list.length;i++) {
                 int kind=list[i].getTrackType();
                 if ((kind!=2 && kind!=3 && kind!=4) || chosen.contains(kind)) continue;
-                String language=prefs.getString(kind==2?"soundtrack":"subtitles","");
+                String language=prefs.getString(kind==2?"soundtrack":"subtitles",kind==2?"":"off");
                 if ("off".equals(language)) {
                     int track=player.getSelectedTrack(kind);
                     if (track>=0) player.deselectTrack(track);
-                } else if (!language.isEmpty() && language.equals(list[i].getLanguage())) {
+                } else if (!language.isEmpty() && TVPlayback.language(language).equals(TVPlayback.language(list[i].getLanguage()))) {
                     player.selectTrack(i);
                     chosen.add(kind);
                 }
@@ -1553,9 +1706,18 @@ public final class MainActivity extends Activity {
         ProgressBar wait = new ProgressBar(this);
         page.addView(wait,new FrameLayout.LayoutParams(dp(54),dp(54),Gravity.CENTER));
         show(page,true);
-        MediaController controls = new MediaController(this);
-        controls.setAnchorView(video);
-        video.setMediaController(controls);
+        String next=key==null?null:nextVideos.get(currentVideo);
+        String title=key==null?"Trailer":currentTitle==null?"Now playing":currentTitle.optString("name");
+        if(key!=null && currentVideo!=null) {
+            String[] parts=currentVideo.split(":");
+            if(parts.length==3) title+="    ·    S"+parts[1]+" E"+parts[2];
+        }
+        controls=new TVControls(this,prefs,video,title,key==null,this::tracks,next==null?null:() -> {
+            onBackPressed();
+            onBackPressed();
+            streams("series",next,"Next episode");
+        });
+        page.addView(controls,MATCH,MATCH);
         video.setOnPreparedListener(player -> {
             if (playing != video) return;
             wait.setVisibility(View.GONE);
@@ -1571,10 +1733,11 @@ public final class MainActivity extends Activity {
             int position = key == null ? 0 : resumeAt;
             if (position > 0 && position < player.getDuration()-5000) video.seekTo(position);
             if (resumed) video.start();
+            controls.ready(player);
         });
         video.setOnCompletionListener(player -> {
             if (playing != video) return;
-            String next=positionKey==null?null:nextVideos.get(currentVideo);
+
             if (positionKey!=null) {
                 if (token==null) prefs.edit().remove(positionKey).apply();
                 else if(currentTitle!=null) put(currentTitle,null,currentVideo,0,video.getDuration(),null);
@@ -1609,34 +1772,12 @@ public final class MainActivity extends Activity {
             prefs.edit().putInt(positionKey,milliseconds).apply();
     }
     private void toast(String message) { Toast.makeText(this,message,Toast.LENGTH_LONG).show(); }
-    @Override public boolean onKeyDown(int code, KeyEvent event) {
-        if (playing != null) {
-            if (code==KeyEvent.KEYCODE_MENU && media!=null && event.getRepeatCount()==0) {
-                if (positionKey==null) {
-                    boolean muted=!prefs.getBoolean("muted",false);
-                    prefs.edit().putBoolean("muted",muted).apply();
-                    media.setVolume(muted?0:1,muted?0:1);
-                } else tracks();
-                return true;
-            }
-            if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                playing.seekTo(Math.max(0,playing.getCurrentPosition()+(code==KeyEvent.KEYCODE_DPAD_LEFT?-10000:10000)));
-                return true;
-            }
-            if (code==KeyEvent.KEYCODE_DPAD_CENTER || code==KeyEvent.KEYCODE_ENTER || code==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
-                if (event.getRepeatCount()==0) {
-                    if (playing.isPlaying()) playing.pause(); else playing.start();
-                }
-                return true;
-            }
-        }
-        return super.onKeyDown(code,event);
-    }
     @Override public void onBackPressed() {
         if (playing != null) {
             remember();
             playing.stopPlayback();
             playing = null;
+            controls=null;
             media=null;
             skip=null;
             positionKey = null;

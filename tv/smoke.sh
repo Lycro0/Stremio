@@ -60,7 +60,9 @@ capture returned "Popular films"
 key DPAD_RIGHT DPAD_CENTER
 capture library "Save titles from their details page"
 key BACK DPAD_RIGHT DPAD_CENTER
-capture source "Streaming source"
+capture discover "All genres"
+key DPAD_DOWN DPAD_RIGHT DPAD_CENTER
+capture series "Series"
 adb shell am force-stop "$device"
 adb shell am start -W -n "$device/.MainActivity"
 sleep 4
@@ -73,6 +75,13 @@ done
 capture clips "Previous"
 cat smoke/frames.log
 grep -q 'Clip frame rendered' smoke/frames.log
+key DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_CENTER
+sleep 6
+key MEDIA_PAUSE
+capture transport "Sleep timer"
+key MEDIA_FAST_FORWARD
+capture seeking "Play"
+key BACK
 key BACK DPAD_RIGHT DPAD_CENTER
 capture account "Stremio account"
 adb shell am force-stop "$device"
@@ -80,10 +89,10 @@ adb shell am start -W -n "$device/.MainActivity"
 sleep 4
 key DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_CENTER
 capture settings "Mute all trailers"
-key BACK DPAD_RIGHT DPAD_CENTER
-capture discover "All genres"
-key DPAD_DOWN DPAD_RIGHT DPAD_CENTER
-capture series "Series"
+key DPAD_DOWN DPAD_CENTER
+capture playback "Remember player changes"
+key BACK DPAD_RIGHT DPAD_RIGHT DPAD_CENTER
+capture source "Streaming source"
 adb shell am force-stop "$device"
 adb shell am start -W -n "$device/.MainActivity"
 sleep 6
@@ -97,6 +106,13 @@ adb shell am force-stop "$device"
 adb shell am start -W -n "$device/.MainActivity"
 sleep 4
 capture persisted "Unmute"
+key DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_CENTER
+capture profiles "Manage profiles"
+key DPAD_DOWN DPAD_CENTER
+capture new-profile "Profile name"
+adb shell input text FilmClub
+key DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_CENTER
+capture saved-profile "FilmClub"
 adb logcat -d -s AndroidRuntime:E > smoke/crash.log
 ! grep -q 'FATAL EXCEPTION' smoke/crash.log
 echo "Android TV installation, launcher, remote navigation and restart passed"

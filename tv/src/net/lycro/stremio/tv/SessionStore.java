@@ -18,10 +18,14 @@ final class SessionStore {
     static final SessionStore SOURCE=new SessionStore("source","source-iv");
     static final SessionStore MDB=new SessionStore("mdb","mdb-iv");
     static final SessionStore OMDB=new SessionStore("omdb","omdb-iv");
-    private SessionStore(String name,String iv) {
+    SessionStore(String name,String iv) {
         alias="stremio.tv."+name;
         data=name;
         nonce=iv;
+    }
+    private String alias(SharedPreferences prefs) {
+        String id=prefs.getString("viewer","");
+        return id.isEmpty()?alias:alias+"."+id;
     }
     private static KeyStore vault() throws Exception {
         KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
@@ -30,13 +34,13 @@ final class SessionStore {
     }
     void clear(SharedPreferences prefs) {
         prefs.edit().remove(data).remove(nonce).apply();
-        try { vault().deleteEntry(alias); } catch (Exception ignored) {}
+        try { vault().deleteEntry(alias(prefs)); } catch (Exception ignored) {}
     }
     boolean save(SharedPreferences prefs,String token) {
         if (Build.VERSION.SDK_INT < 23) return false;
         try {
             KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
-            generator.init(new KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+            generator.init(new KeyGenParameterSpec.Builder(alias(prefs),KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE,generator.generateKey());
@@ -48,7 +52,7 @@ final class SessionStore {
     String load(SharedPreferences prefs) {
         if (!prefs.contains(data) || Build.VERSION.SDK_INT<23) return null;
         try {
-            SecretKey key = (SecretKey)vault().getKey(alias,null);
+            SecretKey key = (SecretKey)vault().getKey(alias(prefs),null);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE,key,new GCMParameterSpec(128,Base64.decode(prefs.getString(nonce,""),Base64.NO_WRAP)));
             return new String(cipher.doFinal(Base64.decode(prefs.getString(data,""),Base64.NO_WRAP)),"UTF-8");
