@@ -86,14 +86,27 @@ public final class TrackProbe extends Instrumentation {
             ClassLoader loader=getTargetContext().getClassLoader();
             Class<?> builder=loader.loadClass("androidx.media3.common.Format$Builder");
             Class<?> util=loader.loadClass("androidx.media3.exoplayer.mediacodec.MediaCodecUtil");
+            Class<?> decoder=loader.loadClass("net.lycro.stremio.tv.CompatibleDecoder");
+            Method convert=decoder.getDeclaredMethod("decoderFormat",loader.loadClass("androidx.media3.common.Format"),boolean.class,int.class);
+            convert.setAccessible(true);
             for(String profile:new String[]{"dvhe.07.06","dvhe.08.06","dvhe.05.06"}) {
                 Object format=builder.getConstructor().newInstance();
                 builder.getMethod("setSampleMimeType",String.class).invoke(format,"video/dolby-vision");
+                builder.getMethod("setWidth",int.class).invoke(format,3840);
+                builder.getMethod("setHeight",int.class).invoke(format,2160);
                 builder.getMethod("setCodecs",String.class).invoke(format,profile);
                 Object track=builder.getMethod("build").invoke(format);
                 Object mime=util.getMethod("getAlternativeCodecMimeType",track.getClass()).invoke(null,track);
-                if("video/hevc".equals(mime)==profile.startsWith("dvhe.05")) throw new AssertionError("Unexpected codec "+profile+" "+mime);
-                android.util.Log.i("TrackProbe","Verified "+profile+" base codec "+mime);
+                Object auto=convert.invoke(null,track,true,0);
+                Object base=convert.invoke(null,track,true,1);
+                String normal=(String)track.getClass().getField("sampleMimeType").get(auto);
+                String forced=(String)track.getClass().getField("sampleMimeType").get(base);
+                if("video/hevc".equals(normal)!=profile.startsWith("dvhe.07")
+                        || "video/hevc".equals(forced)==profile.startsWith("dvhe.05")
+                        || track.getClass().getField("width").getInt(base)!=3840
+                        || track.getClass().getField("height").getInt(base)!=2160
+                        || convert.invoke(null,track,true,2)!=track) throw new AssertionError("Unexpected codec "+profile+" "+normal+" "+forced);
+                android.util.Log.i("TrackProbe","Verified "+profile+" stock fallback "+mime+", automatic "+normal+", forced "+forced);
             }
             ui(() -> {
                 JSONObject title=new JSONObject("{type:'movie',name:'Track check',id:'tt1',video:'tt1'}");

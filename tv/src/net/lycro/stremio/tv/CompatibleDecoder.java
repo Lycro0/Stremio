@@ -19,23 +19,25 @@ final class CompatibleDecoder extends MediaCodecVideoRenderer {
         this.timing=timing;
         fire="Amazon".equalsIgnoreCase(Build.MANUFACTURER) || Build.MODEL.startsWith("AFT");
     }
+    // Media3 1.5.1 returns no alternate MIME for dvhe.07. Change the format
+    // before track capability checks or the player can silently select only audio.
+    static Format decoderFormat(Format format,boolean fire,int mode) {
+        if(format.drmInitData!=null || !MimeTypes.VIDEO_DOLBY_VISION.equals(format.sampleMimeType)
+                || !VideoPolicy.baseLayer(format.codecs,fire,mode)) return format;
+        return format.buildUpon().setSampleMimeType(MimeTypes.VIDEO_H265).setCodecs(null).build();
+    }
+    @Override protected int supportsFormat(MediaCodecSelector selector,Format format)
+            throws MediaCodecUtil.DecoderQueryException {
+        return super.supportsFormat(selector,decoderFormat(format,fire,timing.mode));
+    }
     @Override protected List<MediaCodecInfo> getDecoderInfos(MediaCodecSelector selector,Format format,boolean secure)
             throws MediaCodecUtil.DecoderQueryException {
-        if(MimeTypes.VIDEO_DOLBY_VISION.equals(format.sampleMimeType)
-                && VideoPolicy.baseLayer(format.codecs,fire,timing.mode)
-                && MimeTypes.VIDEO_H265.equals(MediaCodecUtil.getAlternativeCodecMimeType(format))) {
-            List<MediaCodecInfo> hevc=selector.getDecoderInfos(MimeTypes.VIDEO_H265,secure,false);
-            if(!hevc.isEmpty()) return hevc;
-        }
-        return super.getDecoderInfos(selector,format,secure);
+        return super.getDecoderInfos(selector,decoderFormat(format,fire,timing.mode),secure);
     }
     @Override protected MediaFormat getMediaFormat(Format format,String mime,CodecMaxValues max,float rate,
                                                    boolean noPostProcess,int session) {
-        // Media3 would otherwise pass a Dolby Vision profile number to a Main10 codec.
-        if(MimeTypes.VIDEO_H265.equals(mime) && MimeTypes.VIDEO_DOLBY_VISION.equals(format.sampleMimeType)
-                && VideoPolicy.baseLayer(format.codecs,fire,1)) {
-            format=format.buildUpon().setSampleMimeType(mime).setCodecs(null).build();
-        }
+        // Avoid passing a Dolby Vision profile number to a Main10 codec.
+        if(MimeTypes.VIDEO_H265.equals(mime)) format=decoderFormat(format,fire,1);
         return super.getMediaFormat(format,mime,max,rate,noPostProcess,session);
     }
 }
