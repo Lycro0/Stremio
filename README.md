@@ -2,19 +2,19 @@
 
 Independent Windows x64, iPhone and Android TV builds by Lycro0. Distributed under GPL-3.0.
 
-[Download the latest stable release](https://github.com/Lycro0/Stremio/releases/latest) | [Build status](https://github.com/Lycro0/Stremio/actions/workflows/release-510.yml)
+[Download the latest stable release](https://github.com/Lycro0/Stremio/releases/latest) | [Build status](https://github.com/Lycro0/Stremio/actions/workflows/release-511.yml)
 
 Run the unsigned StremioSetup EXE to update the existing Stremio Native installation. It shares the same Windows profile and app directory. Requires x64 with AVX2. Choose **OLED Red** in the theme editor if you previously customized your theme.
 
 Discord activity uses MPV events for episode changes, pause, resume, buffering, seeks and speed changes. While paused, activity shows a fixed position without a running timer. Enable Discord Rich Presence in settings and use the Discord desktop client.
 
-## Stremio 5.1.0
+## Stremio 5.1.1
 
-[Release notes](docs/v5/NOTES-5.1.0.md) · [TV player audit](docs/v5/PARITY-5.1.0.md) · [Platform comparison and tests](docs/v5/COVERAGE.md)
+[Release notes](docs/v5/NOTES-5.1.1.md) · [TV player audit](docs/v5/PARITY-5.1.1.md) · [Platform comparison and tests](docs/v5/COVERAGE.md)
 
 Stay on a Home feature or open a title for five seconds to start an available trailer. Sound is on by default. Use the speaker control to remember mute across Home, Details and Clips. Select the synopsis for the full text or choose a rating to open the provider. Playback uses native video. When no supported trailer is available, the title art stays visible.
 
-On Fire TV, sign in with your Stremio account to retrieve your library and installed add-ons. Compatible debrid add-ons can supply playable HTTPS streams directly. See [TV installation and playback](tv/README.md) for device requirements, remote controls and updates.
+On Fire TV, sign in with your Stremio account to retrieve your library and installed add-ons. Compatible debrid add-ons can supply playable HTTPS streams directly. Discover and catalog grids load more rows as you scroll. For picture problems on compatible Dolby Vision sources, open **Picture and quality → Dolby Vision**. To keep the current video and use a different soundtrack, open **Audio tracks → Audio from another stream**. See [TV installation and playback](tv/README.md) for device requirements, remote controls and updates.
 
 On iPhone and TV, Settings offers automatic update checks and verified downloads. iPhone downloads still require signing and sideloading.
 
@@ -36,11 +36,11 @@ Enhanced title details use Cinemeta Live, TMDB images and [TVmaze](https://www.t
 
 See [iPhone browsing and ratings](docs/v3/IPHONE-BROWSING.md) for the new screens, trailer controls and optional ratings providers.
 
-The unsigned IPA is for sideloading on iOS 16 and later. Retain your signing identity and bundle identifier when upgrading. Build on macOS with Xcode using `bash ios/build.sh`. See the [5.1.0 notes](docs/v5/NOTES-5.1.0.md), [architecture](docs/v3/ARCHITECTURE.md) and [release process](docs/v5/COVERAGE.md#release-process).
+The unsigned IPA is for sideloading on iOS 16 and later. Retain your signing identity and bundle identifier when upgrading. Build on macOS with Xcode using `bash ios/build.sh`. See the [5.1.1 notes](docs/v5/NOTES-5.1.1.md), [architecture](docs/v3/ARCHITECTURE.md) and [release process](docs/v5/COVERAGE.md#release-process).
 
 ## Building on Windows
 
-Use the pinned Rust toolchain, Visual Studio 2022 C++ tools, Windows SDK, libclang 22.1.8 and Inno Setup 6. Clone with submodules. Follow the [Windows workflow](.github/workflows/release-510.yml) for vcpkg flags and the release environment. Run `setup\create_setup.cmd` to package the application.
+Use the pinned Rust toolchain, Visual Studio 2022 C++ tools, Windows SDK, libclang 22.1.8 and Inno Setup 6. Clone with submodules. Follow the [Windows workflow](.github/workflows/release-511.yml) for vcpkg flags and the release environment. Run `setup\create_setup.cmd` to package the application.
 
 ## License
 
