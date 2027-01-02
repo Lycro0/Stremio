@@ -15,6 +15,12 @@ export component ClipsPage inherits Rectangle {
     in property <string> status: "";
     in property <string> reviews;
     in property <float> fraction;
+    in property <int> completion;
+    changed completion => {
+        if root.active && !root.paused && root.selection != "" && !root.at-end {
+            root.advance(false);
+        }
+    }
     in-out property <bool> fill-clip;
     private property <bool> paused: false;
     callback pause-clip(bool);

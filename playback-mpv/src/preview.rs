@@ -77,6 +77,7 @@ pub struct PreviewSource {
     pub muted: bool,
     pub volume: u8,
     pub banner: bool,
+    pub clip: bool,
 }
 
 /// A tightly packed, top-down RGBA preview frame.
@@ -639,7 +640,8 @@ fn load_source(
     } else {
         0.0
     };
-    let load_options = format!("start={start:.6},pause=no");
+    let repeat = if config.loop_playback && !source.clip { "inf" } else { "no" };
+    let load_options = format!("start={start:.6},pause=no,loop-file={repeat}");
     // MPV 0.38 and newer place the playlist index before per-file options:
     // loadfile <url> <flags> <index> <options>.
     client
@@ -950,6 +952,7 @@ mod tests {
             muted: true,
             volume: 60,
             banner: false,
+            clip: false,
         };
         controller.play(source.clone()).expect("first play queued");
         let first = lock_mailbox(&controller.shared).source_revision;

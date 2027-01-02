@@ -477,6 +477,7 @@ export component MainWindow inherits Window {
     callback pause-clip(bool);
     callback seek-clip(float);
     in-out property <float> clip-fraction;
+    in-out property <int> clip-completion;
     in-out property <bool> fill-clip;
     callback banner-preview-stop();
     callback review-search(string, string);
@@ -2075,6 +2076,7 @@ export component MainWindow inherits Window {
                         sections: root.board-sections;
                         active: root.clips-visible;
                         fraction: root.clip-fraction;
+                        completion: root.clip-completion;
                         pause-clip(paused) => { root.pause-clip(paused); }
                         seek-clip(fraction) => { root.seek-clip(fraction); }
                         fill-clip <=> root.fill-clip;

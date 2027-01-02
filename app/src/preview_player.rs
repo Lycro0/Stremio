@@ -100,10 +100,12 @@ impl PreviewPlayer {
                 muted: state.muted,
                 volume: state.volume,
                 banner,
+                clip: ui.get_clips_selected() && !banner,
             });
             (source, state.projection())
         };
 
+        if ui.get_clips_selected() { ui.set_clip_fraction(0.0); }
         if !banner {
             apply_metadata(ui, trailer);
         }
@@ -298,6 +300,12 @@ impl PreviewPlayer {
                 }) else {
                     return;
                 };
+                let state = self.state.clone();
+                let _ = self.ui.upgrade_in_event_loop(move |ui| {
+                    if ui.get_clips_selected() && lock_state(&state).can_advance_clip(generation) {
+                        ui.set_clip_completion(ui.get_clip_completion().wrapping_add(1));
+                    }
+                });
                 self.schedule_projection(projection);
             }
             PreviewEvent::Shutdown => {
@@ -420,7 +428,14 @@ impl PreviewState {
         }
     }
 
+    fn can_advance_clip(&self, generation: u64) -> bool {
+        self.generation == generation && self.active_id.is_some() && self.has_frame && !self.banner
+    }
+
     fn change_audio(&mut self, level: Option<f32>) {
+        if level.is_some_and(|v| !v.is_finite()) {
+            return;
+        }
         if let Some(level) = level {
             self.volume = level.clamp(0.0, 100.0).round() as u8;
             self.muted = self.volume == 0;
@@ -523,6 +538,27 @@ mod tests {
         state.generation = 4;
         state.active_id = Some("tt0000001".to_owned());
         state
+    }
+
+    #[test]
+    fn late_completion_cannot_skip_another_clip_or_banner() {
+        let mut state = state_with_session();
+        assert!(!state.can_advance_clip(4));
+        state.has_frame = true;
+        assert!(state.can_advance_clip(4));
+        assert!(!state.can_advance_clip(3));
+        state.banner = true;
+        assert!(!state.can_advance_clip(4));
+    }
+
+    #[test]
+    fn invalid_volume_does_not_mute_or_replace_saved_level() {
+        let mut state = state_with_session();
+        state.change_audio(Some(37.0));
+        state.change_audio(Some(f32::NAN));
+        state.change_audio(Some(f32::INFINITY));
+        assert_eq!(state.volume, 37);
+        assert!(!state.muted);
     }
 
     #[test]
