@@ -20,6 +20,7 @@ use crate::app_model::AppModel;
 /// Everything the hover trailer popup needs about one catalog item.
 #[derive(Clone, Debug)]
 pub struct TrailerPreview {
+    pub media_type: String,
     pub meta_id: String,
     pub title: String,
     pub year: String,
@@ -406,6 +407,7 @@ impl PlaybackSelections {
                 .iter()
                 .find_map(|stream| trailer_stream_url(stream, streaming_server_url, settings));
             return Some(TrailerPreview {
+                media_type: preview.r#type.clone(),
                 meta_id: preview.id.clone(),
                 title: preview.name.clone(),
                 year: preview_year(preview),
@@ -436,6 +438,7 @@ impl PlaybackSelections {
 
         let item = model.ctx.library.items.get(meta_id)?;
         Some(TrailerPreview {
+            media_type: item.r#type.clone(),
             meta_id: item.id.clone(),
             title: item.name.clone(),
             year: String::new(),

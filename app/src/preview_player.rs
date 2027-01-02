@@ -68,7 +68,9 @@ impl PreviewPlayer {
     /// frame the popup becomes visible even when no trailer can be decoded.
     pub fn begin(&self, ui: &MainWindow, trailer: &TrailerPreview, banner: bool) {
         let lookup = ui.get_direct_trailers()
-            && trailer.year.len() >= 4
+            && (trailer.year.len() >= 4
+                || trailer.meta_id.starts_with("tt")
+                || trailer.meta_id.starts_with("kitsu:"))
             && trailer
                 .stream_url
                 .as_deref()
@@ -117,17 +119,15 @@ impl PreviewPlayer {
                 log_worker_command(controller.stop());
                 let title = trailer.title.clone();
                 let year = trailer.year.clone();
-                let series = trailer
-                    .preview
-                    .as_ref()
-                    .is_some_and(|m| m.r#type == "series");
+                let kind = trailer.media_type.clone();
+                let id = trailer.meta_id.clone();
                 let state = self.state.clone();
                 let weak = ui.as_weak();
                 tokio::spawn(async move {
                     let limit = if source.url.is_empty() { 3500 } else { 2600 };
                     let mut result = tokio::time::timeout(
                         std::time::Duration::from_millis(limit),
-                        media_integrations::reviews::lookup(&title, &year, series),
+                        media_integrations::reviews::preview_lookup(&title, &year, &kind, &id),
                     )
                     .await
                     .unwrap_or_default();

@@ -17,6 +17,8 @@ pub struct Credit {
 }
 #[derive(Clone, Debug, Default)]
 pub struct Cinema {
+    pub name: String,
+    pub date: String,
     pub tmdb: Option<u64>,
     pub credits: Vec<Credit>,
     pub backdrop: Option<Url>,
@@ -183,6 +185,12 @@ fn parse(meta: &Value, id: &str, kind: &str) -> Option<Cinema> {
         .map(|n| format!("{n:.1}"))
         .unwrap_or_default();
     Some(Cinema {
+        name: field(meta, "name", 128),
+        date: ["releaseInfo", "year", "released"]
+            .iter()
+            .map(|k| field(meta, k, 16))
+            .find(|s| s.len() >= 4)
+            .unwrap_or_default(),
         credits,
         tmdb: meta["moviedb_id"].as_u64(),
         backdrop: art(meta, "background"),
@@ -250,6 +258,14 @@ fn kitsu_item(data: &Value, id: &str) -> Option<Cinema> {
     let trailer =
         trailer_url(&serde_json::json!({"trailerStreams":[{"ytId":a["youtubeVideoId"]}]}));
     Some(Cinema {
+        name: [
+            field(&a["titles"], "en", 128),
+            field(a, "canonicalTitle", 128),
+        ]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .unwrap_or_default(),
+        date: field(a, "startDate", 16),
         summary: field(a, "synopsis", 480),
         origin: facts.clone(),
         facts,

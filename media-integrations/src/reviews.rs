@@ -59,6 +59,31 @@ async fn page(url: &str) -> Option<String> {
     String::from_utf8(data).ok()
 }
 
+// Stable catalog IDs disambiguate translated titles and regional release dates.
+fn identity<'a>(title: &'a str, year: &'a str, kind: &str, id: &str) -> (&'a str, &'a str, bool) {
+    match (kind, id) {
+        ("series" | "anime", "tt12343534") => ("Jujutsu Kaisen", "2020", true),
+        ("movie", "tt14331144") => ("Jujutsu Kaisen 0: The Movie", "2022", false),
+        _ => (title, year, matches!(kind, "series" | "anime")),
+    }
+}
+
+pub async fn preview_lookup(title: &str, year: &str, kind: &str, id: &str) -> Review {
+    let (title, year, series) = identity(title, year, kind, id);
+    let mut result = lookup(title, year, series).await;
+    if result.trailer.is_none()
+        && let Some(meta) = crate::cinema::title(kind, id).await
+        && !meta.name.is_empty()
+        && (slug(title) != slug(&meta.name) || year.get(..4) != meta.date.get(..4))
+    {
+        let alt = lookup(&meta.name, &meta.date, series).await;
+        if alt.trailer.is_some() {
+            result = alt;
+        }
+    }
+    result
+}
+
 pub async fn lookup(title: &str, year: &str, series: bool) -> Review {
     let Some(year) = year
         .get(..4)
@@ -67,6 +92,13 @@ pub async fn lookup(title: &str, year: &str, series: bool) -> Review {
         return Review::default();
     };
     let name = slug(title);
+    let (name, year) = match (series, name.as_str(), year) {
+        (false, "jujutsu_kaisen_0" | "jujutsu_kaisen_0_the_movie", "2021" | "2022") => {
+            ("jujutsu_kaisen_0_the_movie".to_owned(), "2022")
+        }
+        (true, "jujutsu_kaisen_tv", "2020") => ("jujutsu_kaisen".to_owned(), year),
+        _ => (name, year),
+    };
     if name.is_empty() || name.len() > 128 {
         return Review::default();
     }
@@ -76,8 +108,14 @@ pub async fn lookup(title: &str, year: &str, series: bool) -> Review {
         .get_with(format!("{base}/{year}"), async {
             for url in [&base, &format!("{base}_{year}")] {
                 if let Some(html) = page(url).await
-                    && let Some(review) = parse(&html, &name, year, series)
+                    && let Some(mut review) = parse(&html, &name, year, series)
                 {
+                    if series
+                        && review.trailer.is_none()
+                        && let Some(season) = page(&format!("{url}/s01")).await
+                    {
+                        review.trailer = season_trailer(&season, &name, year, url);
+                    }
                     return review;
                 }
             }
@@ -145,13 +183,49 @@ fn only_match_own_carousel_trailer() {
     assert!(carousel_trailer(&page.replace("uY8KGi5l4Lgk", "evil/../file"), "dexter").is_none());
 }
 
-fn parse(html: &str, name: &str, year: &str, series: bool) -> Option<Review> {
+fn structured(html: &str) -> Option<Value> {
     let json = html
         .split_once("application/ld+json\">")?
         .1
         .split_once("</script>")?
         .0;
-    let data: Value = serde_json::from_str(json).ok()?;
+    serde_json::from_str(json).ok()
+}
+
+// Only borrow video from an exact first-season record. Ratings belong to the series.
+fn season_trailer(html: &str, name: &str, year: &str, parent: &str) -> Option<String> {
+    let data = structured(html)?;
+    let series = &data["partOfSeries"];
+    let canonical = format!("{parent}/s01");
+    if data["@type"] != "TVSeason"
+        || data["url"] != canonical
+        || series["@type"] != "TVSeries"
+        || series["url"] != parent
+        || slug(series["name"].as_str()?) != name
+        || !series["startDate"].as_str()?.starts_with(year)
+    {
+        return None;
+    }
+    carousel_trailer(html, name).or_else(|| video_url(&data["video"], &canonical))
+}
+
+fn video_url(video: &Value, canonical: &str) -> Option<String> {
+    let label = video["name"].as_str()?.to_lowercase();
+    let id = video["contentUrl"]
+        .as_str()?
+        .strip_prefix(&format!("{canonical}/videos/"))?;
+    (video["sourceOrganization"] == "MPX"
+        && label.contains("trailer")
+        && !label.contains("red band")
+        && (6..=24).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
+    .then(|| format!("https://link.theplatform.com/s/NGweTC/media/{id}?formats=M3U+none"))
+}
+
+fn parse(html: &str, name: &str, year: &str, series: bool) -> Option<Review> {
+    let data = structured(html)?;
     let actual = slug(data["name"].as_str()?);
     let canonical = data["url"].as_str()?;
     if data["@type"] != if series { "TVSeries" } else { "Movie" }
@@ -166,26 +240,11 @@ fn parse(html: &str, name: &str, year: &str, series: bool) -> Option<Review> {
         return None;
     }
     let mut result = Review::default();
-    let video = &data["video"];
-    if video["sourceOrganization"] == "MPX"
-        && let Some(label) = video["name"].as_str().map(str::to_lowercase)
-        && label.contains("trailer")
-        && !label.contains("red band")
-        && let Some(id) = video["contentUrl"]
-            .as_str()
-            .and_then(|url| url.strip_prefix(&format!("{canonical}/videos/")))
-        && (6..=24).contains(&id.len())
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-    {
-        result.trailer = Some(format!(
-            "https://link.theplatform.com/s/NGweTC/media/{id}?formats=M3U+none"
-        ));
-    }
-    if result.trailer.is_none() {
-        result.trailer = carousel_trailer(html, name);
-    }
+    result.trailer = if series {
+        carousel_trailer(html, name).or_else(|| video_url(&data["video"], canonical))
+    } else {
+        video_url(&data["video"], canonical).or_else(|| carousel_trailer(html, name))
+    };
     result.critics = data["aggregateRating"]["ratingValue"]
         .as_str()
         .and_then(percentage);
@@ -395,4 +454,38 @@ b.m3u8
 video.m3u8";
     assert!(rendition(&base, list).unwrap().ends_with("/b.m3u8"));
     assert!(rendition(&base, &list.replace("avc1", "hvc1")).is_none());
+}
+
+#[test]
+fn anime_variants_use_catalog_identity_and_verified_first_season() {
+    assert_eq!(
+        identity("呪術廻戦", "", "series", "tt12343534"),
+        ("Jujutsu Kaisen", "2020", true)
+    );
+    assert_eq!(
+        identity("Jujutsu Kaisen 0", "2021", "movie", "tt14331144"),
+        ("Jujutsu Kaisen 0: The Movie", "2022", false)
+    );
+    assert_eq!(
+        identity("Other", "2021", "movie", "tt12343534"),
+        ("Other", "2021", false)
+    );
+    let url = "https://www.rottentomatoes.com/tv/jujutsu_kaisen";
+    let page = r#"<script type="application/ld+json">{"@type":"TVSeason","url":"https://www.rottentomatoes.com/tv/jujutsu_kaisen/s01","partOfSeries":{"@type":"TVSeries","name":"Jujutsu Kaisen","startDate":"2020-10-03","url":"https://www.rottentomatoes.com/tv/jujutsu_kaisen"},"video":{"sourceOrganization":"MPX","name":"Season 1 Trailer","contentUrl":"https://www.rottentomatoes.com/tv/jujutsu_kaisen/s01/videos/nCNfJTlYRMs_"}}</script>"#;
+    assert!(
+        season_trailer(page, "jujutsu_kaisen", "2020", url)
+            .unwrap()
+            .contains("nCNfJTlYRMs_")
+    );
+    assert!(season_trailer(page, "jujutsu_kaisen", "2021", url).is_none());
+    assert!(season_trailer(page, "other", "2020", url).is_none());
+    assert!(
+        season_trailer(
+            page,
+            "jujutsu_kaisen",
+            "2020",
+            "https://www.rottentomatoes.com/tv/other"
+        )
+        .is_none()
+    );
 }
