@@ -174,33 +174,114 @@ final class Catalog {
     }
 
     static final class Review {
+        long expiry;
         String page="", trailer="", fallback="", critics="", audience="";
     }
     private static final class Reviews {
         static final android.util.LruCache<String,Review> cache = new android.util.LruCache<>(80);
     }
+    static String[] identity(JSONObject meta) {
+        String name=slug(meta.optString("name"));
+        String id=meta.optString("id");
+        boolean series="series".equals(meta.optString("type")) || "anime".equals(meta.optString("type"));
+        String year="";
+        for(String key:new String[]{"releaseInfo","year","released"}) {
+            String value=meta.optString(key);
+            if(value.length()>=4 && value.substring(0,4).matches("[0-9]{4}")) {
+                year=value.substring(0,4);
+                break;
+            }
+        }
+        if(series && ("tt12343534".equals(id) || ("jujutsu_kaisen_tv".equals(name) && "2020".equals(year))))
+            return new String[]{"jujutsu_kaisen","2020"};
+        if(!series && ("tt14331144".equals(id) || (name.matches("jujutsu_kaisen_0(_the_movie)?") && year.matches("202[12]"))))
+            return new String[]{"jujutsu_kaisen_0_the_movie","2022"};
+        return new String[]{name,year};
+    }
+
+    private static JSONObject structured(String html) throws Exception {
+        String marker="application/ld+json\">";
+        int start=html.indexOf(marker);
+        if(start<0) return null;
+        int end=html.indexOf("</script>",start);
+        return end<0?null:new JSONObject(html.substring(start+marker.length(),end));
+    }
+
+    static String trailerId(JSONObject data,String html,String name,boolean series) {
+        String prefix=data.optString("url")+"/videos/";
+        JSONObject video=data.optJSONObject("video");
+        String primary="";
+        if(video!=null && "MPX".equals(video.optString("sourceOrganization"))) {
+            String label=video.optString("name").toLowerCase(Locale.US);
+            String source=video.optString("contentUrl");
+            if(label.contains("trailer") && !label.contains("red band") && source.startsWith(prefix)
+                    && source.substring(prefix.length()).matches("[A-Za-z0-9_-]{6,24}"))
+                primary=source.substring(prefix.length());
+        }
+        if(!series && !primary.isEmpty()) return primary;
+        int start=html.indexOf("data-qa=\"videos-carousel\"");
+        int end=html.indexOf("</carousel-slider>",start);
+        if(start>=0 && end>start) {
+            for(String tile:html.substring(start,end).split("<tile-video")) {
+                int close=tile.indexOf("</tile-video>");
+                if(close<0) continue;
+                String content=tile.substring(0,close);
+                Matcher caption=Pattern.compile("alt=\"([^\"]+): (Series Trailer|Season 1 Trailer|Official Trailer|Trailer( [1-3])?)\"",Pattern.CASE_INSENSITIVE).matcher(content);
+                Matcher token=Pattern.compile("data-public-id=\"([A-Za-z0-9_-]{6,24})\"").matcher(content);
+                if(caption.find() && slug(caption.group(1)).equals(name) && token.find()
+                        && Pattern.compile("data-mpx-id=\"[0-9]+\"").matcher(content).find()) return token.group(1);
+            }
+        }
+        return primary;
+    }
+
+    static String seasonTrailer(String html,String parent,String name,String year) throws Exception {
+        JSONObject data=structured(html);
+        if(data==null || !"TVSeason".equals(data.optString("@type")) || !(parent+"/s01").equals(data.optString("url"))) return "";
+        JSONObject show=data.optJSONObject("partOfSeries");
+        if(show==null || !"TVSeries".equals(show.optString("@type")) || !parent.equals(show.optString("url"))
+                || !name.equals(slug(show.optString("name"))) || !show.optString("startDate").startsWith(year)) return "";
+        return trailerId(data,html,name,true);
+    }
+
     static Review review(JSONObject meta) throws Exception {
-        String key = meta.optString("type")+"/"+meta.optString("id");
-        Review hit = Reviews.cache.get(key);
-        if (hit!=null) return hit;
-        Review result = new Review();
-        String name = slug(meta.optString("name"));
-        String year = meta.optString("releaseInfo", meta.optString("year"));
-        if (year.length() < 4 || name.isEmpty() || name.length() > 128) return result;
-        year = year.substring(0,4);
-        if (!year.matches("[0-9]{4}")) return result;
-        boolean series = "series".equals(meta.optString("type"));
+        String key=meta.optString("type")+"/"+meta.optString("id");
+        Review hit=Reviews.cache.get(key);
+        if(hit!=null && android.os.SystemClock.elapsedRealtime()<hit.expiry) return hit;
+        boolean series="series".equals(meta.optString("type")) || "anime".equals(meta.optString("type"));
+        String[] identity=identity(meta);
+        Review result=lookup(identity[0],identity[1],series);
+        String imdb=meta.optString("id");
+        if(result.trailer.isEmpty() && imdb.matches("tt[0-9]{7,10}")) {
+            String kind=series?"series":"movie";
+            try {
+                JSONObject official=json(BASE+"/meta/"+kind+"/"+imdb+".json").getJSONObject("meta");
+                if(imdb.equals(official.optString("id")) && kind.equals(official.optString("type"))) {
+                    String[] alt=identity(official);
+                    if(!java.util.Arrays.equals(identity,alt)) {
+                        Review candidate=lookup(alt[0],alt[1],series);
+                        if(!candidate.trailer.isEmpty()) result=candidate;
+                    }
+                }
+            } catch(Exception ignored) {}
+        }
+        result.expiry=android.os.SystemClock.elapsedRealtime()+(result.trailer.isEmpty()?90000:180000);
+        if(!imdb.isEmpty()) Reviews.cache.put(key,result);
+        return result;
+    }
+
+    private static Review lookup(String name,String year,boolean series) throws Exception {
+        Review result=new Review();
+        if(year.length()!=4 || name.isEmpty() || name.length()>128) return result;
         String root = "https://www.rottentomatoes.com/" + (series ? "tv/" : "m/");
         for (String path : new String[]{name, name + "_" + year}) {
             String html;
             try { html = new String(read(root + path, 3500000), "UTF-8"); }
             catch (IOException unavailable) { continue; }
-            Matcher script = Pattern.compile("application/ld\\+json\">([\\s\\S]*?)</script>").matcher(html);
-            if (!script.find()) continue;
-            JSONObject data = new JSONObject(script.group(1));
+            JSONObject data=structured(html);
+            if(data==null) continue;
             String title = slug(data.optString("name"));
             String canonical = data.optString("url");
-            JSONObject video = data.optJSONObject("video");
             if (!canonical.startsWith(root) || (!title.equals(name) && !title.equals(name + "_" + year))
                 || !data.optString("@type").equals(series ? "TVSeries" : "Movie")
                 || !data.optString("dateCreated").startsWith(year)) continue;
@@ -210,34 +291,14 @@ final class Catalog {
             if (critics>=0 && critics<=100) result.critics=critics+"%";
             Matcher fans=Pattern.compile("\"audienceScore\"\\s*:\\s*\\{[^}]*?\"scorePercent\":\"(100|[0-9]{1,2})%\"").matcher(html);
             if (fans.find()) result.audience=fans.group(1)+"%";
-            String id="";
-            if (video!=null && "MPX".equals(video.optString("sourceOrganization"))) {
-                String label = video.optString("name").toLowerCase(Locale.US);
-                String source = video.optString("contentUrl");
-                String prefix = canonical + "/videos/";
-                if (label.contains("trailer") && !label.contains("red band") && source.startsWith(prefix))
-                    id=source.substring(prefix.length());
+            String id=trailerId(data,html,name,series);
+            if(series && id.isEmpty() && canonical.equals(root+path)) {
+                try {
+                    String season=new String(read(canonical+"/s01",3500000),"UTF-8");
+                    id=seasonTrailer(season,canonical,name,year);
+                } catch(Exception ignored) {}
             }
-            if (id.isEmpty()) {
-                int start=html.indexOf("data-qa=\"videos-carousel\"");
-                int end=html.indexOf("</carousel-slider>",start);
-                if (start>=0 && end>start) {
-                    for (String tile:html.substring(start,end).split("<tile-video")) {
-                        int close=tile.indexOf("</tile-video>");
-                        if (close<0) continue;
-                        String content=tile.substring(0,close);
-                        Matcher caption=Pattern.compile("alt=\"([^\"]+): (Series Trailer|Season 1 Trailer|Official Trailer|Trailer( [1-3])?)\"").matcher(content);
-                        Matcher token=Pattern.compile("data-public-id=\"([A-Za-z0-9_-]{6,24})\"").matcher(content);
-                        if (caption.find() && slug(caption.group(1)).equals(name) && content.contains("data-mpx-id=") && token.find()) {
-                            id=token.group(1);
-                            break;
-                        }
-                    }
-                }
-            }
-            if (id.matches("[A-Za-z0-9_-]{6,24}"))
-                result.trailer=resolve("https://link.theplatform.com/s/NGweTC/media/"+id+"?formats=M3U+none",result);
-            Reviews.cache.put(key,result);
+            if(!id.isEmpty()) result.trailer=resolve("https://link.theplatform.com/s/NGweTC/media/"+id+"?formats=M3U+none",result);
             return result;
         }
         return result;

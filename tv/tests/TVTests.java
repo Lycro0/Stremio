@@ -11,6 +11,15 @@ public final class TVTests {
         checks++;
     }
     public static void main(String[] args) throws Exception {
+        check(Catalog.identity(new JSONObject("{type:'series',id:'tt12343534',name:'呪術廻戦'}"))[0].equals("jujutsu_kaisen"));
+        check(Catalog.identity(new JSONObject("{type:'movie',id:'tt14331144',year:2021}"))[0].equals("jujutsu_kaisen_0_the_movie"));
+        check(Catalog.identity(new JSONObject("{type:'series',releaseInfo:'',released:'2020-10-03'}"))[1].equals("2020"));
+        String parent="https://www.rottentomatoes.com/tv/jujutsu_kaisen";
+        String seasonRecord="<script type=\"application/ld+json\">{'@type':'TVSeason',url:'"+parent+"/s01',partOfSeries:{'@type':'TVSeries',name:'Jujutsu Kaisen',url:'"+parent+"',startDate:'2020-10-03'},video:{sourceOrganization:'MPX',name:'Season 1 Trailer',contentUrl:'"+parent+"/s01/videos/nCNfJTlYRMs_'}}</script>";
+        check(Catalog.seasonTrailer(seasonRecord,parent,"jujutsu_kaisen","2020").equals("nCNfJTlYRMs_"));
+        check(Catalog.seasonTrailer(seasonRecord,parent,"jujutsu_kaisen","2021").isEmpty());
+        check(Catalog.seasonTrailer(seasonRecord,parent,"other","2020").isEmpty());
+        check(Catalog.seasonTrailer(seasonRecord,parent,"jujutsu_kaisen_0","2020").isEmpty());
         String manifest="https://example.test/config/abc%2F123/manifest.json?profile=viewer";
         check(VideoPolicy.baseLayer("dvhe.07.06",true,0));
         check(!VideoPolicy.baseLayer("dvhe.07.06",false,0));

@@ -106,6 +106,37 @@ public final class TrackProbe extends Instrumentation {
             prefs.edit().remove("visionMode").apply();
         });
     }
+    private static View preview(View root) {
+        if(!root.isShown()) return null;
+        if(root.getClass().getSimpleName().equals("PreviewBox")) return root;
+        if(root instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup)root;
+            for(int i=group.getChildCount()-1;i>=0;i--) {
+                View child=preview(group.getChildAt(i));
+                if(child!=null) return child;
+            }
+        }
+        return null;
+    }
+    private void animeTrailer() throws Exception {
+        ui(() -> invoke(activity,"details",new Class[]{JSONObject.class},
+                new JSONObject("{id:'tt12343534',type:'series',name:'Jujutsu Kaisen'}")));
+        int[] height={0};
+        for(int i=0;i<100 && height[0]==0;i++) {
+            SystemClock.sleep(300);
+            ui(() -> {
+                View box=preview(activity.getWindow().getDecorView());
+                if(box==null || ((View)field(box,"texture")).getAlpha()==0) return;
+                android.media.MediaPlayer decoder=(android.media.MediaPlayer)field(box,"decoder");
+                if(decoder!=null && decoder.isPlaying() && decoder.getCurrentPosition()>500)
+                    height[0]=decoder.getVideoHeight();
+            });
+        }
+        if(height[0]==0) throw new AssertionError("Missing Jujutsu Kaisen trailer");
+        android.util.Log.i("TrackProbe","Jujutsu Kaisen playing at "+height[0]+"p");
+        sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+        waitForIdleSync();
+    }
     @Override public void onStart() {
         Bundle result=new Bundle();
         try {
@@ -145,6 +176,7 @@ public final class TrackProbe extends Instrumentation {
                 invoke(activity,"loadExtraRows",new Class[0]);
             });
             expect("My custom list",false);
+            animeTrailer();
             verifyBaseLayer();
             ui(() -> {
                 JSONObject title=new JSONObject("{type:'movie',name:'Track check',id:'tt1',video:'tt1'}");
