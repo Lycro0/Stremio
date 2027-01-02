@@ -315,16 +315,28 @@ impl PreviewPlayer {
     }
 
     fn handle_frame(&self, frame: PreviewFrame) {
-        let Some(_) = self.update_if_current(frame.generation, |state| {
+        // A 1080p RGBA frame is roughly 8 MiB. Coalesce pending frames so a
+        // busy UI cannot accumulate stale video or fall behind the audio.
+        {
+            let mut state = lock_state(&self.state);
+            if state.generation != frame.generation || state.active_id.is_none() {
+                return;
+            }
             state.loading = false;
             state.has_frame = true;
-        }) else {
-            return;
-        };
+            if state.pending_frame.replace(frame).is_some() {
+                return;
+            }
+        }
         let ui = self.ui.clone();
         let state = self.state.clone();
         let _ = slint::invoke_from_event_loop(move || {
-            let current = lock_state(&state).projection_if_current(frame.generation);
+            let (frame, current) = {
+                let mut state = lock_state(&state);
+                let Some(frame) = state.pending_frame.take() else { return; };
+                let projection = state.projection_if_current(frame.generation);
+                (frame, projection)
+            };
             let Some(projection) = current.filter(|p| p.has_frame) else {
                 return;
             };
@@ -402,6 +414,7 @@ struct PreviewState {
     active_id: Option<String>,
     banner: bool,
     fallback: Option<PreviewSource>,
+    pending_frame: Option<PreviewFrame>,
     last_volume: u8,
     muted: bool,
     volume: u8,
@@ -420,6 +433,7 @@ impl PreviewState {
             muted: false,
             volume: 60,
             fallback: None,
+            pending_frame: None,
             last_volume: 60,
             banner: false,
             loading: false,

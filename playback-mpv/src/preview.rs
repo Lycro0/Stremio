@@ -45,11 +45,9 @@ pub struct PreviewConfig {
 impl Default for PreviewConfig {
     fn default() -> Self {
         Self {
-            // The popup's video area is roughly 420x235 logical pixels, and
-            // every frame is copied twice on its way to Slint, so decoding
-            // larger than the card can show is pure bandwidth.
-            max_width: 480,
-            max_height: 270,
+            // Allow for high-DPI hover cards. Full-width previews have separate bounds.
+            max_width: 960,
+            max_height: 540,
             frame_interval: Duration::from_millis(66),
             load_timeout: Duration::from_secs(7),
             hardware_decoding: false,
@@ -60,15 +58,21 @@ impl Default for PreviewConfig {
     }
 }
 
-/// Trailers arrive as YouTube links, so the popup needs `ytdl_hook` too. Frames
-/// are delivered no larger than [`PreviewConfig::max_width`] by
-/// [`PreviewConfig::max_height`], so anything above 480p would be decoded only
-/// to be scaled away — and a smaller rendition starts noticeably sooner, which
-/// matters far more for a popup that opens on hover.
-const PREVIEW_YTDL_FORMAT: &str =
-    "bestvideo[height<=480]+bestaudio/best[height<=480]/bestvideo[height<=720]+bestaudio/best";
+const PREVIEW_YTDL_FORMAT: &str = "bestvideo[height<=720]+bestaudio/best[height<=720]/best";
+const HD_FORMAT: &str = "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best";
 
-/// A trailer assigned to the preview worker.
+impl PreviewConfig {
+    fn for_surface(&self, banner: bool, clip: bool) -> Self {
+        let mut output = self.clone();
+        if banner || clip {
+            output.max_width = 1920;
+            output.max_height = 1080;
+            output.frame_interval = Duration::from_millis(41);
+        }
+        output
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PreviewSource {
     pub generation: u64,
@@ -406,16 +410,16 @@ fn configure_client(client: &MpvClient, config: &PreviewConfig) -> Result<(), Mp
         ("hwdec", preview_hwdec(config.hardware_decoding)),
         ("screenshot-sw", "yes"),
         ("vd-lavc-threads", "2"),
-        ("vd-lavc-fast", "yes"),
+        ("vd-lavc-fast", "no"),
         ("cache", "yes"),
         ("cache-secs", "4"),
         ("cache-pause-initial", "no"),
         ("network-timeout", "5"),
-        ("hls-bitrate", "3000000"),
+        ("hls-bitrate", "max"),
         ("demuxer-lavf-analyzeduration", "0.25"),
         ("demuxer-max-bytes", "16777216"),
         ("demuxer-max-back-bytes", "8388608"),
-        ("sws-scaler", "fast-bilinear"),
+        ("sws-scaler", "bicubic"),
         ("loop-file", if config.loop_playback { "inf" } else { "no" }),
     ];
     for (name, value) in options {
@@ -441,6 +445,7 @@ struct PlayingSource {
     rotation: u16,
     paused: bool,
     next_frame_due: Instant,
+    frame_interval: Duration,
     capture_failures: u8,
 }
 
@@ -485,7 +490,7 @@ fn worker_main(
             wait_for_deadline(&shared, playing.next_frame_due);
             continue;
         }
-        playing.next_frame_due = Instant::now() + config.frame_interval;
+        playing.next_frame_due = Instant::now() + playing.frame_interval;
 
         let revision = lock_mailbox(&shared).source_revision;
         // With `keep-open=no` a finished, non-looping trailer leaves the client
@@ -629,8 +634,8 @@ fn load_source(
 ) -> Result<Option<PlayingSource>, PreviewUnavailableReason> {
     // Silence the previous session before loadfile can begin playing.
     let _ = client.set_flag("mute", true);
-    let format = if source.banner {
-        "bestvideo[height<=720]+bestaudio/best[height<=720]/best"
+    let format = if source.banner || source.clip {
+        HD_FORMAT
     } else {
         PREVIEW_YTDL_FORMAT
     };
@@ -640,7 +645,11 @@ fn load_source(
     } else {
         0.0
     };
-    let repeat = if config.loop_playback && !source.clip { "inf" } else { "no" };
+    let repeat = if config.loop_playback && !source.clip {
+        "inf"
+    } else {
+        "no"
+    };
     let load_options = format!("start={start:.6},pause=no,loop-file={repeat}");
     // MPV 0.38 and newer place the playlist index before per-file options:
     // loadfile <url> <flags> <index> <options>.
@@ -677,12 +686,8 @@ fn load_source(
     }
 
     let rotation = normalize_rotation(client.get_i64("video-params/rotate").unwrap_or(0));
-    let mut size = config.clone();
-    if source.banner {
-        size.max_width = 1280;
-        size.max_height = 720;
-    }
-    apply_scale_filter(client, &size, rotation)?;
+    let size = config.for_surface(source.banner, source.clip);
+    apply_scale_filter(client, &size, rotation, width, height)?;
     let (volume, muted) = lock_mailbox(shared).audio;
     apply_audio(client, volume, muted);
     let _ = client.set_flag("pause", false);
@@ -715,6 +720,7 @@ fn load_source(
         rotation,
         paused: false,
         next_frame_due: Instant::now(),
+        frame_interval: size.frame_interval,
         capture_failures: 0,
     }))
 }
@@ -723,17 +729,23 @@ fn apply_scale_filter(
     client: &MpvClient,
     config: &PreviewConfig,
     rotation: u16,
+    source_width: i64,
+    source_height: i64,
 ) -> Result<(), PreviewUnavailableReason> {
     let (width, height) = if matches!(rotation, 90 | 270) {
         (config.max_height, config.max_width)
     } else {
         (config.max_width, config.max_height)
     };
+    // Avoid resampling a native-sized frame. Also clear any filter left by
+    // the previous card on this long-lived player.
+    let filter = if source_width <= i64::from(width) && source_height <= i64::from(height) {
+        String::new()
+    } else {
+        format!("scale=w={width}:h={height}:force_original_aspect_ratio=decrease")
+    };
     client
-        .set_string(
-            "vf",
-            &format!("scale=w={width}:h={height}:force_original_aspect_ratio=decrease"),
-        )
+        .set_string("vf", &filter)
         .map_err(|error| PreviewUnavailableReason::LoadFailed(error.to_string()))
 }
 
@@ -898,6 +910,18 @@ mod tests {
             ..PreviewConfig::default()
         };
         assert!(validate_config(&config).is_err());
+    }
+
+    #[test]
+    fn clips_and_banners_have_their_own_hd_budget() {
+        let config = PreviewConfig::default();
+        for (banner, clip) in [(true, false), (false, true)] {
+            let hd = config.for_surface(banner, clip);
+            assert_eq!((hd.max_width, hd.max_height), (1920, 1080));
+            assert!(hd.frame_interval < config.frame_interval);
+        }
+        let card = config.for_surface(false, false);
+        assert_eq!((card.max_width, card.max_height), (960, 540));
     }
 
     #[test]

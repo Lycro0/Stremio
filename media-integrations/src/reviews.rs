@@ -269,8 +269,8 @@ mod tests {
         );
     }
 }
-/// A preview needs one small video stream. With a master playlist FFmpeg can
-/// probe every rendition, including 1080p, before delivering the first frame.
+/// Open one muxed rendition so FFmpeg can skip probing every HLS variant.
+/// Home and Clips share the cache, so always keep the best compatible HD URL.
 static VARIANTS: LazyLock<Cache<String, String>> = LazyLock::new(|| {
     Cache::builder()
         .max_capacity(96)
@@ -286,7 +286,7 @@ fn rendition(base: &url::Url, playlist: &str) -> Option<String> {
         return None;
     }
     let mut best = None;
-    let mut rank = u32::MAX;
+    let mut rank = (0u32, 0u64);
     let mut lines = playlist.lines();
     while let Some(line) = lines.next() {
         let Some(stream) = line.strip_prefix("#EXT-X-STREAM-INF:") else {
@@ -300,6 +300,7 @@ fn rendition(base: &url::Url, playlist: &str) -> Option<String> {
         }
         let Some(height) = stream.split(',').find_map(|field| {
             field
+                .trim()
                 .strip_prefix("RESOLUTION=")?
                 .split_once('x')?
                 .1
@@ -308,8 +309,15 @@ fn rendition(base: &url::Url, playlist: &str) -> Option<String> {
         }) else {
             continue;
         };
-        let distance = height.abs_diff(540);
-        if distance < rank
+        if !(1..=1080).contains(&height) {
+            continue;
+        }
+        let bitrate = stream
+            .split(',')
+            .find_map(|field| field.trim().strip_prefix("BANDWIDTH=")?.parse::<u64>().ok())
+            .unwrap_or_default();
+        let quality = (height, bitrate);
+        if quality > rank
             && let Ok(url) = base.join(path)
             && url.origin() == base.origin()
             && url.path().ends_with(".m3u8")
@@ -317,7 +325,7 @@ fn rendition(base: &url::Url, playlist: &str) -> Option<String> {
             && url.password().is_none()
         {
             best = Some(url.to_string());
-            rank = distance;
+            rank = quality;
         }
     }
     best
@@ -360,7 +368,7 @@ fn preview_picks_one_safe_muxed_rendition() {
     let list = "#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080,CODECS=avc1\nhigh.m3u8\n#EXT-X-STREAM-INF:RESOLUTION=960x540,CODECS=avc1\nsmall.m3u8";
     assert_eq!(
         rendition(&base, list).unwrap(),
-        "https://vs-prodamdfandango.akamaized.net/film/small.m3u8"
+        "https://vs-prodamdfandango.akamaized.net/film/high.m3u8"
     );
     for other in [
         "https://example.org/unsafe.m3u8",
@@ -368,9 +376,23 @@ fn preview_picks_one_safe_muxed_rendition() {
         "file:///tmp/file.m3u8",
     ] {
         assert!(
-            rendition(&base, &list.replace("small.m3u8", other))
+            rendition(&base, &list.replace("high.m3u8", other))
                 .unwrap()
-                .ends_with("high.m3u8")
+                .ends_with("small.m3u8")
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn hd_renditions_prefer_bitrate_and_keep_muxed_audio() {
+    let base = url::Url::parse("https://video.akamaized.net/master.m3u8").unwrap();
+    let list = "#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS=avc1
+a.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1280x720,CODECS=avc1
+b.m3u8
+#EXT-X-STREAM-INF:RESOLUTION=1920x1080,CODECS=avc1,AUDIO=external
+video.m3u8";
+    assert!(rendition(&base, list).unwrap().ends_with("/b.m3u8"));
+    assert!(rendition(&base, &list.replace("avc1", "hvc1")).is_none());
 }

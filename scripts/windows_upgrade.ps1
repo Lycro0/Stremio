@@ -6,8 +6,8 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 $dir = Join-Path $env:RUNNER_TEMP 'upgrade'
 if (Test-Path $dir) { throw "Upgrade path already exists" }
 $old = Join-Path $env:RUNNER_TEMP 'previous.exe'
-Invoke-WebRequest 'https://github.com/Lycro0/Stremio/releases/download/v5.1.0/StremioSetup-v5.1.0-x64.exe' -OutFile $old
-if ((Get-FileHash $old).Hash -ne 'e400d41fd7f7e09e875709ac51206baea317cb6058f84e2c194b4050c86b32d5') { throw "Invalid baseline installer" }
+Invoke-WebRequest 'https://github.com/Lycro0/Stremio/releases/download/v5.1.1/StremioSetup-v5.1.1-x64.exe' -OutFile $old
+if ((Get-FileHash $old).Hash -ne 'de85dbb22f9ea4eff5edae1d97840b3694362a1aaa9eeac14a8e5e63e417e446') { throw "Invalid baseline installer" }
 function Install-StremioBuild($path, $version) {
     $process = Start-Process -FilePath $path -ArgumentList @('/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES', "/DIR=`"$dir`"") -PassThru -Wait
     if ($process.ExitCode -ne 0) { throw "Setup failed with $($process.ExitCode)" }
@@ -17,8 +17,8 @@ function Install-StremioBuild($path, $version) {
         if (!(Test-Path "$dir/$file")) { throw "Runtime missing $file" }
     }
 }
-Install-StremioBuild $old '5.1.0'
+Install-StremioBuild $old '5.1.1'
 Set-Content "$dir/retained.txt" 'preserve'
-Install-StremioBuild "$PWD/artifacts/StremioSetup-v5.1.1-x64.exe" '5.1.1'
+Install-StremioBuild "$PWD/artifacts/StremioSetup-v5.1.2-x64.exe" '5.1.2'
 if ((Get-Content "$dir/retained.txt") -ne 'preserve') { throw "Setup removed unrelated data" }
 if ((Get-FileHash "$dir/stremio-native.exe").Hash -ne (Get-FileHash 'target/release/stremio-native.exe').Hash) { throw "Installed executable differs" }

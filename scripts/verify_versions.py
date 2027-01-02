@@ -5,8 +5,8 @@ import re
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "5.1.1"
-BUILD = "50"
+VERSION = "5.1.2"
+BUILD = "51"
 
 
 def check(label, actual, expected):

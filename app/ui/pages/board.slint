@@ -139,9 +139,12 @@ export component BoardPage inherits Rectangle {
     property <length> card-width: min(16 * root.unit, max(10 * root.unit, (root.width - 2 * root.inset) / (root.width >= 1800px ? 10 : 7.8)));
     property <length> card-height: (root.card-width - 8px) * Theme.poster-shape-ratio + 3 * root.unit;
 
+    private property <length> header-height: root.browsing ? 5 * root.unit : 0px;
     background: transparent;
 
     if (root.loading && root.sections.length == 0) : ListView {
+        y: root.header-height;
+        height: max(0px, root.height - self.y);
         x: root.unit;
         width: max(0px, root.width - 2 * root.unit);
         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
@@ -164,9 +167,10 @@ export component BoardPage inherits Rectangle {
     }
 
     if (root.browsing) : HorizontalLayout {
+        y: 0px;
         x: 2 * root.unit;
         width: max(0px, parent.width - 4 * root.unit);
-        height: 5 * root.unit;
+        height: root.header-height;
         spacing: root.unit;
         Text {
             text: @tr("All collections");
@@ -212,7 +216,7 @@ export component BoardPage inherits Rectangle {
             else { root.home-scroll-y = self.viewport-y; }
         }
 
-        y: root.browsing ? 5 * root.unit : 0px;
+        y: root.header-height;
         height: max(0px, root.height - self.y);
         for section[idx] in root.sections : Rectangle {
             // Keep the spotlight inside the first virtual row so it scrolls off screen.
