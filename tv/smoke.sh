@@ -2,7 +2,7 @@
 set -euo pipefail
 mkdir -p smoke
 device=net.lycro.stremio.tv
-apk=Stremio-TV-5.1.1.apk
+apk=Stremio-TV-5.1.2.apk
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 timeout 300 sdkmanager 'system-images;android-30;default;x86_64' 'emulator' >smoke/sdk.txt
 echo 'Android emulator package installed'

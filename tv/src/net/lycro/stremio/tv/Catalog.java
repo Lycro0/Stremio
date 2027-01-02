@@ -113,29 +113,40 @@ final class Catalog {
     // Give it one compatible muxed HLS playlist, not a redirector or a set of
     // alternate audio/subtitle tracks that small devices cannot always probe.
     static String playlist(URI base,String manifest) {
+        return playlist(base,manifest,1080);
+    }
+    static String playlist(URI base,String manifest,int maxHeight) {
         String host=base.getHost();
         if (!"https".equals(base.getScheme()) || host==null || base.getUserInfo()!=null ||
                 !(host.endsWith(".akamaized.net") || host.endsWith(".fandango.com"))) return "";
         String[] lines=manifest.split("\\r?\\n");
         Pattern size=Pattern.compile("RESOLUTION=[0-9]+x([0-9]{2,4})");
+        Pattern bandwidth=Pattern.compile("[:,] *BANDWIDTH=([0-9]{1,10})");
         String best="";
-        int distance=Integer.MAX_VALUE;
+        int height=0;
+        long rate=0;
         for (int i=0;i+1<lines.length;i++) {
             String line=lines[i];
             if (!line.startsWith("#EXT-X-STREAM-INF:") || line.contains("AUDIO=") || !line.contains("avc1")) continue;
             Matcher m=size.matcher(line);
             if (!m.find()) continue;
-            int diff=Math.abs(540-Integer.parseInt(m.group(1)));
-            URI media=base.resolve(lines[i+1].trim());
-            if (diff<distance && "https".equals(media.getScheme()) && base.getRawAuthority().equals(media.getRawAuthority())
-                    && media.getPath().endsWith(".m3u8")) {
+            int h=Integer.parseInt(m.group(1));
+            Matcher bitrate=bandwidth.matcher(line);
+            long bits=bitrate.find()?Long.parseLong(bitrate.group(1)):0;
+            if(h<=0 || h>maxHeight || h<height || (h==height && bits<=rate)) continue;
+            URI media;
+            try { media=base.resolve(lines[i+1].trim()); }
+            catch(IllegalArgumentException malformed) { continue; }
+            if ("https".equals(media.getScheme()) && base.getRawAuthority().equals(media.getRawAuthority())
+                    && media.getPath()!=null && media.getPath().endsWith(".m3u8")) {
                 best=media.toString();
-                distance=diff;
+                height=h;
+                rate=bits;
             }
         }
         return best;
     }
-    static String resolve(String url) {
+    static String resolve(String url,Review review) {
         if (!url.startsWith("https://link.theplatform.com/s/NGweTC/media/")) return "";
         try {
             HttpsURLConnection c=(HttpsURLConnection)URI.create(url).toURL().openConnection();
@@ -150,14 +161,20 @@ final class Catalog {
                         if (data.size()+n>65536) return "";
                         data.write(buf,0,n);
                     }
-                    return playlist(c.getURL().toURI(),data.toString("UTF-8"));
+                    URI base=c.getURL().toURI();
+                    String manifest=data.toString("UTF-8");
+                    String best=playlist(base,manifest);
+                    String backup=playlist(base,manifest,720);
+                    if(backup.equals(best)) backup=playlist(base,manifest,540);
+                    if(!backup.equals(best)) review.fallback=backup;
+                    return best;
                 }
             } finally { c.disconnect(); }
         } catch (Exception ignored) { return ""; }
     }
 
     static final class Review {
-        String page="", trailer="", critics="", audience="";
+        String page="", trailer="", fallback="", critics="", audience="";
     }
     private static final class Reviews {
         static final android.util.LruCache<String,Review> cache = new android.util.LruCache<>(80);
@@ -219,7 +236,7 @@ final class Catalog {
                 }
             }
             if (id.matches("[A-Za-z0-9_-]{6,24}"))
-                result.trailer=resolve("https://link.theplatform.com/s/NGweTC/media/"+id+"?formats=M3U+none");
+                result.trailer=resolve("https://link.theplatform.com/s/NGweTC/media/"+id+"?formats=M3U+none",result);
             Reviews.cache.put(key,result);
             return result;
         }

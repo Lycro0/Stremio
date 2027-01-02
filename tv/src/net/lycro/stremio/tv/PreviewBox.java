@@ -28,7 +28,7 @@ final class PreviewBox extends FrameLayout implements TextureView.SurfaceTexture
     private long selected;
     private boolean eligible, prepared, started, failed;
     private long opening;
-    private boolean paused;
+    private boolean paused,retried;
 
     void togglePause() {
         if (!started || decoder==null) return;
@@ -64,7 +64,7 @@ final class PreviewBox extends FrameLayout implements TextureView.SurfaceTexture
         selected=SystemClock.uptimeMillis();
         int current=++generation;
         info=null;
-        failed=false;
+        failed=retried=false;
         if (!prefs.getBoolean("reviews",true)) return;
         io.execute(() -> {
             try {
@@ -87,7 +87,7 @@ final class PreviewBox extends FrameLayout implements TextureView.SurfaceTexture
         stop();
         generation++;
         info=clipInfo;
-        failed=false;
+        failed=retried=false;
         selected=SystemClock.uptimeMillis();
         refresh();
     }
@@ -102,6 +102,13 @@ final class PreviewBox extends FrameLayout implements TextureView.SurfaceTexture
         if (surface!=null) { surface.release(); surface=null; }
     }
     private void error() {
+        // Retry once only before the first frame. Never restart a moving trailer.
+        if(!retried && texture.getAlpha()==0 && info!=null && !info.fallback.isEmpty()) {
+            retried=true;
+            stop();
+            post(poll);
+            return;
+        }
         failed=true;
         stop();
         if (unavailable!=null && isAttachedToWindow()) unavailable.run();
@@ -119,7 +126,7 @@ final class PreviewBox extends FrameLayout implements TextureView.SurfaceTexture
         if (!isAttachedToWindow()) return;
         postDelayed(poll,200);
         if (!eligible || failed || info==null || info.trailer.isEmpty() || !texture.isAvailable()) return;
-        if (decoder!=null && texture.getAlpha()==0 && SystemClock.uptimeMillis()-opening>16000) {
+        if (decoder!=null && texture.getAlpha()==0 && SystemClock.uptimeMillis()-opening>(clip?6500:10000)) {
             error();
             return;
         }
@@ -155,13 +162,13 @@ final class PreviewBox extends FrameLayout implements TextureView.SurfaceTexture
                 player.setOnPreparedListener(mp -> { if (mp==decoder) { prepared=true; refresh(); } });
                 player.setOnInfoListener((mp,what,extra) -> {
                     if (mp==decoder && what==MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
-                        android.util.Log.i("StremioPreview",clip?"Clip frame rendered":"Banner frame rendered");
+                        android.util.Log.i("StremioPreview",(clip?"Clip frame rendered":"Banner frame rendered")+" "+mp.getVideoWidth()+"x"+mp.getVideoHeight());
                         texture.setAlpha(1);
                         if (firstFrame!=null) firstFrame.run();
                     }
                     return false;
                 });
-                player.setDataSource(info.trailer);
+                player.setDataSource(retried?info.fallback:info.trailer);
                 player.prepareAsync();
             } catch (Exception e) { error(); }
         }

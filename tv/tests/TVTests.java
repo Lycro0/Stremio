@@ -134,7 +134,14 @@ public final class TVTests {
         try { Updates.select(release,"5.0.0"); check(false); } catch (IOException expected) { check(true); }
         java.net.URI base=java.net.URI.create("https://example.akamaized.net/v/master.m3u8");
         String playlists="#EXT-X-STREAM-INF:RESOLUTION=1920x1080,CODECS=avc1\nlarge.m3u8\n#EXT-X-STREAM-INF:RESOLUTION=960x540,CODECS=avc1\nsmall.m3u8\n";
-        check(Catalog.playlist(base,playlists).endsWith("/v/small.m3u8"));
+        check(Catalog.playlist(base,playlists).endsWith("/v/large.m3u8"));
+        check(Catalog.playlist(base,playlists,720).endsWith("/v/small.m3u8"));
+        check(Catalog.playlist(base,playlists.replace("large.m3u8","https://example.org/bad.m3u8")).endsWith("/v/small.m3u8"));
+        String full="#EXT-X-STREAM-INF:BANDWIDTH=9500000,RESOLUTION=1920x1080,CODECS=avc1\nfull.m3u8?quality=hd\n";
+        check(Catalog.playlist(base,playlists+full).endsWith("/full.m3u8?quality=hd"));
+        check(Catalog.playlist(base,full+playlists).endsWith("/full.m3u8?quality=hd"));
+        check(Catalog.playlist(base,full.replace("1920x1080","3840x2160")+playlists).endsWith("/large.m3u8"));
+        check(Catalog.playlist(base,full.replace("full.m3u8","bad path")+playlists).endsWith("/large.m3u8"));
         check(Catalog.playlist(base,playlists.replace("small.m3u8","https://example.org/bad.m3u8")).endsWith("/v/large.m3u8"));
         check(Catalog.playlist(base,playlists.replace("avc1","hevc")).isEmpty());
         check(Catalog.playlist(base,playlists.replace("CODECS","AUDIO")).isEmpty());
