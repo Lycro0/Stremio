@@ -65,7 +65,14 @@ def player():
             tap(timing, "−50 ms")
             contains(tree("earlier"), "Caption delay   -50 ms")
         if button == "Audio tracks":
-            tap(menu, next(n.get("text") for n in menu.iter("node") if "Embedded" in n.get("text", "")))
+            contains(menu, "Choose language")
+            selected = next(n.get("text") for n in menu.iter("node")
+                            if n.get("text", "").startswith("✓  ") and n.get("text", "").endswith("›"))
+            tap(menu, selected)
+            tracks = capture("audio-tracks")
+            contains(tracks, "Change language")
+            tap(tracks, next(n.get("text") for n in tracks.iter("node")
+                             if "Embedded" in n.get("text", "") and n.get("text", "").startswith("✓  ")))
         else:
             back()
         controls = tree("after-touch")
