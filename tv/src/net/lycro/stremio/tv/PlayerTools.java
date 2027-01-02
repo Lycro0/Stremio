@@ -34,6 +34,7 @@ final class PlayerTools {
         StringBuilder s=new StringBuilder();
         if(v!=null) {
             s.append(v.width+" × "+v.height+"   "+(v.frameRate>0?Math.round(v.frameRate)+" fps":"")+"\n"+v.sampleMimeType);
+            if(v.codecs!=null) s.append("   "+v.codecs);
             if(v.containerMimeType!=null) s.append("   "+v.containerMimeType);
             if(v.bitrate>0) s.append("   "+v.bitrate/1000+" kb/s");
             if(v.colorInfo!=null) s.append("\n"+v.colorInfo);
@@ -73,6 +74,13 @@ final class PlayerTools {
                 .setMessage("Lanczos uses the GPU and restarts the stream at this position. Choose direct output on slower devices.")
                 .setSingleChoiceItems(FilmSurface.FILTERS,video.filter,(d,i) -> {
                     if(i!=video.filter) app.restartWithFilter(i);
+                }).show());
+        if(!controls.trailer) m.add("Dolby Vision   ·   "+VideoPolicy.MODES[video.mode()],() ->
+            new Sheet.Builder(app).setTitle("Dolby Vision")
+                .setMessage("Black screen with sound? Try the HEVC base layer for compatible profile 7 and 8 files. Other profiles need a compatible stream.")
+                .setSingleChoiceItems(VideoPolicy.MODES,video.mode(),(d,i) -> {
+                    if(controls.remember()) controls.prefs.edit().putInt("visionMode",i).apply();
+                    video.mode(i);
                 }).show());
         m.add("Automatic quality",() -> video.engine.setTrackSelectionParameters(video.engine.getTrackSelectionParameters()
                 .buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO).clearVideoSizeConstraints().build()));

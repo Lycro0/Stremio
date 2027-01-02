@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="net.lycro.stremio.tv" android:versionCode="51001" android:versionName="5.1.0">
+    package="net.lycro.stremio.tv" android:versionCode="51101" android:versionName="5.1.1">
     <uses-sdk android:minSdkVersion="22" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>

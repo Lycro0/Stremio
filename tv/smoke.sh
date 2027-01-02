@@ -2,7 +2,7 @@
 set -euo pipefail
 mkdir -p smoke
 device=net.lycro.stremio.tv
-apk=Stremio-TV-5.1.0.apk
+apk=Stremio-TV-5.1.1.apk
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 timeout 300 sdkmanager 'system-images;android-30;default;x86_64' 'emulator' >smoke/sdk.txt
 echo 'Android emulator package installed'
@@ -51,7 +51,7 @@ key() {
   done
 }
 capture home "Popular films"
-key DPAD_RIGHT DPAD_CENTER
+key DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_CENTER
 capture search "Find titles"
 key BACK
 # An open software keyboard may consume the first Back.
@@ -60,16 +60,16 @@ if adb shell dumpsys window | grep 'mCurrentFocus=' | grep -q "$device"; then
   if adb shell cat /sdcard/tree.xml | grep -q 'Find titles'; then key BACK; fi
 fi
 capture returned "Popular films"
-key DPAD_RIGHT DPAD_CENTER
+key DPAD_LEFT DPAD_CENTER
 capture library "Save titles from their details page"
-key BACK DPAD_RIGHT DPAD_CENTER
+key BACK DPAD_LEFT DPAD_LEFT DPAD_CENTER
 capture discover "All genres"
 key DPAD_DOWN DPAD_RIGHT DPAD_CENTER
 capture series "Series"
 adb shell am force-stop "$device"
 adb shell am start -W -n "$device/.MainActivity"
 sleep 4
-key DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_CENTER
+key DPAD_RIGHT DPAD_RIGHT DPAD_CENTER
 for attempt in $(seq 1 25); do
   adb logcat -d -s StremioPreview:I > smoke/frames.log
   if grep -q 'Clip frame rendered' smoke/frames.log; then break; fi

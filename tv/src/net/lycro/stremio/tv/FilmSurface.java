@@ -14,7 +14,7 @@ import androidx.media3.exoplayer.video.VideoRendererEventListener;
 import androidx.media3.exoplayer.text.TextOutput;
 import androidx.media3.exoplayer.metadata.MetadataOutput;
 import androidx.media3.datasource.*;
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.source.*;
 
 /** Hardware surface plus our own caption compositor. No controller or window is owned by the decoder. */
 final class FilmSurface extends FrameLayout {
@@ -38,8 +38,18 @@ final class FilmSurface extends FrameLayout {
     static final String[] STYLES={"Shadow","Black panel","Yellow","High contrast"};
     static final String[] SIZES={"14","17","20","23","26","30","36","42"};
     static final String[] SCALES={"Fit","Fill","Stretch"};
-    private static final class Timing extends DefaultRenderersFactory {
-        volatile int audioMs,subtitleMs;
+    private final DefaultMediaSourceFactory factory;
+    private android.net.Uri alternate;
+    private int reopenAt,attempt;
+    private boolean firstFrame,checkedAudio,reported;
+    Runnable missingVideo,clipFinished;
+    static final class Timing extends DefaultRenderersFactory {
+        volatile int audioMs,subtitleMs,mode;
+        @Override protected void buildVideoRenderers(Context c,int extension,
+                androidx.media3.exoplayer.mediacodec.MediaCodecSelector selector,boolean fallback,Handler handler,
+                VideoRendererEventListener listener,long join,java.util.ArrayList<Renderer> out) {
+            out.add(new CompatibleDecoder(c,getCodecAdapterFactory(),selector,join,handler,listener,this));
+        }
         Timing(Context context) { super(context);setEnableDecoderFallback(true); }
         @Override public Renderer[] createRenderers(Handler h,VideoRendererEventListener video,AudioRendererEventListener audio,
                                                      TextOutput text,MetadataOutput metadata) {
@@ -82,10 +92,10 @@ final class FilmSurface extends FrameLayout {
             addView(text[i],new LayoutParams(-2,-2,Gravity.CENTER_HORIZONTAL|(i==0?Gravity.BOTTOM:Gravity.TOP)));
             size[i]=prefs.getInt("font"+i,i==0?2:1);
             offset[i]=prefs.getInt("offset"+i,7);
-            delay[i]=prefs.getInt("delay"+i,0);
+            delay[i]=0;
         }
         timing=new Timing(app);
-        timing.audioMs=trailer?0:prefs.getInt("audioMs",0);
+        timing.mode=prefs.getInt("visionMode",0);
         style=prefs.getInt("captionStyle",0);
         scale=trailer?0:prefs.getBoolean("crop",false)?1:prefs.getBoolean("stretch",false)?2:0;
         applyStyle();
@@ -97,8 +107,8 @@ final class FilmSurface extends FrameLayout {
                 .setTargetBufferBytes(mb*1024*1024).setPrioritizeTimeOverSizeThresholds(false).build();
         DefaultHttpDataSource.Factory http=new DefaultHttpDataSource.Factory().setConnectTimeoutMs(9000)
                 .setReadTimeoutMs(20000).setUserAgent("StremioTV/5.1");
-        engine=new ExoPlayer.Builder(app,timing).setLoadControl(buffer)
-                .setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(app,http))).build();
+        factory=new DefaultMediaSourceFactory(new DefaultDataSource.Factory(app,http));
+        engine=new ExoPlayer.Builder(app,timing).setLoadControl(buffer).setMediaSourceFactory(factory).build();
         engine.setAudioAttributes(AudioAttributes.DEFAULT,true);
         engine.setHandleAudioBecomingNoisy(true);
         engine.setSeekParameters(SeekParameters.CLOSEST_SYNC);
@@ -113,6 +123,26 @@ final class FilmSurface extends FrameLayout {
         else if(!audio.isEmpty()) tracks.setPreferredAudioLanguage(audio);
         engine.setTrackSelectionParameters(tracks.build());
         engine.addListener(new Player.Listener() {
+            @Override public void onRenderedFirstFrame() { firstFrame=true; }
+            @Override public void onPositionDiscontinuity(Player.PositionInfo old,Player.PositionInfo now,int reason) {
+                if(!released) {
+                    refreshText();
+                    if(!firstFrame) reopenAt=getCurrentPosition();
+                }
+            }
+            @Override public void onPlaybackStateChanged(int state) {
+                if(released || state!=Player.STATE_READY) return;
+                if(alternate!=null && !checkedAudio) {
+                    checkedAudio=true;
+                    boolean selected=false;
+                    for(Tracks.Group g:engine.getCurrentTracks().getGroups())
+                        if(g.getType()==C.TRACK_TYPE_AUDIO && g.isSelected()) selected=true;
+                    if(!selected) {
+                        int id=attempt;
+                        post(() -> { if(!released && id==attempt) restoreAudio(); });
+                    } else app.toast("Using alternate audio. Choose a language in Audio tracks.");
+                }
+            }
             @Override public void onVideoSizeChanged(VideoSize v) {
                 if(v.width>0 && v.height>0) { ratio=v.width*v.pixelWidthHeightRatio/v.height;resize(); }
             }
@@ -139,9 +169,78 @@ final class FilmSurface extends FrameLayout {
             engine.setVideoEffects(java.util.Collections.singletonList(
                 androidx.media3.effect.LanczosResample.scaleToFit(Math.min(w,max*16/9),Math.min(h,max))));
         }
-        engine.setMediaItem(MediaItem.fromUri(uri),Math.max(0,resume));
+        prepare(resume);
+        post(checkVideo);
+    }
+    private void prepare(int position) {
+        int id=++attempt;
+        reopenAt=Math.max(0,position);
+        firstFrame=checkedAudio=reported=false;
+        MediaSource original=factory.createMediaSource(MediaItem.fromUri(uri));
+        if(alternate!=null) {
+            java.util.Set<Integer> keep=new java.util.HashSet<>(java.util.Arrays.asList(C.TRACK_TYPE_VIDEO,C.TRACK_TYPE_TEXT,C.TRACK_TYPE_METADATA));
+            MediaSource picture=new FilteringMediaSource(original,keep);
+            MediaSource audio=new FilteringMediaSource(factory.createMediaSource(MediaItem.fromUri(alternate)),C.TRACK_TYPE_AUDIO);
+            original=new MergingMediaSource(true,false,picture,audio);
+            postDelayed(() -> {
+                if(!released && attempt==id && alternate!=null && !checkedAudio) restoreAudio();
+            },20000);
+        }
+        engine.setMediaSource(original,reopenAt);
         engine.prepare();
-        post(sidecars);
+    }
+    boolean alternateAudio() { return alternate!=null; }
+    void audioSource(android.net.Uri next) {
+        int position=engine.getPlaybackState()==Player.STATE_READY?getCurrentPosition():Math.max(reopenAt,getCurrentPosition());
+        alternate=next;
+        timing.audioMs=0;
+        engine.setTrackSelectionParameters(engine.getTrackSelectionParameters().buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,false).build());
+        prepare(position);
+    }
+    void restoreAudio() {
+        audioSource(null);
+        app.toast("Alternate audio unavailable. Original soundtrack restored.");
+    }
+    int mode() { return timing.mode; }
+    void mode(int mode) {
+        timing.mode=mode;
+        prepare(getCurrentPosition());
+    }
+    private boolean hasVideo() {
+        for(Tracks.Group g:engine.getCurrentTracks().getGroups()) if(g.getType()==C.TRACK_TYPE_VIDEO) return true;
+        return false;
+    }
+    boolean retryBaseLayer() {
+        if(timing.mode!=0) return false;
+        for(Tracks.Group g:engine.getCurrentTracks().getGroups()) {
+            if(g.getType()!=C.TRACK_TYPE_VIDEO) continue;
+            for(int i=0;i<g.length;i++) if(VideoPolicy.baseLayer(g.getTrackFormat(i).codecs,false,1)) {
+                timing.mode=1;
+                prepare(Math.max(0,reopenAt));
+                app.toast("Retrying video with the HEVC base layer.");
+                return true;
+            }
+        }
+        return false;
+    }
+    private final Runnable checkVideo=new Runnable() {
+        public void run() {
+            if(released) return;
+            if(!reported && !firstFrame && isPlaying() && missingVideo!=null &&
+                    VideoPolicy.missingFrame(reopenAt,getCurrentPosition(),firstFrame,hasVideo())) {
+                if(!retryBaseLayer()) {
+                    reported=true;
+                    pause();
+                    missingVideo.run();
+                }
+            }
+            if(!released) postDelayed(this,750);
+        }
+    };
+    void refreshText() {
+        removeCallbacks(sidecars);
+        if(!released && (external[0]!=null || external[1]!=null)) sidecars.run();
     }
     void resize() {
         int w=getWidth(),h=getHeight();
@@ -158,9 +257,10 @@ final class FilmSurface extends FrameLayout {
         applyStyle();
     }
     int audioDelay() { return timing.audioMs; }
-    void audioDelay(int ms) { timing.audioMs=ms; }
+    void audioDelay(int ms) { timing.audioMs=ms;refreshText(); }
     void applyStyle() {
         timing.subtitleMs=delay[0];
+        refreshText();
         for(int i=0;i<2;i++) {
             TextView label=text[i];
             label.setTextSize(Integer.parseInt(SIZES[size[i]]));
@@ -193,7 +293,7 @@ final class FilmSurface extends FrameLayout {
                 int ms=getCurrentPosition()+timing.audioMs;
                 for(int i=0;i<2;i++) if(external[i]!=null) caption(i,external[i].at(ms-delay[i]));
             }
-            postDelayed(this,active?100:500);
+            if(active) postDelayed(this,isPlaying()?32:160);
         }
     };
     int getDuration() { return (int)Math.max(0,Math.min(Integer.MAX_VALUE,engine.getDuration())); }
@@ -210,6 +310,7 @@ final class FilmSurface extends FrameLayout {
     void stopPlayback() {
         if(released) return;
         released=true;
+        removeCallbacks(checkVideo);
         removeCallbacks(sidecars);
         engine.clearVideoSurfaceView(surface);
         engine.release();

@@ -8,6 +8,15 @@ import java.util.regex.Pattern;
 
 /** Catalog selection and remote search without UI or network dependencies. */
 final class Browsing {
+    static int shift(int start,int length,int extent,int margin) {
+        if(extent<=0 || length<=0) return 0;
+        int gap=Math.min(margin,Math.max(0,(extent-length)/2));
+        if(start<gap || length>=extent) return start-gap;
+        return Math.max(0,start+length+gap-extent);
+    }
+    static boolean prefetch(int bottom,int height,int row) {
+        return bottom+3*row>=height;
+    }
     private static final Pattern EPISODE=Pattern.compile("(?i)^(?:s0*(\\d+)\\s*)?e?0*(\\d+)$");
     static boolean matchesEpisode(JSONObject item,String term) {
         String q=term.trim().toLowerCase(Locale.ROOT);

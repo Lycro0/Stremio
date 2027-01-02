@@ -68,22 +68,28 @@ def discover():
     root = tree("first-page")
     tap(root, "Popular films      ›")
     time.sleep(3)
-    for i in range(10):
-        shell("input", "keyevent", "KEYCODE_MOVE_END")
-        shell("input", "swipe", 1660, 945, 1660, 140, 350)
+    # A real second request is needed to reach item 99 in this catalog.
+    for i in range(14):
+        for step in range(3):
+            shell("input", "keyevent", "DPAD_DOWN")
+            time.sleep(.35)
         root = tree("catalog-" + str(i))
-        text = " ".join(n.get("text", "") for n in root.iter("node"))
-        span = re.search(r"(\d+)–(\d+) of (\d+)", text)
-        if span and int(span.group(1)) > 49:
-            capture("deep-catalog")
-            print("Deep page reached", span.group(), flush=True)
-            return
-        if "Load more" in text:
-            tap(root, "Load more  ›")
-            time.sleep(2)
-        elif "Next  ›" in text:
-            tap(root, "Next  ›")
-    raise AssertionError("Deep browsing stopped too soon")
+        visible = [n for n in root.iter("node") if re.match(r"^\d+ · ", n.get("content-desc", ""))]
+        assert not any("Load more" in n.get("text", "") for n in root.iter("node"))
+        focused = [n for n in visible if n.get("focused") == "true"]
+        if focused:
+            bounds = list(map(int, re.findall(r'\d+', focused[0].get("bounds"))))
+            assert bounds[3]-bounds[1] >= 360, bounds
+            n = int(focused[0].get("content-desc").split()[0])
+            print("Focused and visible", n, bounds, flush=True)
+            if n > 100:
+                capture("deep-catalog")
+                print("Deep page reached", n, flush=True)
+                return
+        if not visible and i > 2:
+            capture("empty-catalog")
+            break
+    raise AssertionError("Continuous browsing stopped too soon")
 
 
 if __name__ == "__main__":

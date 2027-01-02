@@ -9,6 +9,26 @@ import java.util.zip.*;
 final class Captions {
     private static final Pattern TIME=Pattern.compile("(?:(\\d{1,2}):)?(\\d{1,2}):(\\d{2})[.,](\\d{1,3})");
     private static final int LIMIT=3*1024*1024;
+    static String extras(org.json.JSONObject hints) {
+        if(hints==null) return "";
+        String hash=hints.optString("videoHash","");
+        long size=hints.optLong("videoSize",0);
+        String filename=hints.optString("filename","").trim();
+        List<String> parts=new ArrayList<>();
+        if(hash.matches("[a-fA-F0-9]{16}")) parts.add("videoHash="+hash);
+        if(size>0) parts.add("videoSize="+size);
+        if(filename.length()>0 && filename.length()<=255 && !filename.contains("/") && !filename.contains("\\")
+                && !filename.contains("?") && !filename.contains(":")) parts.add("filename="+CatalogCursor.encode(filename));
+        StringBuilder suffix=new StringBuilder();
+        for(String part:parts) suffix.append(suffix.length()==0?"/":"&").append(part);
+        return suffix.toString();
+    }
+    static String withExtras(String address,String extras) {
+        int query=address.indexOf('?');
+        int end=query<0?address.length():query;
+        if(end<5 || !address.substring(0,end).endsWith(".json")) return address;
+        return address.substring(0,end-5)+extras+address.substring(end-5);
+    }
     static final class Line {
         final int start,end;
         final String text;

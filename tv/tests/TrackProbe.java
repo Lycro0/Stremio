@@ -74,6 +74,11 @@ public final class TrackProbe extends Instrumentation {
                 byte[] buffer=new byte[4096];
                 for(int n;(n=in.read(buffer))!=-1;) out.write(buffer,0,n);
             }
+            File alternate=new File(getTargetContext().getCacheDir(),"spanish.mkv");
+            try(InputStream in=getContext().getAssets().open(alternate.getName());OutputStream out=new FileOutputStream(alternate)) {
+                byte[] buffer=new byte[4096];
+                for(int n;(n=in.read(buffer))!=-1;) out.write(buffer,0,n);
+            }
             activity=startActivitySync(new Intent().setClassName(getTargetContext(),"net.lycro.stremio.tv.MainActivity")
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             ui(() -> {
@@ -107,6 +112,26 @@ public final class TrackProbe extends Instrumentation {
                 Object film=field(activity,"playing");
                 if(!(Boolean)invoke(film,"isPlaying",new Class[0])) throw new AssertionError("Playback stalled");
             });
+            int[] before={0};
+            ui(() -> {
+                Object film=field(activity,"playing");
+                before[0]=(Integer)invoke(film,"getCurrentPosition",new Class[0]);
+                invoke(film,"audioSource",new Class[]{android.net.Uri.class},android.net.Uri.fromFile(alternate));
+            });
+            SystemClock.sleep(2000);
+            ui(() -> {
+                Object film=field(activity,"playing");
+                if(!(Boolean)invoke(film,"alternateAudio",new Class[0]) || !(Boolean)field(film,"firstFrame") ||
+                        (Integer)invoke(film,"getCurrentPosition",new Class[0])<=before[0]) throw new AssertionError("Alternate audio stalled video");
+                invoke(field(activity,"controls"),"reveal",new Class[0]);
+            });
+            expect("Audio tracks",true);
+            expect("Spanish",false);
+            expect("Restore original stream audio",true);
+            SystemClock.sleep(1800);
+            ui(() -> invoke(field(activity,"controls"),"reveal",new Class[0]));
+            expect("Audio tracks",true);
+            expect("English",true);
             result.putString("check","TRACK_SWITCH_PASS");
             finish(Activity.RESULT_OK,result);
         } catch(Throwable failure) {

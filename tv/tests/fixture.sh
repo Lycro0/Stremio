@@ -15,8 +15,11 @@ XML
 # Silence only. Two selectable audio tracks and an embedded text track.
 if ! command -v ffmpeg >/dev/null; then sudo apt-get update -q && sudo apt-get install -y -q ffmpeg; fi
 ffmpeg -loglevel error -f lavfi -i anullsrc=channel_layout=mono:sample_rate=22050 -i tv/tests/embedded.srt \
+    -loop 1 -framerate 5 -i tv/res/drawable/home_mark.png -map 2:v -c:v libx264 -pix_fmt yuv420p -preset ultrafast -g 10 \
     -map 0:a -map 0:a -map 1:s -c:a aac -c:s srt -metadata:s:a:0 language=eng \
     -metadata:s:a:1 language=kor -metadata:s:s:0 language=eng -t 180 "$fixture/assets/tracks.mkv"
+ffmpeg -loglevel error -f lavfi -i anullsrc=channel_layout=mono:sample_rate=22050 -c:a aac \
+    -metadata:s:a:0 language=spa -t 180 "$fixture/assets/spanish.mkv"
 java -jar tv/build/ecj.jar -1.8 -encoding UTF-8 -classpath "$android" -d "$fixture/classes" tv/tests/TrackProbe.java
 "$tools/aapt2" link -I "$android" --manifest "$fixture/AndroidManifest.xml" -A "$fixture/assets" -o "$fixture/probe.apk"
 java -cp "$tools/lib/d8.jar" com.android.tools.r8.D8 --min-api 22 --lib "$android" --output "$fixture" "$fixture"/classes/net/lycro/stremio/probe/*.class

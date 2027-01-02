@@ -31,6 +31,7 @@ final class Sheet extends FrameLayout {
         setOnClickListener(v -> dismiss());
         setFocusable(false);
         ScrollView scroll=new ScrollView(app);
+        scroll.setSmoothScrollingEnabled(false);
         scroll.setOverScrollMode(OVER_SCROLL_NEVER);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setFocusable(false);

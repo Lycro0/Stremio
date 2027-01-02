@@ -12,6 +12,7 @@ final class TrackPanel {
     final FilmSurface video;
     final SharedPreferences prefs;
     private final Map<String,String> sidecars=new LinkedHashMap<>();
+    String hints="";
     private int requests;
     private boolean manual;
     private final byte[][] saved=new byte[2][];
@@ -27,7 +28,11 @@ final class TrackPanel {
             requests++;
             app.io.execute(() -> {
                 JSONArray entries=null;
-                try { entries=Catalog.json(provider.getKey()).optJSONArray("subtitles"); } catch(Exception ignored) {}
+                if(!hints.isEmpty()) {
+                    try { entries=Catalog.json(Captions.withExtras(provider.getKey(),hints)).optJSONArray("subtitles"); }
+                    catch(Exception ignored) {}
+                }
+                if(entries==null || entries.length()==0) try { entries=Catalog.json(provider.getKey()).optJSONArray("subtitles"); } catch(Exception ignored) {}
                 JSONArray result=entries;
                 app.runOnUiThread(() -> {
                     if(video.released) return;
@@ -45,7 +50,9 @@ final class TrackPanel {
             String url=item.optString("url");
             if(!Catalog.https(url) || sidecars.containsKey(url)) continue;
             String language=item.optString("lang","und");
-            sidecars.put(url,language+"   ·   "+provider+"   "+(i+1));
+            String release=item.optString("title",item.optString("name",""));
+            if(release.contains("://") || release.length()>100) release="";
+            sidecars.put(url,language+"   ·   "+provider+"   "+(i+1)+(release.isEmpty()?"":"   ·   "+release));
         }
     }
     void restore() {
@@ -74,7 +81,12 @@ final class TrackPanel {
     }
     void tracks(boolean audio) {
         Menu m=new Menu();
-        if(audio) m.add("Audio delay    "+video.audioDelay()+" ms",() -> adjust(-1));
+        if(audio) {
+            m.add("Audio delay    "+video.audioDelay()+" ms",() -> adjust(-1));
+            if(Catalog.https(video.uri.toString()) && !app.controls.trailer)
+                m.add("Audio from another stream",() -> app.chooseSoundtrack(video));
+            if(video.alternateAudio()) m.add("Restore original stream audio",() -> video.audioSource(null));
+        }
         else {
             m.add("Off",() -> { off(0);off(1); });
             m.add("Size, style and timing",() -> style(0));
@@ -92,7 +104,7 @@ final class TrackPanel {
                 String info=f.label==null?"":"  ·  "+f.label;
                 if(audio && f.channelCount>0) info+="  ·  "+f.channelCount+" ch";
                 count++;
-                m.add((group.isTrackSelected(i)?"✓  ":"")+lang+info+"  ·  Embedded",() -> {
+                m.add((group.isTrackSelected(i)?"✓  ":"")+lang+info+(audio && video.alternateAudio()?"  ·  Alternate":"  ·  Embedded"),() -> {
                     if(!video.engine.getCurrentTracks().getGroups().contains(group)) {
                         app.toast("Tracks changed. Pick the track again.");tracks(audio);return;
                     }
@@ -153,6 +165,7 @@ final class TrackPanel {
                     if(slot==0) disableEmbedded();
                     video.selected[slot]=url;
                     video.external[slot]=file;
+                    video.refreshText();
                     saved[slot]=bytes;
                     if(slot==0 && remember()) prefs.edit().putString("subtitles",TVPlayback.language(sidecars.get(url).split(" ")[0])).apply();
                     app.toast(sidecars.get(url));
@@ -178,12 +191,12 @@ final class TrackPanel {
     private void adjust(int slot) {
         int old=slot<0?video.audioDelay():video.delay[slot];
         Menu m=new Menu();
-        for(int change:new int[]{-1000,-250,-50,0,50,250,1000}) {
-            m.add(change==0?"Reset":(change>0?"+":"")+change+" ms",() -> {
-                int ms=change==0?0:Math.max(-15000,Math.min(15000,old+change));
+        for(int change:new int[]{-5000,-1000,-250,-50,0,50,250,1000,5000}) {
+            m.add(change==0?"Reset":(change>0?"Later   +":"Earlier   ")+change+" ms",() -> {
+                int ms=change==0?0:Math.max(-60000,Math.min(60000,old+change));
                 if(slot<0) video.audioDelay(ms);
                 else { video.delay[slot]=ms;video.applyStyle(); }
-                if(remember()) prefs.edit().putInt(slot<0?"audioMs":"delay"+slot,ms).apply();
+                // Track corrections belong to this playback. Another cut can have a different intro.
                 adjust(slot);
             });
         }

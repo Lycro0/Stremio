@@ -23,6 +23,37 @@ final class TVTheme {
         button.setCompoundDrawables(d,null,null,null);
         button.setCompoundDrawablePadding(app.dp(5));
     }
+    static TextView tab(MainActivity app,String name,boolean active,Runnable route) {
+        TextView tab=app.action(name,route);
+        tab.setTextSize(14);
+        tab.setSingleLine();
+        tab.setMinHeight(app.dp(39));
+        tab.setPadding(app.dp(12),0,app.dp(12),0);
+        tab.setOnFocusChangeListener((v,f) -> {
+            tab.setTextColor(f||active?Color.WHITE:0xffb5b5bc);
+            tab.setBackground(f?rounded(app,0xff25252a,9,false):null);
+            GradientDrawable line=new GradientDrawable();
+            line.setColor(f||active?RED:Color.TRANSPARENT);
+            line.setCornerRadius(app.dp(2));
+            line.setBounds(0,0,app.dp(26),app.dp(3));
+            tab.setCompoundDrawables(null,null,null,line);
+        });
+        tab.getOnFocusChangeListener().onFocusChange(tab,false);
+        return tab;
+    }
+    static ImageView icon(MainActivity app,int resource,String label,Runnable route) {
+        ImageView icon=new ImageView(app);
+        icon.setImageResource(resource);
+        icon.setColorFilter(Color.WHITE);
+        icon.setContentDescription(label);
+        int pad=app.dp(11);
+        icon.setPadding(pad,pad,pad,pad);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(app.dp(41),app.dp(41)));
+        icon.setFocusable(true);
+        icon.setOnClickListener(v -> route.run());
+        icon.setOnFocusChangeListener((v,f) -> icon.setBackground(f?rounded(app,SELECTED,24,true):null));
+        return icon;
+    }
     static TextView primary(MainActivity app,String label,Runnable run) {
         TextView b=app.action(label,run);
         b.setTextColor(Color.BLACK);
@@ -48,7 +79,7 @@ final class TVTheme {
     }
     static void poster(MainActivity app,LinearLayout card) {
         card.setOnFocusChangeListener((v,f) -> {
-            v.setBackground(f?rounded(app,0x45e50914,8,true):null);
+            v.setBackground(f?rounded(app,0x28ffffff,8,true):null);
             v.animate().scaleX(f?1.035f:1).scaleY(f?1.035f:1).setDuration(105).start();
         });
     }

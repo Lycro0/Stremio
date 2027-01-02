@@ -12,6 +12,35 @@ public final class TVTests {
     }
     public static void main(String[] args) throws Exception {
         String manifest="https://example.test/config/abc%2F123/manifest.json?profile=viewer";
+        check(VideoPolicy.baseLayer("dvhe.07.06",true,0));
+        check(!VideoPolicy.baseLayer("dvhe.07.06",false,0));
+        check(!VideoPolicy.baseLayer("dvhe.08.06",true,0));
+        check(VideoPolicy.baseLayer("dvh1.08.09",false,1));
+        check(!VideoPolicy.baseLayer("dvhe.07.06",true,2));
+        for(String c:new String[]{null,"","dvhe.05.06","avc1.4d","dva1.09.06","dvhe.10.05"})
+            check(!VideoPolicy.baseLayer(c,true,1));
+        check(VideoPolicy.missingFrame(2000,6700,false,true));
+        check(!VideoPolicy.missingFrame(2000,6700,true,true));
+        check(!VideoPolicy.missingFrame(2000,6700,false,false));
+        check(!VideoPolicy.missingFrame(2000,6100,false,true));
+        check(Browsing.shift(400,190,540,12)==62);
+        check(Browsing.shift(-8,190,540,12)==-20);
+        check(Browsing.shift(16,190,540,12)==0);
+        check(Browsing.prefetch(600,1150,196) && !Browsing.prefetch(500,1150,196));
+        JSONObject trakt=new JSONObject("{id:'trakt',name:'Trakt'}");
+        org.json.JSONArray lists=new org.json.JSONArray();
+        for(int i=0;i<25;i++) lists.put(new JSONObject("{type:'movie',id:'list-"+i+"',name:'My films',extraSupported:['skip']}"));
+        lists.put(new JSONObject("{id:'series',type:'series',extra:[{name:'skip',isRequired:true},{name:'genre',isRequired:true,options:['A','B']}]}"));
+        lists.put(lists.get(2));
+        lists.put(new JSONObject("{id:'search',type:'movie',extraRequired:['search']}"));
+        org.json.JSONArray installed=new org.json.JSONArray().put(new JSONObject().put("manifest",trakt.put("catalogs",lists)).put("transportUrl",manifest));
+        java.util.List<CatalogCursor> home=CatalogCursor.installed(installed,true);
+        check(home.size()==27 && home.get(24).id.equals("list-24"));
+        check(home.get(26).fresh().url().contains("genre=B&skip=0.json"));
+        String hint=Captions.extras(new JSONObject("{videoHash:'0123456789abcdef',videoSize:12345,filename:'Film A.mkv'}"));
+        check(hint.equals("/videoHash=0123456789abcdef&videoSize=12345&filename=Film%20A.mkv"));
+        check(Captions.withExtras("https://example.test/tt1.json?q=.json",hint).equals("https://example.test/tt1"+hint+".json?q=.json"));
+        check(Captions.extras(new JSONObject("{filename:'https://x/a?secret',videoSize:-1}")).isEmpty());
         for(int trial=0;trial<60;trial++) {
             CatalogCursor page=CatalogCursor.addon(manifest,"Catalog",new JSONObject("{type:'series',id:'a/b',extra:[{name:'skip'},{name:'genre',isRequired:true}]}"),"Sci Fi");
             check(page.url().endsWith("catalog/series/a%2Fb/genre=Sci%20Fi.json?profile=viewer"));

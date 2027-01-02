@@ -23,6 +23,7 @@ done
 deps=$(python3 media.py)
 IFS=: read -ra libraries <<< "$deps"
 unzip -oq "$out/media/media3-effect-1.5.1.aar" "assets/shaders/*" -d "$tmp"
+cp ../app/ui/assets/fonts/PlusJakartaSans.ttf "$tmp/assets/"
 "$tools/aapt2" compile --dir "$tmp/res" -o "$tmp/resources.zip"
 "$tools/aapt2" link -I "$android" --manifest AndroidManifest.xml -A "$tmp/assets" -o "$tmp/base.apk" --java "$tmp" "$tmp/resources.zip"
 compiler="$out/ecj.jar"
@@ -38,7 +39,7 @@ java -jar "$compiler" -1.8 -encoding UTF-8 -g:none -classpath "$android:$deps" -
   "$tools/zipalign" -f 4 base.apk "$out/tv-unsigned.apk"
 )
 if [[ -n "${TV_KEYSTORE:-}" ]]; then
-  apk="$out/Stremio-TV-5.1.0.apk"
+  apk="$out/Stremio-TV-5.1.1.apk"
   java -jar "$tools/lib/apksigner.jar" sign --ks "$TV_KEYSTORE" --ks-pass "file:$TV_PASSWORD_FILE" --out "$apk" "$out/tv-unsigned.apk"
   java -jar "$tools/lib/apksigner.jar" verify --verbose --print-certs "$apk"
   "$tools/aapt2" dump badging "$apk"
