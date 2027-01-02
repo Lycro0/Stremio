@@ -19,24 +19,19 @@ final class Sheet extends FrameLayout {
     private final View[] buttons=new View[4];
     private final LinearLayout content;
     private Runnable cleanup;
-    private boolean list;
+    private final ArrayList<View> choices=new ArrayList<>();
     // ScrollView normally scrolls half a page without moving focus on a long
     // jump. Keep each remote press tied to one actual choice instead.
-    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+    boolean navigate(KeyEvent event) {
         int key=event.getKeyCode();
-        if(list && event.getAction()==KeyEvent.ACTION_DOWN &&
-                (key==KeyEvent.KEYCODE_DPAD_UP || key==KeyEvent.KEYCODE_DPAD_DOWN)) {
-            ArrayList<View> choices=content.getFocusables(FOCUS_FORWARD);
-            int current=choices.indexOf(findFocus());
-            int next=current+(key==KeyEvent.KEYCODE_DPAD_UP?-1:1);
-            if(current>=0 && next>=0 && next<choices.size()) {
-                View target=choices.get(next);
-                if(!target.requestFocus()) target.requestFocusFromTouch();
-                Viewport.reveal(target,app.dp(12));
-                return true;
-            }
-        }
-        return super.dispatchKeyEvent(event);
+        if(choices.isEmpty() || (key!=KeyEvent.KEYCODE_DPAD_UP && key!=KeyEvent.KEYCODE_DPAD_DOWN)) return false;
+        if(event.getAction()!=KeyEvent.ACTION_DOWN) return true;
+        int current=choices.indexOf(findFocus());
+        int next=current<0?0:current+(key==KeyEvent.KEYCODE_DPAD_UP?-1:1);
+        View target=choices.get(Math.max(0,Math.min(choices.size()-1,next)));
+        if(!target.requestFocus()) target.requestFocusFromTouch();
+        Viewport.reveal(target,app.dp(12));
+        return true;
     }
     interface Correction { int apply(int change); }
     static void timing(MainActivity app,String label,int initial,Correction correction,Runnable close) {
@@ -125,7 +120,7 @@ final class Sheet extends FrameLayout {
         Builder setNeutralButton(String value,Choice fn) { labels[3]=value;actions[3]=fn;return this; }
         Sheet show() {
             Sheet sheet=new Sheet(app);
-            sheet.list=items!=null && custom==null;
+            boolean list=items!=null && custom==null;
             LinearLayout content=sheet.content;
             app.append(content,app.label(title,21,Color.WHITE,true));
             if(!message.isEmpty()) app.append(content,app.label(message,15,0xffdedee2,false));
@@ -139,6 +134,11 @@ final class Sheet extends FrameLayout {
                 });
                 row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
                 app.append(content,row);
+                if(list) {
+                    row.setFocusableInTouchMode(true);
+                    sheet.choices.add(row);
+                    if(i==0) first=row;
+                }
                 if(i==selected) first=row;
             }
             LinearLayout bar=app.stack(true);
@@ -149,6 +149,7 @@ final class Sheet extends FrameLayout {
                     sheet.dismiss();
                     if(actions[j]!=null) actions[j].click(sheet,-j);
                 });
+                if(list) sheet.choices.add(sheet.buttons[i]);
                 app.append(bar,sheet.buttons[i]);
             }
             if(bar.getChildCount()>0) app.append(content,bar);

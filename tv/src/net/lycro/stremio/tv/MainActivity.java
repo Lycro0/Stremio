@@ -1968,7 +1968,7 @@ public final class MainActivity extends Activity {
         });
     }
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
-        if (!sheets.isEmpty()) return super.dispatchKeyEvent(event);
+        if (!sheets.isEmpty()) return sheets.getLast().navigate(event) || super.dispatchKeyEvent(event);
         int key=event.getKeyCode();
         if (playing!=null && skip!=null && !controls.isShown() && event.getAction()==KeyEvent.ACTION_DOWN && event.getRepeatCount()==0
                 && (key==KeyEvent.KEYCODE_DPAD_CENTER || key==KeyEvent.KEYCODE_ENTER)) {

@@ -164,14 +164,24 @@ public final class TrackProbe extends Instrumentation {
             expect("Subtitles",true);
             expect("English",true);
             expect("Forced",false);
-            for(int i=0;i<18;i++) sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+            waitForIdleSync();
+            for(int i=0;i<18;i++) {
+                sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+                ui(() -> {
+                    View target=activity.getCurrentFocus();
+                    android.graphics.Rect visible=new android.graphics.Rect();
+                    if(target!=null) target.getGlobalVisibleRect(visible);
+                    android.util.Log.i("TrackProbe","Subtitle focus "+(target instanceof TextView?
+                            ((TextView)target).getText()+" height "+target.getHeight():target)+" visible "+visible);
+                });
+            }
             waitForIdleSync();
             ui(() -> {
                 android.graphics.Rect visible=new android.graphics.Rect();
                 View target=activity.getCurrentFocus();
                 if(!(target instanceof TextView) || !((TextView)target).getText().toString().contains("Version 17")
                         || !target.getGlobalVisibleRect(visible) || visible.height()<target.getHeight()-1)
-                    throw new AssertionError("Focused subtitle is off screen or skipped a row");
+                    throw new AssertionError("Expected Version 17 in full view, got "+target+" "+visible);
             });
             expect("Embedded",true);
             expect("Embedded caption check",false);
