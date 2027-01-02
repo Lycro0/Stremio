@@ -105,7 +105,7 @@ struct ClipPreview {
                 watchdog = Task { [weak self] in
                     do { try await Task.sleep(nanoseconds: 6_000_000_000) } catch { return }
                     guard let self, self.activeURL == selected, let player = self.players[selected],
-                          player.currentTime().seconds <= 0 else { return }
+                          ClipSelection.stalledAtStart(seconds: player.currentTime().seconds) else { return }
                     self.failed.insert(selected)
                 }
             }
@@ -263,6 +263,7 @@ private struct ClipArtwork: View {
     @AppStorage("clips.fill") private var fill = false
     @AppStorage("clips.loop") private var loop = false
     @State private var finished = false
+    @State private var completedID: String?
 
     private var active: Bool { visible && !presentingDetail && shell.tab == 1 && phase == .active }
     private var canPreload: Bool {
@@ -306,6 +307,7 @@ private struct ClipArtwork: View {
                 paused = reduceMotion || !autoplay
                 started = paused ? nil : current.catalogIdentity
                 finished = false
+                completedID = nil
                 sync()
                 let upcoming = Array(titles.dropFirst(index).prefix(canPreload ? 2 : 1))
                 await withTaskGroup(of: Void.self) { group in
@@ -339,8 +341,10 @@ private struct ClipArtwork: View {
                     player.play()
                     return
                 }
+                guard active, !paused else { return }
                 finished = true
                 paused = true
+                completedID = current?.catalogIdentity
             }
         }
     }
@@ -354,7 +358,7 @@ private struct ClipArtwork: View {
     }
 
     private func togglePreview() {
-        if finished, let url = direct(index) { playback.players[url]?.seek(to: .zero); finished = false }
+        if finished, let url = direct(index) { playback.players[url]?.seek(to: .zero); finished = false; completedID = nil }
         started = current?.catalogIdentity
         paused.toggle()
         sync()
@@ -393,6 +397,7 @@ private struct ClipArtwork: View {
                 ForEach(Array(titles.enumerated()), id: \.element.catalogIdentity) { offset, title in
                     page(title, offset: offset, compact: size.height < 330)
                         .frame(width: size.width, height: size.height)
+                        .id(title.catalogIdentity)
                         .clipped()
                         .onGeometryChange(for: Bool.self) { geo in
                             let frame = geo.frame(in: .named("clips"))
@@ -404,8 +409,22 @@ private struct ClipArtwork: View {
                 }
             }
         }.coordinateSpace(name: "clips")
-        if #available(iOS 17, *) { feed.scrollTargetBehavior(.paging) }
-        else { feed }
+        ScrollViewReader { proxy in
+            Group {
+                if #available(iOS 17, *) { feed.scrollTargetBehavior(.paging) }
+                else { feed }
+            }
+            .onChange(of: completedID) { _ in advanceIfReady(proxy) }
+            .onChange(of: titles.count) { _ in advanceIfReady(proxy) }
+        }
+    }
+
+    private func advanceIfReady(_ proxy: ScrollViewProxy) {
+        guard let completedID, finished, current?.catalogIdentity == completedID,
+              let next = ClipSelection.successor(index: index, count: titles.count, active: active,
+                                                  autoplay: autoplay, reduceMotion: reduceMotion) else { return }
+        self.completedID = nil
+        proxy.scrollTo(titles[next].catalogIdentity, anchor: .top)
     }
 
     @ViewBuilder private func page(_ title: Title, offset: Int, compact: Bool) -> some View {

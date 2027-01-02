@@ -57,6 +57,13 @@ struct PreviewClock {
 }
 
 enum ClipSelection {
+    static func successor(index: Int, count: Int, active: Bool, autoplay: Bool, reduceMotion: Bool) -> Int? {
+        guard active, autoplay, !reduceMotion, index >= 0, index + 1 < count else { return nil }
+        return index + 1
+    }
+
+    static func stalledAtStart(seconds: Double) -> Bool { !seconds.isFinite || seconds <= 0 }
+
     // If the selected clip fails, choose its nearest surviving successor.
     static func afterRemoval(ids: [String], index: Int, retained: [String]) -> Int {
         let remaining = Set(retained)

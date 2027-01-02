@@ -7,6 +7,13 @@ import Foundation
         precondition(HomeRotation.swipe(x: 100, y: -3) == -1)
         precondition(HomeRotation.swipe(x: 60, y: -80) == nil)
         precondition(HomeRotation.swipe(x: 42, y: 0) == nil)
+        precondition(ClipSelection.stalledAtStart(seconds: .nan))
+        precondition(!ClipSelection.stalledAtStart(seconds: 0.3))
+        precondition(ClipSelection.successor(index: 0, count: 2, active: true, autoplay: true, reduceMotion: false) == 1)
+        precondition(ClipSelection.successor(index: 1, count: 2, active: true, autoplay: true, reduceMotion: false) == nil)
+        for flags in [(false, true, false), (true, false, false), (true, true, true)] {
+            precondition(ClipSelection.successor(index: 0, count: 2, active: flags.0, autoplay: flags.1, reduceMotion: flags.2) == nil)
+        }
         var random = SystemRandomNumberGenerator()
         for trial in 1...50 {
             let count = Int.random(in: 2...300, using: &random)
