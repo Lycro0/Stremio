@@ -84,7 +84,16 @@ def discover():
             print("Focused and visible", n, bounds, flush=True)
             if n > 100:
                 capture("deep-catalog")
-                print("Deep page reached", n, flush=True)
+                target = focused[0].get("content-desc")
+                shell("input", "keyevent", "DPAD_CENTER")
+                detail = capture("deep-detail")
+                assert any(node.get("text") == "Play" and node.get("focused") == "true"
+                           for node in detail.iter("node")), "Play was not focused on opening"
+                back()
+                restored = tree("deep-return")
+                assert any(node.get("content-desc") == target and node.get("focused") == "true"
+                           for node in restored.iter("node")), "Back lost the selected poster"
+                print("Deep page reached and focus restored", n, flush=True)
                 return
         if not visible and i > 2:
             capture("empty-catalog")

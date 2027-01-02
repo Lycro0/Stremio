@@ -23,6 +23,13 @@ public final class TVTests {
         check(!VideoPolicy.missingFrame(2000,6700,true,true));
         check(!VideoPolicy.missingFrame(2000,6700,false,false));
         check(!VideoPolicy.missingFrame(2000,6100,false,true));
+        org.json.JSONArray eps=new org.json.JSONArray("[{id:'special',season:0,episode:1},{id:'later',season:2,episode:1},{id:'ep2',season:1,number:2},{id:'ep1',season:1,episode:1}]");
+        check(Browsing.startEpisode(eps,"").equals("ep1"));
+        check(Browsing.startEpisode(eps,"ep2").equals("ep2"));
+        check(Browsing.startEpisode(eps,"removed").equals("ep1"));
+        check(Browsing.startEpisode(null,"").isEmpty());
+        check(Browsing.startEpisode(null,"saved").equals("saved"));
+        check(Browsing.startEpisode(new org.json.JSONArray("[{id:'special',season:0,episode:1}]"),"").equals("special"));
         check(Browsing.shift(400,190,540,12)==62);
         check(Browsing.shift(-8,190,540,12)==-20);
         check(Browsing.shift(16,190,540,12)==0);

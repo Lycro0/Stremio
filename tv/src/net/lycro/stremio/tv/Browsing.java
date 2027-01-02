@@ -8,6 +8,27 @@ import java.util.regex.Pattern;
 
 /** Catalog selection and remote search without UI or network dependencies. */
 final class Browsing {
+    // Catalog order varies. Prefer regular episodes over specials and trailers.
+    static String startEpisode(JSONArray videos,String resume) {
+        String first="";
+        int bestSeason=Integer.MAX_VALUE,bestNumber=Integer.MAX_VALUE;
+        for(int i=0;videos!=null && i<videos.length();i++) {
+            JSONObject ep=videos.optJSONObject(i);
+            if(ep==null || ep.isNull("id")) continue;
+            String id=ep.optString("id");
+            if(id.isEmpty()) continue;
+            if(id.equals(resume)) return id;
+            int season=ep.optInt("season",-1),number=ep.optInt("episode",ep.optInt("number",-1));
+            if(season<0 || number<0) continue;
+            if(season==0 || number==0) season=Integer.MAX_VALUE;
+            if(first.isEmpty() || season<bestSeason || (season==bestSeason && number<bestNumber)) {
+                first=id;
+                bestSeason=season;
+                bestNumber=number;
+            }
+        }
+        return first.isEmpty()?resume:first;
+    }
     static int shift(int start,int length,int extent,int margin) {
         if(extent<=0 || length<=0) return 0;
         int gap=Math.min(margin,Math.max(0,(extent-length)/2));

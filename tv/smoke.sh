@@ -120,7 +120,15 @@ capture cold "Popular films"
 key DPAD_DOWN DPAD_CENTER
 sleep 4
 capture detail "Trailer"
-key DPAD_RIGHT DPAD_CENTER
+python3 - <<'VERIFY'
+import xml.etree.ElementTree as ET
+def focus(page):
+    return [node.get('text') for node in ET.parse('smoke/'+page+'.xml').iter('node') if node.get('focused')=='true']
+assert focus('detail')==['Play'], focus('detail')
+VERIFY
+key DPAD_CENTER
+capture play-sources "Sign in to Stremio"
+key BACK DPAD_UP DPAD_RIGHT DPAD_CENTER
 capture muted "Unmute"
 adb shell am force-stop "$device"
 adb shell am start -W -n "$device/.MainActivity"

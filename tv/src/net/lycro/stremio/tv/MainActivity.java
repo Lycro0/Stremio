@@ -675,11 +675,8 @@ public final class MainActivity extends Activity {
         button.setMinHeight(dp(44));
         button.setFocusable(true);
         button.setClickable(true);
-        button.setBackground(TVTheme.rounded(this,0x24ffffff,22,false));
-        button.setOnFocusChangeListener((v,f) -> {
-            v.setBackground(TVTheme.rounded(this,f?0xfff5f5f7:0x24ffffff,22,false));
-            button.setTextColor(f?BG:WHITE);
-        });
+        TVTheme.actionState(this,button,false);
+        button.setOnFocusChangeListener((v,f) -> TVTheme.actionState(this,button,f));
         button.setOnClickListener(v -> fn.run());
         return button;
     }
@@ -1381,21 +1378,34 @@ public final class MainActivity extends Activity {
         body.setPadding(dp(34),dp(6),dp(34),dp(36));
         lower.addView(body);
         screen.addView(lower,new LinearLayout.LayoutParams(MATCH,0,1));
+        boolean series="series".equals(type);
+        JSONObject state=progress(library.get(id));
+        String resume=state!=null && state.optInt("timeOffset")>0?state.optString("video_id"):"";
+        // Mount the primary action before attaching the page. An immediate OK
+        // waits for episode metadata without a later focus jump or a second press.
+        boolean[] requested={false};
+        TextView play=TVTheme.primary(this,"Play",() -> requested[0]=true);
+        play.setId(View.generateViewId());
+        back.setId(View.generateViewId());
+        play.setNextFocusUpId(back.getId());
+        back.setNextFocusDownId(play.getId());
+        append(buttons,play);
         show(screen,true);
-        back.requestFocus();
+        if(!play.requestFocus()) play.requestFocusFromTouch();
         fetch(body,address,data -> {
             JSONObject meta=data.getJSONObject("meta");
             if (!id.equals(meta.optString("id")) || !type.equals(meta.optString("type"))) throw new IllegalArgumentException();
             metadata.put(id,meta);
-            boolean series=type.equals("series");
-            if (!series) append(buttons,TVTheme.primary(this,"Play",() -> streams(type,id,item.optString("name"))));
-            else {
-                JSONObject state=progress(library.get(id));
-                String video=state==null?"":state.optString("video_id");
-                if (video.startsWith(id+":") && state.optInt("timeOffset")>0)
-                    append(buttons,TVTheme.primary(this,"Resume",() -> streams(type,video,item.optString("name"))));
+            String video=series?Browsing.startEpisode(meta.optJSONArray("videos"),resume):id;
+            TextView save=saveButton(meta);
+            append(buttons,save);
+            if(video.isEmpty()) {
+                if(play.hasFocus()) save.requestFocus();
+                buttons.removeView(play);
+            } else {
+                if(video.equals(resume)) play.setText("Resume");
+                play.setOnClickListener(v -> streams(type,video,item.optString("name")));
             }
-            append(buttons,saveButton(meta));
             TextView trailer=action("Trailer",() -> toast("No verified trailer available yet."));
             append(buttons,trailer);
             collections.buttons(buttons,meta);
@@ -1451,6 +1461,7 @@ public final class MainActivity extends Activity {
                 section(body,"More like this",() -> openCatalog(CatalogCursor.top(type,"genre="+Uri.encode(genre))));
                 posters(body,related);
             }
+            if(requested[0] && play.hasFocus() && screen()==screen && sheets.isEmpty()) play.performClick();
         });
     }
     private void searchFor(String query) {
@@ -1808,6 +1819,7 @@ public final class MainActivity extends Activity {
             if (url!=null) sources.put(url,prefs.getString("provider","Source"));
         }
         LinearLayout body=page(name);
+        View initialFocus=root.findFocus();
         if (sources.isEmpty()) {
             if (token==null) {
                 append(body,action("Sign in to Stremio",this::account));
@@ -1874,6 +1886,9 @@ public final class MainActivity extends Activity {
                     streamRow.addView(title,new LinearLayout.LayoutParams(0,WRAP,1));
                     append(streamRow,action("Download",() -> downloads.offer(url,metadata.get(parent),id,name)));
                     append(host,streamRow);
+                    // The first playable response wins. Never take focus back from the viewer.
+                    if(offered.size()==1 && initialFocus!=null && initialFocus.hasFocus()
+                            && body.isAttachedToWindow() && sheets.isEmpty()) title.requestFocus();
                     matches++;
                 }
                 if (matches==0) append(host,label("No direct HTTPS streams from this add-on.",15,GRAY,false));

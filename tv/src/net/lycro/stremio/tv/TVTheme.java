@@ -54,14 +54,15 @@ final class TVTheme {
         icon.setOnFocusChangeListener((v,f) -> icon.setBackground(f?rounded(app,SELECTED,24,true):null));
         return icon;
     }
+    static void actionState(MainActivity app,TextView button,boolean focused) {
+        button.setBackground(rounded(app,focused?0xfff5f5f7:0xd4242428,22,false));
+        button.setTextColor(focused?Color.BLACK:Color.WHITE);
+    }
     static TextView primary(MainActivity app,String label,Runnable run) {
         TextView b=app.action(label,run);
-        b.setTextColor(Color.BLACK);
-        b.setBackground(rounded(app,Color.WHITE,8,false));
-        glyph(app,b,R.drawable.ic_play,Color.BLACK);
+        glyph(app,b,R.drawable.ic_play,b.getCurrentTextColor());
         b.setOnFocusChangeListener((view,focus) -> {
-            view.setBackground(rounded(app,focus?SELECTED:Color.WHITE,8,focus));
-            b.setTextColor(focus?Color.WHITE:Color.BLACK);
+            actionState(app,b,focus);
             glyph(app,b,R.drawable.ic_play,b.getCurrentTextColor());
         });
         return b;
