@@ -135,3 +135,61 @@ actor PreviewIndex {
         return value
     }
 }
+
+/// The publisher's first variant can be a small preview even when HD exists.
+/// Leave other providers and separate audio groups to AVPlayer's adaptive path.
+actor TrailerRenditions {
+    static let shared = TrailerRenditions()
+    private var cache = [URL: (expiry: Date, variant: URL)]()
+    private let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.timeoutIntervalForRequest = 1.5
+        config.timeoutIntervalForResource = 2
+        #if os(iOS)
+        config.allowsConstrainedNetworkAccess = false
+        config.allowsExpensiveNetworkAccess = false
+        #endif
+        return URLSession(configuration: config)
+    }()
+
+    static func best(in playlist: String, base: URL) -> URL? {
+        guard base.scheme == "https", base.user == nil, base.password == nil,
+              let host = base.host, host.hasSuffix(".akamaized.net") || host.hasSuffix(".fandango.com") else { return nil }
+        var best: URL?
+        var rank = (0, 0)
+        var lines = playlist.split(whereSeparator: { $0.isNewline }).makeIterator()
+        while let line = lines.next() {
+            guard line.hasPrefix("#EXT-X-STREAM-INF:"), let path = lines.next(),
+                  !line.contains("AUDIO="), line.contains("avc1") else { continue }
+            let fields = line.dropFirst("#EXT-X-STREAM-INF:".count).split(separator: ",")
+            func value(_ key: String) -> String? {
+                for field in fields {
+                    let pair = field.trimmingCharacters(in: .whitespaces)
+                    if pair.hasPrefix(key + "=") { return String(pair.dropFirst(key.count + 1)) }
+                }
+                return nil
+            }
+            guard let size = value("RESOLUTION")?.split(separator: "x"), size.count == 2,
+                  let height = Int(size[1]), (1...1080).contains(height),
+                  let url = URL(string: String(path), relativeTo: base)?.absoluteURL,
+                  url.scheme == "https", url.host == host, url.port == base.port,
+                  url.user == nil, url.password == nil, url.pathExtension == "m3u8" else { continue }
+            let quality = (height, Int(value("BANDWIDTH") ?? "") ?? 0)
+            if quality > rank { rank = quality; best = url }
+        }
+        return best
+    }
+
+    func resolve(_ master: URL) async -> URL {
+        guard master.absoluteString.hasPrefix("https://link.theplatform.com/s/NGweTC/media/") else { return master }
+        if let entry = cache[master], entry.expiry > Date() { return entry.variant }
+        guard let (data, response) = try? await session.data(from: master),
+              (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 65536,
+              let base = response.url,
+              let variant = Self.best(in: String(decoding: data, as: UTF8.self), base: base) else { return master }
+        if cache.count >= 64 { cache.removeAll(keepingCapacity: true) }
+        cache[master] = (Date().addingTimeInterval(180), variant)
+        return variant
+    }
+}

@@ -87,6 +87,7 @@ struct ClipPreview {
     @Published private(set) var failed = Set<URL>()
     private var observations = [URL: AnyCancellable]()
 
+    private var resolving = [URL: Task<Void, Never>]()
     private var activeURL: URL?
     private var watchdog: Task<Void, Never>?
 
@@ -96,48 +97,72 @@ struct ClipPreview {
         try? audio.setActive(true)
     }
 
+    private func watchStart(_ url: URL) {
+        watchdog?.cancel()
+        watchdog = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 6_000_000_000) } catch { return }
+            guard let self, self.activeURL == url, let player = self.players[url],
+                  ClipSelection.stalledAtStart(seconds: player.currentTime().seconds) else { return }
+            if let asset = player.currentItem?.asset as? AVURLAsset, asset.url != url {
+                self.install(url, master: url, player: player)
+            } else { self.failed.insert(url) }
+        }
+    }
+
+    private func install(_ stream: URL, master: URL, player: AVPlayer) {
+        let item = AVPlayerItem(url: stream)
+        item.preferredForwardBufferDuration = 4
+        // Keep the original master as the player identity and retry it adaptively
+        // if a selected URL has expired or the connection cannot sustain HD.
+        player.replaceCurrentItem(with: item)
+        observations[master] = item.publisher(for: \.status)
+            .receive(on: DispatchQueue.main).sink { [weak self, weak player, weak item] status in
+                guard let self, let player, let item, self.players[master] === player,
+                      player.currentItem === item else { return }
+                if status == .failed {
+                    if stream != master { self.install(master, master: master, player: player) }
+                    else { self.failed.insert(master) }
+                } else if status == .readyToPlay && player.rate == 0 && master != self.activeURL {
+                    player.preroll(atRate: 1) { _ in }
+                }
+            }
+        if master == activeURL {
+            watchStart(master)
+            player.play()
+        }
+    }
+
     func configure(current: URL?, next: URL?, playing: Bool, muted: Bool) {
         let selected = playing ? current : nil
         if activeURL != selected {
             watchdog?.cancel()
             activeURL = selected
-            if let selected {
-                watchdog = Task { [weak self] in
-                    do { try await Task.sleep(nanoseconds: 6_000_000_000) } catch { return }
-                    guard let self, self.activeURL == selected, let player = self.players[selected],
-                          ClipSelection.stalledAtStart(seconds: player.currentTime().seconds) else { return }
-                    self.failed.insert(selected)
-                }
-            }
+            if let selected { watchStart(selected) }
         }
         let keep = Set([current, ProcessInfo.processInfo.isLowPowerModeEnabled ? nil : next].compactMap { $0 }).subtracting(failed)
         for url in Set(players.keys).subtracting(keep) {
+            resolving.removeValue(forKey: url)?.cancel()
             players[url]?.pause()
             observations[url] = nil
             players[url] = nil
         }
         for url in keep {
             if players[url] == nil {
-                let item = AVPlayerItem(url: url)
-                item.preferredForwardBufferDuration = 2
-                item.preferredPeakBitRate = 3_500_000
-                let player = AVPlayer(playerItem: item)
+                let player = AVPlayer()
                 player.isMuted = true
                 players[url] = player
-                observations[url] = item.publisher(for: \.status)
-                    .receive(on: DispatchQueue.main).sink { [weak self, weak player] status in
-                        guard let self, let player, self.players[url] === player else { return }
-                        if status == .failed { self.failed.insert(url) }
-                        if status == .readyToPlay && player.rate == 0 && url != self.activeURL {
-                            player.preroll(atRate: 1) { _ in }
-                        }
-                    }
+                resolving[url] = Task { [weak self, weak player] in
+                    let stream = await TrailerRenditions.shared.resolve(url)
+                    guard !Task.isCancelled, let self, let player, self.players[url] === player else { return }
+                    self.resolving[url] = nil
+                    self.install(stream, master: url, player: player)
+                }
             }
             guard let player = players[url] else { continue }
             if playing && url == current && player.isMuted && !muted { enableSound() }
             player.isMuted = muted || url != current || !playing
             if playing && url == current {
-                if player.rate == 0 {
+                if player.currentItem != nil && player.rate == 0 {
                     player.cancelPendingPrerolls()
                     if player.currentItem?.isPlaybackBufferEmpty == false && player.status == .readyToPlay { player.playImmediately(atRate: 1) }
                     else { player.play() }
@@ -176,6 +201,8 @@ struct ClipLayer: UIViewRepresentable {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak view] in
                     if let layer = view?.layer as? AVPlayerLayer, let player = layer.player,
                        player.currentTime().seconds > 1, layer.isReadyForDisplay {
+                        let size = player.currentItem?.presentationSize ?? .zero
+                        print("Native picture \(Int(size.width))x\(Int(size.height))")
                         print("Native preview advancing, seconds=\(player.currentTime().seconds)")
                         fflush(stdout)
                     }

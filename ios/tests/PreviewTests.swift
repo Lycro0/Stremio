@@ -24,6 +24,23 @@ import Foundation
             precondition(parse(legacy.replacingOccurrences(of: "The Glory: Series Trailer", with: bad))?.trailer == nil)
         }
         precondition(parse(legacy.replacingOccurrences(of: "uY8KGi5l4Lgk", with: "../evil"))?.trailer == nil)
+        let base = URL(string: "https://videos.akamaized.net/film/index.m3u8")!
+        let master = """
+        #EXTM3U
+        #EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=960x540,CODECS="avc1.4D401F,mp4a.40.2"
+        small.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x1080,CODECS=avc1
+        hd.m3u8?ticket=abc
+        #EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,CODECS=avc1
+        second.m3u8
+        """
+        precondition(TrailerRenditions.best(in: master, base: base)?.absoluteString == "https://videos.akamaized.net/film/hd.m3u8?ticket=abc")
+        for bad in ["https://other.test/a.m3u8", "http://videos.akamaized.net/b.m3u8", "not-a-stream"] {
+            let changed = master.replacingOccurrences(of: "hd.m3u8", with: bad)
+            precondition(TrailerRenditions.best(in: changed, base: base)?.lastPathComponent == "second.m3u8")
+        }
+        precondition(TrailerRenditions.best(in: master.replacingOccurrences(of: "CODECS=", with: "AUDIO=external,CODECS="), base: base) == nil)
+        precondition(TrailerRenditions.best(in: master, base: URL(string: "https://other.test/")!) == nil)
         print("Trailer identity, source and review checks passed")
     }
 }
