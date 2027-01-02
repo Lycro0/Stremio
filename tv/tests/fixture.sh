@@ -20,6 +20,25 @@ ffmpeg -loglevel error -f lavfi -i anullsrc=channel_layout=mono:sample_rate=2205
     -metadata:s:a:1 language=kor -metadata:s:s:0 language=eng -t 180 "$fixture/assets/tracks.mkv"
 ffmpeg -loglevel error -f lavfi -i anullsrc=channel_layout=mono:sample_rate=22050 -c:a aac \
     -metadata:s:a:0 language=spa -t 180 "$fixture/assets/spanish.mkv"
+out="$fixture/assets/base.mp4"
+ffmpeg -y -loglevel error -loop 1 -framerate 5 -i tv/res/drawable/home_mark.png -vf scale=320:180 -c:v libx265 -x265-params 'pools=none:log-level=error' -preset ultrafast -pix_fmt yuv420p -tag:v hvc1 -t 15 "$out"
+python3 - "$out" <<'PY'
+# Signal Profile 7 around a small HEVC base layer. moov follows mdat, so
+# extending the sample entry keeps every media chunk offset intact.
+from pathlib import Path
+import sys
+p=Path(sys.argv[1])
+data=bytearray(p.read_bytes())
+box=bytes.fromhex('00000020')+b'dvcC'+bytes([1,0,7<<1,(6<<3)|7])+bytes(20)
+pos=data.index(b'moov',data.index(b'mdat'))
+for kind in (b'moov',b'trak',b'mdia',b'minf',b'stbl',b'stsd',b'hvc1'):
+    pos=data.index(kind,pos)
+    end=pos-4+int.from_bytes(data[pos-4:pos],'big')
+    data[pos-4:pos]=(end-pos+4+len(box)).to_bytes(4,'big')
+data[pos:pos+4]=b'dvhe'
+data[end:end]=box
+p.write_bytes(data)
+PY
 java -jar tv/build/ecj.jar -1.8 -encoding UTF-8 -classpath "$android" -d "$fixture/classes" tv/tests/TrackProbe.java
 "$tools/aapt2" link -I "$android" --manifest "$fixture/AndroidManifest.xml" -A "$fixture/assets" -o "$fixture/probe.apk"
 java -cp "$tools/lib/d8.jar" com.android.tools.r8.D8 --min-api 22 --lib "$android" --output "$fixture" "$fixture"/classes/net/lycro/stremio/probe/*.class

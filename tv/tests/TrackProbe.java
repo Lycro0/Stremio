@@ -67,19 +67,50 @@ public final class TrackProbe extends Instrumentation {
         }
         throw new AssertionError("Missing "+query);
     }
+    private File fixture(String name) throws IOException {
+        File file=new File(getTargetContext().getCacheDir(),name);
+        try(InputStream in=getContext().getAssets().open(name);OutputStream out=new FileOutputStream(file)) {
+            byte[] buffer=new byte[4096];
+            for(int n;(n=in.read(buffer))!=-1;) out.write(buffer,0,n);
+        }
+        return file;
+    }
+    // Exercise extraction, track selection, codec setup and presentation. Only a
+    // small HEVC base layer is present, no enhancement layer or physical HDR display.
+    private void verifyBaseLayer() throws Exception {
+        File base=fixture("base.mp4");
+        android.content.SharedPreferences prefs=(android.content.SharedPreferences)field(activity,"prefs");
+        ui(() -> {
+            prefs.edit().putInt("visionMode",1).apply();
+            JSONObject title=new JSONObject("{type:'movie',name:'Base layer',id:'tt2',video:'tt2'}");
+            invoke(activity,"playOffline",new Class[]{JSONObject.class,File.class},title,base);
+        });
+        boolean[] rendered={false};
+        for(int i=0;i<40 && !rendered[0];i++) {
+            SystemClock.sleep(250);
+            ui(() -> {
+                Object film=field(activity,"playing");
+                if(!(Boolean)field(film,"firstFrame")) return;
+                Object engine=field(film,"engine");
+                Object format=getTargetContext().getClassLoader().loadClass("androidx.media3.exoplayer.ExoPlayer")
+                        .getMethod("getVideoFormat").invoke(engine);
+                String codecs=(String)format.getClass().getField("codecs").get(format);
+                if(codecs==null || !codecs.startsWith("dvhe.07.")) throw new AssertionError("Wrong input codec "+codecs);
+                android.util.Log.i("TrackProbe","Verified first frame for "+codecs+" via "+field(film,"decoder"));
+                rendered[0]=true;
+            });
+        }
+        if(!rendered[0]) throw new AssertionError("HEVC base layer never rendered");
+        ui(() -> {
+            activity.onBackPressed();
+            prefs.edit().remove("visionMode").apply();
+        });
+    }
     @Override public void onStart() {
         Bundle result=new Bundle();
         try {
-            File file=new File(getTargetContext().getCacheDir(),"tracks.mkv");
-            try(InputStream in=getContext().getAssets().open(file.getName());OutputStream out=new FileOutputStream(file)) {
-                byte[] buffer=new byte[4096];
-                for(int n;(n=in.read(buffer))!=-1;) out.write(buffer,0,n);
-            }
-            File alternate=new File(getTargetContext().getCacheDir(),"spanish.mkv");
-            try(InputStream in=getContext().getAssets().open(alternate.getName());OutputStream out=new FileOutputStream(alternate)) {
-                byte[] buffer=new byte[4096];
-                for(int n;(n=in.read(buffer))!=-1;) out.write(buffer,0,n);
-            }
+            File file=fixture("tracks.mkv");
+            File alternate=fixture("spanish.mkv");
             activity=startActivitySync(new Intent().setClassName(getTargetContext(),"net.lycro.stremio.tv.MainActivity")
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             // Query the actual Media3 version packaged in the APK, including Android codec profile constants.
@@ -108,6 +139,7 @@ public final class TrackProbe extends Instrumentation {
                         || convert.invoke(null,track,true,2)!=track) throw new AssertionError("Unexpected codec "+profile+" "+normal+" "+forced);
                 android.util.Log.i("TrackProbe","Verified "+profile+" stock fallback "+mime+", automatic "+normal+", forced "+forced);
             }
+            verifyBaseLayer();
             ui(() -> {
                 JSONObject title=new JSONObject("{type:'movie',name:'Track check',id:'tt1',video:'tt1'}");
                 invoke(activity,"playOffline",new Class[]{JSONObject.class,File.class},title,file);
