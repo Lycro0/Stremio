@@ -139,13 +139,21 @@ public final class TrackProbe extends Instrumentation {
                         || convert.invoke(null,track,true,2)!=track) throw new AssertionError("Unexpected codec "+profile+" "+normal+" "+forced);
                 android.util.Log.i("TrackProbe","Verified "+profile+" stock fallback "+mime+", automatic "+normal+", forced "+forced);
             }
+            ui(() -> {
+                JSONArray installed=(JSONArray)field(activity,"addons");
+                installed.put(new JSONObject("{transportUrl:'https://example.invalid/config/manifest.json',manifest:{id:'trakt',name:'Trakt',catalogs:[{type:'trakt',id:'trakt_list:viewer:42',name:'My custom list'}]}}"));
+                invoke(activity,"loadExtraRows",new Class[0]);
+            });
+            expect("My custom list",false);
             verifyBaseLayer();
             ui(() -> {
                 JSONObject title=new JSONObject("{type:'movie',name:'Track check',id:'tt1',video:'tt1'}");
                 invoke(activity,"playOffline",new Class[]{JSONObject.class,File.class},title,file);
                 Object panel=field(field(activity,"controls"),"tracks");
-                invoke(panel,"search",new Class[]{JSONArray.class,Map.class},
-                        new JSONArray().put(new JSONObject().put("url",sidecar).put("lang","fr")),Collections.emptyMap());
+                JSONArray files=new JSONArray().put(new JSONObject().put("url",sidecar).put("lang","fr").put("sdh",true));
+                for(int i=0;i<28;i++) files.put(new JSONObject().put("url",sidecar+"?n="+i).put("lang","eng")
+                        .put("title","Version "+i).put("forced",i==0));
+                invoke(panel,"search",new Class[]{JSONArray.class,Map.class},files,Collections.emptyMap());
             });
             expect("Audio tracks",true);
             expect("Korean",true);
@@ -155,10 +163,22 @@ public final class TrackProbe extends Instrumentation {
             expect("English",true);
             expect("Subtitles",true);
             expect("English",true);
+            expect("Forced",false);
+            for(int i=0;i<18;i++) sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+            waitForIdleSync();
+            ui(() -> {
+                android.graphics.Rect visible=new android.graphics.Rect();
+                View target=activity.getCurrentFocus();
+                if(!(target instanceof TextView) || !((TextView)target).getText().toString().contains("Version 17")
+                        || !target.getGlobalVisibleRect(visible) || visible.height()<target.getHeight()-1)
+                    throw new AssertionError("Focused subtitle is off screen or skipped a row");
+            });
+            expect("Embedded",true);
             expect("Embedded caption check",false);
             expect("Subtitles",true);
             expect("Secondary captions",true);
-            expect("fr   ·   Stream",true);
+            expect("French",true);
+            expect("SDH   ·   Stream",true);
             expect("External caption check",false);
             expect("Embedded caption check",false);
             expect("Subtitles",true);

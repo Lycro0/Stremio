@@ -88,6 +88,21 @@ adb logcat -d -s StremioTransport:I > smoke/player.log
 grep -q "First video frame" smoke/player.log
 key DPAD_UP
 capture focused-seek "Seek"
+key DPAD_UP
+capture player-top "Back"
+key DPAD_DOWN DPAD_DOWN
+capture player-bottom "Play"
+key DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_CENTER DPAD_LEFT
+capture volume "Volume"
+python3 - <<'VERIFY'
+import xml.etree.ElementTree as ET
+def selected(name):
+    return next(n.get("content-desc") for n in ET.parse("smoke/"+name+".xml").iter("node") if n.get("focused")=="true")
+assert selected("player-top") == "Back"
+assert selected("player-bottom") == "Play"
+assert selected("volume") == "Volume 95%", selected("volume")
+VERIFY
+key DPAD_CENTER DPAD_UP
 adb shell input keyevent --longpress DPAD_RIGHT
 sleep 1
 adb logcat -d -s StremioTransport:I > smoke/player.log

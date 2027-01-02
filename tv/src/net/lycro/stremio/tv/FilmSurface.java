@@ -30,14 +30,17 @@ final class FilmSurface extends FrameLayout {
     final String[] selected=new String[2];
     final int[] generation=new int[2];
     int style,scale;
-    boolean released,ready;
+    boolean released,ready,adjusting;
     String decoder="";
     private float ratio=16f/9;
     private final MainActivity app;
     private final Timing timing;
     static final String[] STYLES={"Shadow","Black panel","Yellow","High contrast"};
     static final String[] SIZES={"14","17","20","23","26","30","36","42"};
-    static final String[] SCALES={"Fit","Fill","Stretch"};
+    static final String[] SCALES={"Fit","Fill","16:9","4:3","2.35:1"};
+    static int aspect(SharedPreferences prefs) {
+        return prefs.getInt("aspect",prefs.getBoolean("crop",false)?1:prefs.getBoolean("stretch",false)?2:0);
+    }
     private final DefaultMediaSourceFactory factory;
     private android.net.Uri alternate;
     private int reopenAt,attempt;
@@ -97,7 +100,7 @@ final class FilmSurface extends FrameLayout {
         timing=new Timing(app);
         timing.mode=prefs.getInt("visionMode",0);
         style=prefs.getInt("captionStyle",0);
-        scale=trailer?0:prefs.getBoolean("crop",false)?1:prefs.getBoolean("stretch",false)?2:0;
+        scale=trailer?0:aspect(prefs);
         applyStyle();
         ActivityManager device=(ActivityManager)app.getSystemService(Context.ACTIVITY_SERVICE);
         boolean low=device.isLowRamDevice() || device.getMemoryClass()<=128;
@@ -245,10 +248,9 @@ final class FilmSurface extends FrameLayout {
     void resize() {
         int w=getWidth(),h=getHeight();
         if(w<=0 || h<=0) return;
-        if(scale!=2) {
-            if((w>h*ratio)==(scale==0)) w=Math.round(h*ratio);
-            else h=Math.round(w/ratio);
-        }
+        float target=scale==2?16f/9:scale==3?4f/3:scale==4?2.35f:ratio;
+        if((w>h*target)==(scale!=1)) w=Math.round(h*target);
+        else h=Math.round(w/target);
         surface.setLayoutParams(new LayoutParams(w,h,Gravity.CENTER));
     }
     @Override protected void onSizeChanged(int w,int h,int oldW,int oldH) {
@@ -269,6 +271,7 @@ final class FilmSurface extends FrameLayout {
             label.setBackgroundColor(style==1?0xb3000000:style==3?0xff000000:0);
             LayoutParams p=(LayoutParams)label.getLayoutParams();
             p.topMargin=p.bottomMargin=getHeight()*offset[i]/100;
+            if(adjusting) p.bottomMargin=Math.max(p.bottomMargin,app.dp(84));
             p.leftMargin=p.rightMargin=app.dp(32);
             label.setLayoutParams(p);
         }

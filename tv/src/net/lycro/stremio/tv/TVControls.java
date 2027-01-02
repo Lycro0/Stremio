@@ -19,7 +19,7 @@ final class TVControls extends FrameLayout {
     final Runnable next;
     final Timeline bar;
     private final TextView elapsed,remaining,clock;
-    private final ImageView pause,audio,full;
+    private final ImageView pause,audio;
     private final Volume volume;
     private final LinearLayout actions,top;
     private final TextView prompt;
@@ -51,7 +51,7 @@ final class TVControls extends FrameLayout {
             bg.setStroke(0,Color.TRANSPARENT);
             bg.setShape(GradientDrawable.OVAL);
             v.setBackground(bg);
-            if(f) { remembered=v;reveal(); }
+            if(f) { if(row==actions) remembered=v;reveal(); }
         });
         image.setOnClickListener(v -> { reveal();action.run(); });
         row.addView(image,dp(40),dp(40));
@@ -76,7 +76,6 @@ final class TVControls extends FrameLayout {
         top.addView(name,new LinearLayout.LayoutParams(0,-2,1));
         clock=app.label("",13,Color.WHITE,true);
         top.addView(clock);
-        full=icon(top,R.drawable.ic_minimize,"Exit fullscreen",tools::fullscreen);
         addView(top,new LayoutParams(-1,-2,Gravity.TOP));
         LinearLayout bottom=app.stack(false);
         bottom.setPadding(dp(18),0,dp(18),dp(7));
@@ -115,7 +114,7 @@ final class TVControls extends FrameLayout {
         icon(actions,R.drawable.ic_audio_tracks,"Audio tracks",() -> tracks.tracks(true));
         icon(actions,R.drawable.ic_settings_upscaler,"Picture and quality",tools::picture);
         if(next!=null || app.hasEpisodes()) icon(actions,R.drawable.ic_episodes,"Episodes",app::episodeMenu);
-        icon(actions,R.drawable.ic_scale,"Aspect ratio",this::scale);
+        icon(actions,R.drawable.ic_aspect,"Aspect ratio",this::scale);
         icon(actions,R.drawable.ic_more_horizontal,"More · Sleep timer",tools::more);
         bottom.addView(rail);
         addView(bottom,new LayoutParams(-1,-2,Gravity.BOTTOM));
@@ -131,10 +130,6 @@ final class TVControls extends FrameLayout {
         video.engine.setPlaybackSpeed(Float.parseFloat(RATES[rate]));
     }
     private void promptHide() { prompt.setVisibility(GONE);pause.requestFocus(); }
-    void fullscreenIcon(boolean wide) {
-        full.setImageResource(wide?R.drawable.ic_minimize:R.drawable.ic_maximize);
-        full.setContentDescription(wide?"Exit fullscreen":"Fullscreen");
-    }
     void ready() {
         reveal();
         removeCallbacks(tick);
@@ -152,9 +147,31 @@ final class TVControls extends FrameLayout {
     private void sound() { muted=!muted;if(level==0) level=60;applyAudio(); }
     private final class Volume extends View {
         final Paint brush=new Paint(Paint.ANTI_ALIAS_FLAG);
-        Volume() { super(app);setFocusable(true);setClickable(true);setOnClickListener(v -> sound()); }
+        boolean editing;
+        Volume() {
+            super(app);
+            setFocusable(true);
+            setOnClickListener(v -> edit(!editing));
+            setOnFocusChangeListener((v,f) -> {
+                if(f) { remembered=v;reveal(); }
+                else edit(false);
+                invalidate();
+            });
+        }
+        void edit(boolean active) {
+            editing=active;
+            invalidate();
+        }
         @Override protected void onDraw(Canvas canvas) {
             float edge=dp(8),y=getHeight()/2f,end=getWidth()-edge;
+            if(isFocused()) {
+                y+=dp(7);
+                brush.setColor(Color.WHITE);
+                brush.setTextAlign(Paint.Align.CENTER);
+                brush.setTextSize(dp(12));
+                String percent=(muted?0:level)+"%";
+                canvas.drawText(editing?"‹   "+percent+"   ›":"OK   "+percent,getWidth()/2f,dp(14),brush);
+            }
             float x=edge+(end-edge)*(muted?0:level)/100;
             brush.setStrokeWidth(dp(3));brush.setColor(0x66ffffff);
             canvas.drawLine(edge,y,end,y,brush);
@@ -185,7 +202,7 @@ final class TVControls extends FrameLayout {
         new Sheet.Builder(app).setTitle("Aspect ratio").setSingleChoiceItems(FilmSurface.SCALES,video.scale,(d,i) -> {
             video.scale=i;
             video.resize();
-            if(remember()) prefs.edit().putBoolean("crop",i==1).putBoolean("stretch",i==2).apply();
+            if(remember()) prefs.edit().putInt("aspect",i).apply();
         }).show();
     }
     private void toggle() {
@@ -193,7 +210,7 @@ final class TVControls extends FrameLayout {
         reveal();
     }
     void reveal() {
-        if(video.released) return;
+        if(video.released || !app.sheets.isEmpty()) return;
         hideAt=SystemClock.elapsedRealtime()+1000L*Integer.parseInt(DELAYS[prefs.getInt("hide",1)]);
         if(getVisibility()!=VISIBLE) {
             setVisibility(VISIBLE);
@@ -259,6 +276,11 @@ final class TVControls extends FrameLayout {
             reveal();return true;
         }
         if(!down) return false;
+        if(held!=0 && (code==KeyEvent.KEYCODE_DPAD_UP || code==KeyEvent.KEYCODE_DPAD_DOWN)) {
+            // A quick direction change can arrive before the horizontal key-up.
+            held=0;
+            bar.cancel();
+        }
         if(held!=0 && code!=held && code!=KeyEvent.KEYCODE_BACK && code!=KeyEvent.KEYCODE_ENTER
                 && code!=KeyEvent.KEYCODE_DPAD_CENTER) return true;
         boolean visible=getVisibility()==VISIBLE;
@@ -269,7 +291,9 @@ final class TVControls extends FrameLayout {
             case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD: if(first) jump(step());return true;
             case KeyEvent.KEYCODE_MEDIA_REWIND: if(first) jump(-step());return true;
             case KeyEvent.KEYCODE_MENU: if(first) { reveal();tools.more(); }return true;
-            case KeyEvent.KEYCODE_BACK: if(bar.scrub.active()) { held=0;bar.cancel();consumed=code;return true; }return false;
+            case KeyEvent.KEYCODE_BACK:
+                if(volume.editing) { volume.edit(false);consumed=code;return true; }
+                if(bar.scrub.active()) { held=0;bar.cancel();consumed=code;return true; }return false;
             case KeyEvent.KEYCODE_DPAD_LEFT: case KeyEvent.KEYCODE_DPAD_RIGHT:
                 int sign=code==KeyEvent.KEYCODE_DPAD_LEFT?-1:1;
                 if(!visible || video.isFocused() || consumed==code) {
@@ -278,20 +302,24 @@ final class TVControls extends FrameLayout {
                 }
                 reveal();
                 if(bar.isFocused()) { held=code;bar.move(sign,e.getEventTime());return true; }
-                if(volume.isFocused() && e.isShiftPressed()) { volume.adjust(level+sign*5);return true; }
+                if(volume.isFocused() && volume.editing) { volume.adjust((muted?0:level)+sign*5);return true; }
                 return false;
             case KeyEvent.KEYCODE_DPAD_DOWN: case KeyEvent.KEYCODE_DPAD_UP:
                 reveal();
-                if(held!=0) return true;
-                if(!visible && code==KeyEvent.KEYCODE_DPAD_DOWN) return true;
+                boolean up=code==KeyEvent.KEYCODE_DPAD_UP;
+                if(!visible && !up) return true;
                 if(bar.isFocused()) {
-                    if(code==KeyEvent.KEYCODE_DPAD_DOWN) {
-                        if(remembered==null || !remembered.requestFocus()) pause.requestFocus();
-                    } else if(prompt.isShown()) prompt.requestFocus();else top.getChildAt(0).requestFocus();
-                } else if((actions.hasFocus() && code==KeyEvent.KEYCODE_DPAD_UP) ||
-                          (top.hasFocus() && code==KeyEvent.KEYCODE_DPAD_DOWN)) bar.requestFocus();
-                else if(actions.hasFocus() && code==KeyEvent.KEYCODE_DPAD_DOWN) hide();
-                else return false;
+                    if(!up) {
+                        if(remembered==null || !remembered.isShown() || !remembered.requestFocus()) pause.requestFocus();
+                    } else if(prompt.isShown()) prompt.requestFocus();
+                    else top.getChildAt(0).requestFocus();
+                } else if(prompt.isFocused()) {
+                    if(up) top.getChildAt(0).requestFocus();else bar.requestFocus();
+                } else if(top.hasFocus()) {
+                    if(!up) { if(prompt.isShown()) prompt.requestFocus();else bar.requestFocus(); }
+                } else if(up) bar.requestFocus();
+                else if(volume.editing) volume.edit(false);
+                else hide();
                 return true;
             case KeyEvent.KEYCODE_DPAD_CENTER: case KeyEvent.KEYCODE_ENTER:
                 reveal();
@@ -299,12 +327,10 @@ final class TVControls extends FrameLayout {
                     held=0;bar.commit();consumed=code;return true;
                 }
                 if(volume.isFocused()) {
-                    if(first) tools.volume();consumed=code;return true;
+                    if(first) volume.performClick();consumed=code;return true;
                 }
                 return false;
             default:return false;
         }
     }
-    void changeVolume(int percent) { volume.adjust(percent); }
-    int getLevel() { return muted?0:level; }
 }

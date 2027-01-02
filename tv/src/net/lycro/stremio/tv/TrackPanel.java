@@ -11,7 +11,14 @@ final class TrackPanel {
     final MainActivity app;
     final FilmSurface video;
     final SharedPreferences prefs;
-    private final Map<String,String> sidecars=new LinkedHashMap<>();
+    private static final class Sidecar {
+        final String code,label;
+        Sidecar(String language,String description) {
+            code=TVPlayback.language(language);
+            label=description;
+        }
+    }
+    private final Map<String,Sidecar> sidecars=new LinkedHashMap<>();
     String hints="";
     private int requests;
     private boolean manual;
@@ -49,10 +56,14 @@ final class TrackPanel {
             if(item==null) continue;
             String url=item.optString("url");
             if(!Catalog.https(url) || sidecars.containsKey(url)) continue;
-            String language=item.optString("lang","und");
-            String release=item.optString("title",item.optString("name",""));
-            if(release.contains("://") || release.length()>100) release="";
-            sidecars.put(url,language+"   ·   "+provider+"   "+(i+1)+(release.isEmpty()?"":"   ·   "+release));
+            String language=item.optString("lang",item.optString("language","und"));
+            String release=item.optString("title",item.optString("name",item.optString("release",item.optString("filename",""))));
+            if(release.contains("://") || release.length()>140) release="";
+            String kind=TVPlayback.captionKind(release,item.optBoolean("forced") || item.optBoolean("isForced"),
+                    item.optBoolean("cc") || item.optBoolean("closedCaptions"),
+                    item.optBoolean("sdh") || item.optBoolean("hearingImpaired") || item.optBoolean("isHearingImpaired"));
+            if(language.equalsIgnoreCase("pob")) kind+="   ·   Brazil";
+            sidecars.put(url,new Sidecar(language,kind+"   ·   "+provider+(release.isEmpty()?"":"   ·   "+release)));
         }
     }
     void restore() {
@@ -61,8 +72,8 @@ final class TrackPanel {
         if("off".equals(desired) || desired.isEmpty()) return;
         for(Tracks.Group group:video.engine.getCurrentTracks().getGroups())
             if(group.getType()==C.TRACK_TYPE_TEXT && group.isSelected()) return;
-        for(Map.Entry<String,String> entry:sidecars.entrySet()) {
-            if(TVPlayback.language(entry.getValue().split(" ")[0]).equals(desired)) {
+        for(Map.Entry<String,Sidecar> entry:sidecars.entrySet()) {
+            if(entry.getValue().code.equals(desired)) {
                 manual=true;
                 select(0,entry.getKey());
                 break;
@@ -73,11 +84,47 @@ final class TrackPanel {
         final ArrayList<String> labels=new ArrayList<>();
         final ArrayList<Runnable> actions=new ArrayList<>();
         void add(String title,Runnable run) { labels.add(title);actions.add(run); }
-        void show(String title) {
+        void show(String title) { show(title,null); }
+        void show(String title,Runnable back) {
             new Sheet.Builder(app).setTitle(title).setItems(labels.toArray(new String[0]),(d,i) -> {
                 if(!video.released) actions.get(i).run();
-            }).setNegativeButton("Back",null).show();
+            }).setNegativeButton(back==null?"Back":"Change language",back==null?null:(d,i) -> back.run()).show();
         }
+    }
+    private final class Languages {
+        final Map<String,Menu> groups=new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        String selected="";
+        void add(String code,String title,boolean active,Runnable choose) {
+            String lang=TVPlayback.languageName(code);
+            Menu choices=groups.get(lang);
+            if(choices==null) { choices=new Menu();groups.put(lang,choices); }
+            if(active) selected=lang;
+            choices.add((active?"✓  ":"")+(choices.labels.size()+1)+"    "+title,choose);
+        }
+        void append(Menu menu,int slot) {
+            Runnable again=() -> { if(slot==0) tracks(false);else secondary(); };
+            for(Map.Entry<String,Sidecar> entry:sidecars.entrySet()) {
+                String url=entry.getKey();
+                Sidecar file=entry.getValue();
+                add(file.code,file.label,url.equals(video.selected[slot]),() -> { if(slot==0) manual=true;select(slot,url); });
+            }
+            if(requests>0) menu.add("Loading add-ons…    Refresh",again);
+            for(Map.Entry<String,Menu> entry:groups.entrySet()) {
+                String language=entry.getKey();
+                Menu choices=entry.getValue();
+                menu.add((language.equals(selected)?"✓  ":"")+language+"    ·    "+choices.labels.size()+"    ›",
+                    () -> choices.show(language+"    ·    "+(slot==0?"Subtitles":"Secondary captions"),again));
+            }
+        }
+    }
+    private String embedded(Format f,String label) {
+        String mime=f.sampleMimeType==null?"":f.sampleMimeType;
+        String kind=TVPlayback.captionKind(label,(f.selectionFlags&C.SELECTION_FLAG_FORCED)!=0,
+                (f.roleFlags&C.ROLE_FLAG_CAPTION)!=0 || mime.contains("cea-"),
+                (f.roleFlags&C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND)!=0);
+        String format=mime.substring(mime.lastIndexOf('/')+1).replaceFirst("^x-","").toUpperCase(Locale.ROOT);
+        if(format.equals("SUBRIP")) format="SRT";
+        return kind+"  ·  Embedded"+(format.isEmpty()?"":"  ·  "+format)+label;
     }
     void tracks(boolean audio) {
         Menu m=new Menu();
@@ -93,6 +140,7 @@ final class TrackPanel {
             m.add("Secondary captions",this::secondary);
         }
         int type=audio?C.TRACK_TYPE_AUDIO:C.TRACK_TYPE_TEXT;
+        Languages languages=new Languages();
         int count=0;
         for(Tracks.Group group:video.engine.getCurrentTracks().getGroups()) {
             if(group.getType()!=type) continue;
@@ -100,11 +148,10 @@ final class TrackPanel {
                 if(!group.isTrackSupported(i)) continue;
                 int index=i;
                 Format f=group.getTrackFormat(i);
-                String lang=f.language==null?"Track "+(count+1):Locale.forLanguageTag(f.language).getDisplayLanguage();
-                String info=f.label==null?"":"  ·  "+f.label;
-                if(audio && f.channelCount>0) info+="  ·  "+f.channelCount+" ch";
+                String code=TVPlayback.language(f.language);
+                String info=f.label==null || f.label.contains("://")?"":"  ·  "+f.label;
                 count++;
-                m.add((group.isTrackSelected(i)?"✓  ":"")+lang+info+(audio && video.alternateAudio()?"  ·  Alternate":"  ·  Embedded"),() -> {
+                Runnable choose=() -> {
                     if(!video.engine.getCurrentTracks().getGroups().contains(group)) {
                         app.toast("Tracks changed. Pick the track again.");tracks(audio);return;
                     }
@@ -113,31 +160,30 @@ final class TrackPanel {
                         video.engine.setTrackSelectionParameters(video.engine.getTrackSelectionParameters().buildUpon()
                                 .setTrackTypeDisabled(type,false)
                                 .setOverrideForType(new TrackSelectionOverride(group.getMediaTrackGroup(),index)).build());
-                        if(remember() && f.language!=null) {
-                            SharedPreferences.Editor edit=prefs.edit().putString(audio?"soundtrack":"subtitles",TVPlayback.language(f.language));
+                        if(remember() && !code.isEmpty()) {
+                            SharedPreferences.Editor edit=prefs.edit().putString(audio?"soundtrack":"subtitles",code);
                             if(audio) edit.putBoolean("original",false);
                             edit.apply();
                         }
                     } catch(IllegalArgumentException stale) { app.toast("This track is no longer available."); }
-                });
+                };
+                if(audio) {
+                    String lang=code.isEmpty()?"Track "+count:TVPlayback.languageName(code);
+                    if(f.channelCount>0) info+="  ·  "+f.channelCount+" ch";
+                    m.add((group.isTrackSelected(i)?"✓  ":"")+lang+info+
+                          (video.alternateAudio()?"  ·  Alternate":"  ·  Embedded"),choose);
+                } else languages.add(code,embedded(f,info),group.isTrackSelected(i),choose);
             }
         }
-        if(!audio) extras(m,0);
-        m.show((audio?"Audio tracks":"Subtitles")+(count==0?"   ·   No embedded tracks":""));
+        if(!audio) languages.append(m,0);
+        m.show(audio?"Audio tracks":languages.groups.isEmpty()?"Subtitles   ·   No tracks yet":"Subtitles   ·   Choose language");
     }
     void secondary() {
         Menu m=new Menu();
         m.add("Off",() -> off(1));
         m.add("Size, position and timing",() -> style(1));
-        extras(m,1);
+        new Languages().append(m,1);
         m.show("Secondary captions");
-    }
-    private void extras(Menu m,int slot) {
-        if(requests>0) m.add("Loading add-ons…    Refresh",() -> { if(slot==0) tracks(false);else secondary(); });
-        for(Map.Entry<String,String> entry:sidecars.entrySet()) {
-            String url=entry.getKey();
-            m.add((url.equals(video.selected[slot])?"✓  ":"")+entry.getValue(),() -> { manual=true;select(slot,url); });
-        }
     }
     private void disableEmbedded() {
         video.engine.setTrackSelectionParameters(video.engine.getTrackSelectionParameters().buildUpon()
@@ -167,8 +213,8 @@ final class TrackPanel {
                     video.external[slot]=file;
                     video.refreshText();
                     saved[slot]=bytes;
-                    if(slot==0 && remember()) prefs.edit().putString("subtitles",TVPlayback.language(sidecars.get(url).split(" ")[0])).apply();
-                    app.toast(sidecars.get(url));
+                    if(slot==0 && remember()) prefs.edit().putString("subtitles",sidecars.get(url).code).apply();
+                    app.toast(TVPlayback.languageName(sidecars.get(url).code)+"   ·   "+sidecars.get(url).label);
                 });
             } catch(Exception bad) {
                 app.runOnUiThread(() -> { if(!video.released && request==video.generation[slot]) app.toast("Couldn’t read this subtitle. Try another source."); });
@@ -189,18 +235,18 @@ final class TrackPanel {
         });
     }
     private void adjust(int slot) {
-        int old=slot<0?video.audioDelay():video.delay[slot];
-        Menu m=new Menu();
-        for(int change:new int[]{-5000,-1000,-250,-50,0,50,250,1000,5000}) {
-            m.add(change==0?"Reset":(change>0?"Later   +":"Earlier   ")+change+" ms",() -> {
-                int ms=change==0?0:Math.max(-60000,Math.min(60000,old+change));
-                if(slot<0) video.audioDelay(ms);
-                else { video.delay[slot]=ms;video.applyStyle(); }
-                // Track corrections belong to this playback. Another cut can have a different intro.
-                adjust(slot);
-            });
-        }
-        m.show((slot<0?"Audio":"Caption")+" delay    "+old+" ms");
+        video.adjusting=true;
+        video.applyStyle();
+        Sheet.timing(app,slot<0?"Audio delay":"Caption delay",slot<0?video.audioDelay():video.delay[slot],change -> {
+            int old=slot<0?video.audioDelay():video.delay[slot];
+            int ms=change==0?0:Math.max(-60000,Math.min(60000,old+change));
+            if(slot<0) video.audioDelay(ms);
+            else { video.delay[slot]=ms;video.applyStyle(); }
+            return ms;
+        },() -> {
+            video.adjusting=false;
+            if(!video.released) video.applyStyle();
+        });
     }
     private void style(int slot) {
         Menu m=new Menu();

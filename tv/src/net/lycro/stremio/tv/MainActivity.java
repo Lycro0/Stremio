@@ -155,6 +155,8 @@ public final class MainActivity extends Activity {
             String url=record.optString("transportUrl");
             JSONObject stored=record.optJSONObject("manifest");
             if(Account.endpoint(url,"catalog")==null || (stored!=null &&
+                    !url.toLowerCase(Locale.ROOT).contains("trakt") &&
+                    !stored.optString("catalogs").toLowerCase(Locale.ROOT).contains("trakt") &&
                     !stored.optString("name").toLowerCase(Locale.ROOT).contains("trakt") &&
                     !stored.optString("id").toLowerCase(Locale.ROOT).contains("trakt") &&
                     stored.has("catalogs"))) continue;
@@ -374,7 +376,10 @@ public final class MainActivity extends Activity {
             LinearLayout page=page("Add-on catalogs");
             for(CatalogCursor c:installed) section(page,c.title,() -> openCatalog(c));
         });
-        for(CatalogCursor cursor:CatalogCursor.installed(addons,true)) {
+        List<CatalogCursor> rows=CatalogCursor.installed(addons,true);
+        // Put configured lists before generic provider rows and their filters.
+        Collections.sort(rows,(a,b) -> Boolean.compare(CatalogCursor.mixed(b.type,b.id),CatalogCursor.mixed(a.type,a.id)));
+        for(CatalogCursor cursor:rows) {
             section(extraRows,cursor.title,() -> openCatalog(cursor));
             LinearLayout host=stack(false);
             host.setMinimumHeight(dp(193));
@@ -390,8 +395,23 @@ public final class MainActivity extends Activity {
                 requested[0]=true;
                 fetch(host,cursor.url(),data -> {
                     if(request!=syncGeneration || host.getParent()!=extraRows) return;
-                    JSONArray list=data.getJSONArray("metas");
+                    JSONArray list=cursor.accept(data.getJSONArray("metas"));
                     host.setMinimumHeight(0);
+                    if(list.length()==0) {
+                        for(CatalogCursor filter:installed) {
+                            if(!filter.extras.isEmpty() && filter.manifest.equals(cursor.manifest)
+                                && filter.type.equals(cursor.type) && filter.id.equals(cursor.id)) {
+                                append(host,action("Choose a filter",() -> {
+                                    LinearLayout page=page(cursor.title);
+                                    for(CatalogCursor choice:installed)
+                                        if(!choice.extras.isEmpty() && choice.manifest.equals(cursor.manifest)
+                                            && choice.type.equals(cursor.type) && choice.id.equals(cursor.id))
+                                            section(page,choice.title,() -> openCatalog(choice));
+                                }));
+                                return;
+                            }
+                        }
+                    }
                     JSONArray preview=new JSONArray();
                     for(int i=0;i<Math.min(18,list.length());i++) preview.put(list.optJSONObject(i));
                     target.add(preview);
@@ -512,7 +532,7 @@ public final class MainActivity extends Activity {
                 choose(body,"hide","Hide controls after",TVControls.DELAYS,1," seconds");
                 choose(body,"visionMode","Dolby Vision",VideoPolicy.MODES,0,"");
                 choose(body,"filter","GPU upscaling",FilmSurface.FILTERS,0,"");
-                preference(body,"crop","Fill screen",false);
+                choose(body,"aspect","Aspect ratio",FilmSurface.SCALES,FilmSurface.aspect(prefs),"");
                 preference(body,"external","Use an external player",false);
                 append(body,label("An external player receives the full stream address and controls playback and progress.",14,GRAY,false));
                 break;
@@ -621,7 +641,10 @@ public final class MainActivity extends Activity {
         root = new FrameLayout(this);
         root.getViewTreeObserver().addOnGlobalFocusChangeListener((old,focused) -> {
             if(focused!=null && android.os.Build.VERSION.SDK_INT>=26) focused.setDefaultFocusHighlightEnabled(false);
-            if(focused!=null) focused.post(() -> Viewport.reveal(focused,dp(12)));
+            if(focused!=null) {
+                Viewport.reveal(focused,dp(12));
+                focused.postOnAnimation(() -> Viewport.reveal(focused,dp(12)));
+            }
         });
         root.setBackgroundColor(BG);
         setContentView(root);
@@ -1947,7 +1970,7 @@ public final class MainActivity extends Activity {
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         if (!sheets.isEmpty()) return super.dispatchKeyEvent(event);
         int key=event.getKeyCode();
-        if (playing!=null && skip!=null && !controls.bar.scrub.active() && event.getAction()==KeyEvent.ACTION_DOWN && event.getRepeatCount()==0
+        if (playing!=null && skip!=null && !controls.isShown() && event.getAction()==KeyEvent.ACTION_DOWN && event.getRepeatCount()==0
                 && (key==KeyEvent.KEYCODE_DPAD_CENTER || key==KeyEvent.KEYCODE_ENTER)) {
             playing.seek(skip.end,true);
             skip=null;

@@ -15,7 +15,6 @@ final class PlayerTools {
     final FilmSurface video;
     final MainActivity app;
     private Bitmap capture;
-    private boolean full=true;
 
     PlayerTools(TVControls c) { controls=c;video=c.video;app=c.app; }
     private TrackPanel.Menu menu() { return controls.tracks.new Menu(); }
@@ -44,14 +43,6 @@ final class PlayerTools {
         androidx.media3.exoplayer.DecoderCounters counters=video.engine.getVideoDecoderCounters();
         if(counters!=null) s.append("\nFrames   "+counters.renderedOutputBufferCount+" rendered    "+counters.droppedBufferCount+" dropped");
         message("Playback information",s.toString());
-    }
-    void volume() {
-        TrackPanel.Menu m=menu();
-        for(int i=0;i<=100;i+=5) {
-            int v=i;
-            m.add((v==controls.getLevel()?"✓   ":"")+v+"%",() -> controls.changeVolume(v));
-        }
-        m.show("Volume");
     }
     void cast() {
         MediaRouter router=(MediaRouter)app.getSystemService(Context.MEDIA_ROUTER_SERVICE);
@@ -117,15 +108,6 @@ final class PlayerTools {
         });
         if(!controls.trailer && Catalog.https(video.uri.toString())) m.add("Switch stream",app::changeSource);
         m.show("Picture and quality");
-    }
-    void fullscreen() {
-        full=!full;
-        android.widget.FrameLayout.LayoutParams bounds=(android.widget.FrameLayout.LayoutParams)video.getLayoutParams();
-        int horizontal=full?0:app.dp(60);
-        int vertical=full?0:app.dp(34);
-        bounds.setMargins(horizontal,vertical,horizontal,vertical);
-        video.setLayoutParams(bounds);
-        controls.fullscreenIcon(full);
     }
     private void pip() {
         if(Build.VERSION.SDK_INT>=26 && app.getPackageManager().hasSystemFeature("android.software.picture_in_picture")) {

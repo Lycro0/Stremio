@@ -28,6 +28,10 @@ final class CatalogCursor {
     static CatalogCursor top(String type,String filter) {
         return new CatalogCursor(type.equals("movie")?"Popular films":"Popular series",Catalog.BASE+"/manifest.json",type,"top",filter,true);
     }
+    static boolean mixed(String type,String id) {
+        String kind=type.toLowerCase(Locale.ROOT);
+        return kind.contains("trakt") || kind.equals("mixed") || id.startsWith("trakt_list:");
+    }
     static List<CatalogCursor> installed(JSONArray records,boolean home) {
         LinkedHashMap<String,CatalogCursor> result=new LinkedHashMap<>();
         for(int i=0;i<records.length();i++) {
@@ -44,15 +48,17 @@ final class CatalogCursor {
                     result.put(plain.url(),plain);
                     if(home) continue;
                 }
-                JSONArray extra=entry.optJSONArray("extra");
+                JSONArray extra=entry.optJSONArray("extra"), options=entry.optJSONArray("genres");
                 for(int k=0;extra!=null && k<extra.length();k++) {
                     JSONObject spec=extra.optJSONObject(k);
-                    if(spec==null || !"genre".equals(spec.optString("name"))) continue;
-                    JSONArray options=spec.optJSONArray("options");
-                    for(int g=0;options!=null && g<options.length();g++) {
-                        CatalogCursor filter=addon(url,name,entry,options.optString(g));
-                        if(filter!=null) result.put(filter.url(),filter);
-                    }
+                    if(spec!=null && "genre".equals(spec.optString("name")) && spec.optJSONArray("options")!=null)
+                        options=spec.optJSONArray("options");
+                }
+                for(int g=0;options!=null && g<options.length();g++) {
+                    String genre=options.optString(g,"").trim();
+                    if(genre.isEmpty()) continue;
+                    CatalogCursor filter=addon(url,name,entry,genre);
+                    if(filter!=null) result.put(filter.url(),filter);
                 }
             }
         }
@@ -60,7 +66,8 @@ final class CatalogCursor {
     }
     static CatalogCursor addon(String url,String provider,JSONObject item,String genre) {
         String type=item.optString("type"), id=item.optString("id");
-        if(!type.matches("movie|series") || id.isEmpty()) return null;
+        // Trakt's catalog route can be "trakt" even when all its results are films.
+        if(type.isEmpty() || id.isEmpty() || (!type.matches("movie|series") && !mixed(type,id))) return null;
         boolean skip=false,required=false;
         for(String field:new String[]{"extra","extraRequired","extraSupported"}) {
             JSONArray list=item.optJSONArray(field);
@@ -90,7 +97,10 @@ final class CatalogCursor {
     String url() {
         String params=extras;
         if(pageable && (offset>0 || initialSkip)) params+=(params.isEmpty()?"":"&")+"skip="+offset;
-        return Account.endpoint(manifest,"catalog/"+type+"/"+encode(id)+(params.isEmpty()?"":"/"+params));
+        return Account.endpoint(manifest,"catalog/"+encode(type)+"/"+encode(id)+(params.isEmpty()?"":"/"+params));
+    }
+    static boolean placeholder(JSONObject item) {
+        return item.optString("name").trim().matches("(?i)no content available[.!]?");
     }
     JSONArray accept(JSONArray raw) {
         JSONArray fresh=new JSONArray();
@@ -99,7 +109,9 @@ final class CatalogCursor {
         for(int i=0;i<raw.length();i++) {
             JSONObject item=raw.optJSONObject(i);
             if(item==null || item.optString("id").isEmpty()) continue;
-            String identity=item.optString("type",type)+":"+item.optString("id");
+            String kind=item.optString("type",type);
+            if(!kind.matches("movie|series") || placeholder(item)) continue;
+            String identity=kind+":"+item.optString("id");
             fingerprint.add(identity);
             if(ids.add(identity)) fresh.put(item);
         }

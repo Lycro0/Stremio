@@ -51,9 +51,33 @@ final class TVPlayback {
         return items;
     }
 
+    static String captionKind(String label,boolean forced,boolean cc,boolean sdh) {
+        String words=" "+label.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+"," ")+" ";
+        if(forced || words.contains(" forced ")) return "Forced";
+        if(sdh || words.contains(" sdh ") || words.contains(" hearing impaired ")) return "SDH";
+        if(cc || words.contains(" cc ") || words.contains(" closed captions ")) return "CC";
+        return "Subtitles";
+    }
+    static String languageName(String code) {
+        if(code.isEmpty()) return "Unknown language";
+        String name=Locale.forLanguageTag(code).getDisplayLanguage(Locale.ENGLISH);
+        return name.isEmpty()?code:name;
+    }
     static String language(String input) {
+        if(input==null) return "";
         String value=input.toLowerCase(Locale.US).split("[,;/_-]",2)[0].trim();
         if (value.isEmpty() || value.equals("und")) return "";
+        if(value.length()==2) return value;
+        switch(value) {
+            case "pob": return "pt";
+            case "fre": return "fr";
+            case "ger": return "de";
+            case "dut": return "nl";
+            case "chi": return "zh";
+            case "cze": return "cs";
+            case "gre": return "el";
+            case "rum": return "ro";
+        }
         for (String code:Locale.getISOLanguages()) {
             Locale locale=Locale.forLanguageTag(code);
             if (code.equals(value) || locale.getDisplayLanguage(Locale.ENGLISH).equalsIgnoreCase(value)) return code;

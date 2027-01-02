@@ -1,6 +1,5 @@
 package net.lycro.stremio.tv;
 
-import android.graphics.Rect;
 import android.view.*;
 import android.widget.*;
 
@@ -39,15 +38,15 @@ final class Viewport implements View.OnAttachStateChangeListener,ViewTreeObserve
     // default request before its parent has brought the whole row into view.
     static void reveal(View item,int inset) {
         if(!item.isFocused() || !item.isShown()) return;
-        Rect box=new Rect();
+        int[] point=new int[2],origin=new int[2];
         for(ViewParent p=item.getParent();p instanceof ViewGroup;p=p.getParent()) {
             boolean vertical=p instanceof ScrollView;
             if(!vertical && !(p instanceof HorizontalScrollView)) continue;
             ViewGroup host=(ViewGroup)p;
-            item.getDrawingRect(box);
-            host.offsetDescendantRectToMyCoords(item,box);
-            int delta=vertical?Browsing.shift(box.top-host.getScrollY(),box.height(),host.getHeight(),inset)
-                    :Browsing.shift(box.left-host.getScrollX(),box.width(),host.getWidth(),inset);
+            item.getLocationInWindow(point);
+            host.getLocationInWindow(origin);
+            int delta=vertical?Browsing.shift(point[1]-origin[1],item.getHeight(),host.getHeight(),inset)
+                    :Browsing.shift(point[0]-origin[0],item.getWidth(),host.getWidth(),inset);
             if(delta!=0) host.scrollBy(vertical?0:delta,vertical?delta:0);
         }
     }

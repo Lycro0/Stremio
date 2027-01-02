@@ -49,13 +49,21 @@ def player():
     controls = tree("paused")
     for button, expected in [("Subtitles", "Secondary captions"), ("Audio tracks", "Audio delay"),
                              ("Picture and quality", "Automatic quality"), ("Playback speed", "1.25"),
-                             ("Aspect ratio", "Stretch"), ("More · Sleep timer", "Playback information")]:
+                             ("Aspect ratio", "2.35:1"), ("More · Sleep timer", "Playback information")]:
         tap(controls, button)
         menu = capture("menu-" + button.split()[0])
         contains(menu, expected)
         if button == "Subtitles":
             tap(menu, "Size, style and timing")
-            contains(capture("caption-options"), "Delay")
+            options = capture("caption-options")
+            tap(options, next(n.get("text") for n in options.iter("node") if "Delay" in n.get("text", "")))
+            timing = capture("timing")
+            tap(timing, "+50 ms")
+            contains(tree("later"), "Caption delay   +50 ms")
+            tap(timing, "Reset")
+            contains(tree("reset"), "Caption delay   0 ms")
+            tap(timing, "−50 ms")
+            contains(tree("earlier"), "Caption delay   -50 ms")
         if button == "Audio tracks":
             tap(menu, next(n.get("text") for n in menu.iter("node") if "Embedded" in n.get("text", "")))
         else:

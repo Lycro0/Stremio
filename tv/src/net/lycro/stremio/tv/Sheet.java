@@ -2,6 +2,7 @@ package net.lycro.stremio.tv;
 
 import android.graphics.Color;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.*;
@@ -17,6 +18,53 @@ final class Sheet extends FrameLayout {
     private final int focusMode;
     private final View[] buttons=new View[4];
     private final LinearLayout content;
+    private Runnable cleanup;
+    private boolean list;
+    // ScrollView normally scrolls half a page without moving focus on a long
+    // jump. Keep each remote press tied to one actual choice instead.
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        int key=event.getKeyCode();
+        if(list && event.getAction()==KeyEvent.ACTION_DOWN &&
+                (key==KeyEvent.KEYCODE_DPAD_UP || key==KeyEvent.KEYCODE_DPAD_DOWN)) {
+            ArrayList<View> choices=content.getFocusables(FOCUS_FORWARD);
+            int current=choices.indexOf(findFocus());
+            int next=current+(key==KeyEvent.KEYCODE_DPAD_UP?-1:1);
+            if(current>=0 && next>=0 && next<choices.size()) {
+                View target=choices.get(next);
+                if(!target.requestFocus()) target.requestFocusFromTouch();
+                Viewport.reveal(target,app.dp(12));
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+    interface Correction { int apply(int change); }
+    static void timing(MainActivity app,String label,int initial,Correction correction,Runnable close) {
+        Sheet sheet=new Sheet(app);
+        sheet.cleanup=close;
+        sheet.setBackgroundColor(Color.TRANSPARENT);
+        app.controls.hide();
+        LinearLayout row=sheet.content;
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        row.setPadding(app.dp(12),app.dp(4),app.dp(4),app.dp(4));
+        LayoutParams bounds=(LayoutParams)sheet.getChildAt(0).getLayoutParams();
+        bounds.gravity=Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL;
+        bounds.setMargins(0,0,0,app.dp(16));
+        sheet.getChildAt(0).setLayoutParams(bounds);
+        TextView value=app.label(label+"   "+initial+" ms",15,Color.WHITE,true);
+        value.setGravity(Gravity.CENTER);
+        row.addView(value,new LinearLayout.LayoutParams(0,-2,1));
+        for(int step:new int[]{-50,0,50}) {
+            TextView button=app.action(step==0?"Reset":step<0?"−50 ms":"+50 ms",() -> {
+                int ms=correction.apply(step);
+                value.setText(label+"   "+(ms>0?"+":"")+ms+" ms");
+            });
+            app.append(row,button);
+        }
+        app.append(row,app.action("Done",sheet::dismiss));
+        if(!row.getChildAt(2).requestFocus()) row.getChildAt(2).requestFocusFromTouch();
+    }
     View getButton(int index) { return buttons[-index]; }
 
     private Sheet(MainActivity owner) {
@@ -51,6 +99,7 @@ final class Sheet extends FrameLayout {
     void dismiss() {
         if(app.sheets.peekLast()!=this) return;
         app.sheets.removeLast();
+        if(cleanup!=null) cleanup.run();
         app.root.removeView(this);
         underneath.setDescendantFocusability(focusMode);
         if(previous!=null && previous.isShown() && !previous.requestFocus()) previous.requestFocusFromTouch();
@@ -76,6 +125,7 @@ final class Sheet extends FrameLayout {
         Builder setNeutralButton(String value,Choice fn) { labels[3]=value;actions[3]=fn;return this; }
         Sheet show() {
             Sheet sheet=new Sheet(app);
+            sheet.list=items!=null && custom==null;
             LinearLayout content=sheet.content;
             app.append(content,app.label(title,21,Color.WHITE,true));
             if(!message.isEmpty()) app.append(content,app.label(message,15,0xffdedee2,false));
