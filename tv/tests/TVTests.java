@@ -70,6 +70,12 @@ public final class TVTests {
         check(TVPlayback.captionKind("forced",false,false,true).equals("Forced"));
         check(TVPlayback.captionKind("English",false,false,true).equals("SDH"));
         check(TVPlayback.captionKind("Accident",false,false,false).equals("Subtitles"));
+        check(TVPlayback.audioLanguage("und","Japanese 5.1").equals("ja"));
+        check(TVPlayback.audioLanguage(null,"[KOR] Main").equals("ko"));
+        check(TVPlayback.audioLanguage("eng","Korean").equals("en"));
+        check(TVPlayback.audioLanguage("und","Stereo AAC").isEmpty());
+        check(TVPlayback.audioLanguage("und","https://example.org/Japanese").isEmpty());
+        check(TVPlayback.audioLanguage("pt-BR","Stereo").equals("pt"));
         check(TVPlayback.languageName(TVPlayback.language("eng")).equals("English"));
         check(TVPlayback.language("pob").equals("pt") && TVPlayback.language("fre").equals("fr"));
         check(TVPlayback.languageName(TVPlayback.language(null)).equals("Unknown language"));

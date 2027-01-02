@@ -58,6 +58,18 @@ final class TVPlayback {
         if(cc || words.contains(" cc ") || words.contains(" closed captions ")) return "CC";
         return "Subtitles";
     }
+    static String audioLanguage(String tag,String label) {
+        String normalized=language(tag);
+        if(!normalized.isEmpty() && !normalized.equals("mul") && !normalized.equals("zxx")) return normalized;
+        // Some MKVs label their tracks "Japanese 5.1" but set the language to und.
+        if(label==null || label.contains("://")) return "";
+        for(String word:label.toLowerCase(Locale.ROOT).split("[^a-z]+")) {
+            if(word.length()<3) continue;
+            String code=Languages.aliases.get(word);
+            if(code!=null) return code;
+        }
+        return "";
+    }
     static String languageName(String code) {
         if(code.isEmpty()) return "Unknown language";
         String name=Locale.forLanguageTag(code).getDisplayLanguage(Locale.ENGLISH);

@@ -106,6 +106,32 @@ public final class TrackProbe extends Instrumentation {
             prefs.edit().remove("visionMode").apply();
         });
     }
+    private void verifyAudio(String language,int sampleRate) throws Exception {
+        Class<?> player=getTargetContext().getClassLoader().loadClass("androidx.media3.exoplayer.ExoPlayer");
+        Method format=player.getMethod("getAudioFormat");
+        boolean[] ready={false};
+        String[] actual={""};
+        for(int i=0;i<60;i++) {
+            SystemClock.sleep(150);
+            ui(() -> {
+                Object film=field(activity,"playing");
+                Object value=format.invoke(field(film,"engine"));
+                if(value==null) return;
+                String tag=(String)value.getClass().getField("language").get(value);
+                int hz=value.getClass().getField("sampleRate").getInt(value);
+                actual[0]=tag+" "+hz+" Hz";
+                boolean match=language.equals(tag) || ("ko".equals(language)?"kor":"eng").equals(tag);
+                ready[0]=match && hz==sampleRate && (Boolean)invoke(film,"isPlaying",new Class[0]);
+            });
+            if(ready[0]) {
+                android.util.Log.i("TrackProbe","Decoder audio "+actual[0]);
+                SystemClock.sleep(350);
+                ui(() -> invoke(field(activity,"controls"),"reveal",new Class[0]));
+                return;
+            }
+        }
+        throw new AssertionError("Expected decoder "+language+" "+sampleRate+", got "+actual[0]);
+    }
     private static View preview(View root) {
         if(!root.isShown()) return null;
         if(root.getClass().getSimpleName().equals("PreviewBox")) return root;
@@ -189,10 +215,20 @@ public final class TrackProbe extends Instrumentation {
             });
             expect("Audio tracks",true);
             expect("Korean",true);
-            SystemClock.sleep(900);
+            expect("Commentary",false);
+            sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+            sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+            verifyAudio("ko",44100);
+            expect("Audio tracks",true);
+            expect("✓  Korean",true);
+            expect("✓  2",false);
+            expect("1    AAC",true);
+            verifyAudio("ko",22050);
             expect("Audio tracks",true);
             expect("✓  Korean",false);
             expect("English",true);
+            expect("Embedded",true);
+            verifyAudio("en",22050);
             expect("Subtitles",true);
             expect("English",true);
             expect("Forced",false);
@@ -253,6 +289,8 @@ public final class TrackProbe extends Instrumentation {
             ui(() -> invoke(field(activity,"controls"),"reveal",new Class[0]));
             expect("Audio tracks",true);
             expect("English",true);
+            expect("Embedded",true);
+            verifyAudio("en",22050);
             result.putString("check","TRACK_SWITCH_PASS");
             finish(Activity.RESULT_OK,result);
         } catch(Throwable failure) {

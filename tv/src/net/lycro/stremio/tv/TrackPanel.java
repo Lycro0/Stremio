@@ -109,11 +109,14 @@ final class TrackPanel {
                 add(file.code,file.label,url.equals(video.selected[slot]),() -> { if(slot==0) manual=true;select(slot,url); });
             }
             if(requests>0) menu.add("Loading add-ons…    Refresh",again);
+            appendGroups(menu,slot==0?"Subtitles":"Secondary captions",again);
+        }
+        void appendGroups(Menu menu,String heading,Runnable again) {
             for(Map.Entry<String,Menu> entry:groups.entrySet()) {
                 String language=entry.getKey();
                 Menu choices=entry.getValue();
                 menu.add((language.equals(selected)?"✓  ":"")+language+"    ·    "+choices.labels.size()+"    ›",
-                    () -> choices.show(language+"    ·    "+(slot==0?"Subtitles":"Secondary captions"),again));
+                    () -> choices.show(language+"    ·    "+heading,again));
             }
         }
     }
@@ -126,57 +129,102 @@ final class TrackPanel {
         if(format.equals("SUBRIP")) format="SRT";
         return kind+"  ·  Embedded"+(format.isEmpty()?"":"  ·  "+format)+label;
     }
+    private String audioLabel(Format f) {
+        String codec=f.sampleMimeType==null?"Audio":f.sampleMimeType.substring(f.sampleMimeType.lastIndexOf('/')+1).toUpperCase(Locale.ROOT);
+        if(codec.equals("MP4A-LATM")) codec="AAC";
+        if(codec.equals("EAC3")) codec="Dolby Digital Plus";
+        if(codec.equals("AC3")) codec="Dolby Digital";
+        StringBuilder info=new StringBuilder(codec);
+        if(f.channelCount>0) info.append("  ·  ").append(f.channelCount).append(" ch");
+        if(f.bitrate>0) info.append("  ·  ").append(f.bitrate/1000).append(" kbps");
+        if((f.roleFlags&C.ROLE_FLAG_COMMENTARY)!=0) info.append("  ·  Commentary");
+        if((f.roleFlags&C.ROLE_FLAG_DESCRIBES_VIDEO)!=0) info.append("  ·  Audio description");
+        if((f.roleFlags&C.ROLE_FLAG_DUB)!=0) info.append("  ·  Dub");
+        if(f.label!=null && !f.label.contains("://") && !f.label.isEmpty()) info.append("  ·  ").append(f.label);
+        return info.append(video.alternateAudio()?"  ·  Alternate":"  ·  Embedded").toString();
+    }
+
+    private void choose(TrackGroup requested,int index,String code,boolean audio) {
+        // Media3 rebuilds Tracks.Group after selection and buffering. Match the
+        // underlying media group and track rather than an old selection snapshot.
+        int type=audio?C.TRACK_TYPE_AUDIO:C.TRACK_TYPE_TEXT;
+        for(Tracks.Group live:video.engine.getCurrentTracks().getGroups()) {
+            if(live.getType()!=type || !requested.equals(live.getMediaTrackGroup()) || index>=live.length) continue;
+            if(!live.isTrackSupported(index,audio)) {
+                app.toast("This device cannot decode this track. Choose another track or stream.");
+                tracks(audio);
+                return;
+            }
+            try {
+                TrackSelectionParameters.Builder builder=video.engine.getTrackSelectionParameters().buildUpon()
+                    .setTrackTypeDisabled(type,false).clearOverridesOfType(type)
+                    .setOverrideForType(new TrackSelectionOverride(live.getMediaTrackGroup(),index));
+                if(audio) {
+                    // Retain the choice across adaptive group changes within a stream.
+                    if(!code.isEmpty()) builder.setPreferredAudioLanguage(code);
+                } else {
+                    manual=true;video.clear(0);saved[0]=null;
+                }
+                video.engine.setTrackSelectionParameters(builder.build());
+                if(audio) {
+                    confirmAudio(live.getMediaTrackGroup(),index,code,++audioRequest,0);
+                } else if(remember() && !code.isEmpty()) prefs.edit().putString("subtitles",code).apply();
+                return;
+            } catch(IllegalArgumentException stale) { break; }
+        }
+        app.toast("Tracks changed. Pick the track again.");
+        tracks(audio);
+    }
+
+    private int audioRequest;
+    private void confirmAudio(TrackGroup target,int index,String code,int request,int retry) {
+        video.postDelayed(() -> {
+            if(video.released || request!=audioRequest) return;
+            TrackSelectionOverride command=video.engine.getTrackSelectionParameters().overrides.get(target);
+            if(command==null || !command.trackIndices.contains(index)) return;
+            for(Tracks.Group live:video.engine.getCurrentTracks().getGroups()) {
+                if(!target.equals(live.getMediaTrackGroup()) || !live.isTrackSelected(index)) continue;
+                if(remember() && !code.isEmpty() && !app.controls.trailer)
+                    prefs.edit().putString("soundtrack",code).putBoolean("original",false).apply();
+                app.toast("Audio   ·   "+TVPlayback.languageName(code));
+                return;
+            }
+            if(retry<15) confirmAudio(target,index,code,request,retry+1);
+            else app.toast("Audio did not switch. Try another track or source.");
+        },250);
+    }
+
     void tracks(boolean audio) {
         Menu m=new Menu();
-        if(audio) {
-            m.add("Audio delay    "+video.audioDelay()+" ms",() -> adjust(-1));
-            if(Catalog.https(video.uri.toString()) && !app.controls.trailer)
-                m.add("Audio from another stream",() -> app.chooseSoundtrack(video));
-            if(video.alternateAudio()) m.add("Restore original stream audio",() -> video.audioSource(null));
-        }
-        else {
+        if(!audio) {
             m.add("Off",() -> { off(0);off(1); });
             m.add("Size, style and timing",() -> style(0));
             m.add("Secondary captions",this::secondary);
         }
         int type=audio?C.TRACK_TYPE_AUDIO:C.TRACK_TYPE_TEXT;
         Languages languages=new Languages();
-        int count=0;
         for(Tracks.Group group:video.engine.getCurrentTracks().getGroups()) {
             if(group.getType()!=type) continue;
             for(int i=0;i<group.length;i++) {
-                if(!group.isTrackSupported(i)) continue;
+                if(!audio && !group.isTrackSupported(i)) continue;
                 int index=i;
                 Format f=group.getTrackFormat(i);
-                String code=TVPlayback.language(f.language);
+                String code=audio?TVPlayback.audioLanguage(f.language,f.label):TVPlayback.language(f.language);
                 String info=f.label==null || f.label.contains("://")?"":"  ·  "+f.label;
-                count++;
-                Runnable choose=() -> {
-                    if(!video.engine.getCurrentTracks().getGroups().contains(group)) {
-                        app.toast("Tracks changed. Pick the track again.");tracks(audio);return;
-                    }
-                    try {
-                        if(!audio) { manual=true;video.clear(0);saved[0]=null; }
-                        video.engine.setTrackSelectionParameters(video.engine.getTrackSelectionParameters().buildUpon()
-                                .setTrackTypeDisabled(type,false)
-                                .setOverrideForType(new TrackSelectionOverride(group.getMediaTrackGroup(),index)).build());
-                        if(remember() && !code.isEmpty()) {
-                            SharedPreferences.Editor edit=prefs.edit().putString(audio?"soundtrack":"subtitles",code);
-                            if(audio) edit.putBoolean("original",false);
-                            edit.apply();
-                        }
-                    } catch(IllegalArgumentException stale) { app.toast("This track is no longer available."); }
-                };
-                if(audio) {
-                    String lang=code.isEmpty()?"Track "+count:TVPlayback.languageName(code);
-                    if(f.channelCount>0) info+="  ·  "+f.channelCount+" ch";
-                    m.add((group.isTrackSelected(i)?"✓  ":"")+lang+info+
-                          (video.alternateAudio()?"  ·  Alternate":"  ·  Embedded"),choose);
-                } else languages.add(code,embedded(f,info),group.isTrackSelected(i),choose);
+                String label=audio?audioLabel(f):embedded(f,info);
+                if(audio && !group.isTrackSupported(i,true)) label+="  ·  Unsupported";
+                languages.add(code,label,group.isTrackSelected(i),() -> choose(group.getMediaTrackGroup(),index,code,audio));
             }
         }
-        if(!audio) languages.append(m,0);
-        m.show(audio?"Audio tracks":languages.groups.isEmpty()?"Subtitles   ·   No tracks yet":"Subtitles   ·   Choose language");
+        if(audio) {
+            languages.appendGroups(m,"Audio tracks",() -> tracks(true));
+            if(languages.groups.isEmpty()) m.add("No audio tracks yet    ·    Refresh",() -> tracks(true));
+            m.add("Audio delay    "+video.audioDelay()+" ms",() -> adjust(-1));
+            if(Catalog.https(video.uri.toString()) && !app.controls.trailer)
+                m.add("Audio from another stream",() -> app.chooseSoundtrack(video));
+            if(video.alternateAudio()) m.add("Restore original stream audio",() -> video.audioSource(null));
+        } else languages.append(m,0);
+        m.show(audio?"Audio tracks   ·   Choose language":languages.groups.isEmpty()?"Subtitles   ·   No tracks yet":"Subtitles   ·   Choose language");
     }
     void secondary() {
         Menu m=new Menu();
