@@ -44,7 +44,7 @@ final class FilmSurface extends FrameLayout {
     private final DefaultMediaSourceFactory factory;
     private android.net.Uri alternate;
     private int reopenAt,attempt;
-    private boolean firstFrame,checkedAudio,reported;
+    private boolean firstFrame,checkedAudio,reported,offerAudio;
     Runnable missingVideo,clipFinished;
     static final class Timing extends DefaultRenderersFactory {
         volatile int audioMs,subtitleMs,mode;
@@ -138,12 +138,26 @@ final class FilmSurface extends FrameLayout {
                 if(alternate!=null && !checkedAudio) {
                     checkedAudio=true;
                     boolean selected=false;
-                    for(Tracks.Group g:engine.getCurrentTracks().getGroups())
-                        if(g.getType()==C.TRACK_TYPE_AUDIO && g.isSelected()) selected=true;
+                    int choices=0;
+                    for(Tracks.Group g:engine.getCurrentTracks().getGroups()) {
+                        if(g.getType()!=C.TRACK_TYPE_AUDIO) continue;
+                        if(g.isSelected()) selected=true;
+                        for(int i=0;i<g.length;i++) if(g.isTrackSupported(i,true)) choices++;
+                    }
+                    int id=attempt;
+                    boolean open=offerAudio && choices>1;
+                    offerAudio=false;
                     if(!selected) {
-                        int id=attempt;
                         post(() -> { if(!released && id==attempt) restoreAudio(); });
-                    } else app.toast("Using alternate audio. Choose a language in Audio tracks.");
+                    } else if(open) {
+                        // Ask once on an explicit source change, never on seek or rebuffer.
+                        post(() -> {
+                            if(released || id!=attempt || !hasWindowFocus() || !app.sheets.isEmpty()
+                                    || app.controls==null || app.controls.video!=FilmSurface.this) return;
+                            app.controls.reveal();
+                            app.controls.tracks.tracks(true);
+                        });
+                    } else app.toast("Using alternate audio.");
                 }
             }
             @Override public void onVideoSizeChanged(VideoSize v) {
@@ -196,6 +210,7 @@ final class FilmSurface extends FrameLayout {
     void audioSource(android.net.Uri next) {
         int position=engine.getPlaybackState()==Player.STATE_READY?getCurrentPosition():Math.max(reopenAt,getCurrentPosition());
         alternate=next;
+        offerAudio=next!=null;
         timing.audioMs=0;
         engine.setTrackSelectionParameters(engine.getTrackSelectionParameters().buildUpon()
                 .clearOverridesOfType(C.TRACK_TYPE_AUDIO).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,false).build());

@@ -179,7 +179,7 @@ final class TrackPanel {
     private int audioRequest;
     private void confirmAudio(TrackGroup target,int index,String code,int request,int retry) {
         video.postDelayed(() -> {
-            if(video.released || request!=audioRequest) return;
+            if(video.released || request!=audioRequest || app.controls==null || app.controls.video!=video) return;
             TrackSelectionOverride command=video.engine.getTrackSelectionParameters().overrides.get(target);
             if(command==null || !command.trackIndices.contains(index)) return;
             for(Tracks.Group live:video.engine.getCurrentTracks().getGroups()) {

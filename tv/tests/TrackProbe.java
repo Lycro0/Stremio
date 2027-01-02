@@ -120,7 +120,8 @@ public final class TrackProbe extends Instrumentation {
                 String tag=(String)value.getClass().getField("language").get(value);
                 int hz=value.getClass().getField("sampleRate").getInt(value);
                 actual[0]=tag+" "+hz+" Hz";
-                boolean match=language.equals(tag) || ("ko".equals(language)?"kor":"eng").equals(tag);
+                String iso=java.util.Locale.forLanguageTag(language).getISO3Language();
+                boolean match=language.equals(tag) || iso.equals(tag);
                 ready[0]=match && hz==sampleRate && (Boolean)invoke(film,"isPlaying",new Class[0]);
             });
             if(ready[0]) {
@@ -282,8 +283,18 @@ public final class TrackProbe extends Instrumentation {
                         (Integer)invoke(film,"getCurrentPosition",new Class[0])<=before[0]) throw new AssertionError("Alternate audio stalled video");
                 invoke(field(activity,"controls"),"reveal",new Class[0]);
             });
-            expect("Audio tracks",true);
+            // The language picker opens automatically once the new audio source is ready.
             expect("Spanish",false);
+            expect("French",true);
+            expect("Alternate",true);
+            verifyAudio("fr",44100);
+            expect("Audio tracks",true);
+            expect("✓  French",false);
+            expect("Spanish",true);
+            expect("Alternate",true);
+            verifyAudio("es",22050);
+            expect("Audio tracks",true);
+            expect("✓  Spanish",false);
             expect("Restore original stream audio",true);
             SystemClock.sleep(1800);
             ui(() -> invoke(field(activity,"controls"),"reveal",new Class[0]));

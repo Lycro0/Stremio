@@ -18,8 +18,8 @@ ffmpeg -loglevel error -f lavfi -i anullsrc=channel_layout=mono:sample_rate=2205
     -loop 1 -framerate 5 -i tv/res/drawable/home_mark.png -map 2:v -c:v libx264 -pix_fmt yuv420p -preset ultrafast -g 10 \
     -map 0:a -map 0:a -map 0:a -map 1:s -c:a aac -ar:a:2 44100 -c:s srt -metadata:s:a:0 language=eng \
     -metadata:s:a:1 language=kor -metadata:s:a:2 language=kor -metadata:s:a:2 title=Commentary -metadata:s:s:0 language=eng -t 180 "$fixture/assets/tracks.mkv"
-ffmpeg -loglevel error -f lavfi -i anullsrc=channel_layout=mono:sample_rate=22050 -c:a aac \
-    -metadata:s:a:0 language=spa -t 180 "$fixture/assets/spanish.mkv"
+ffmpeg -loglevel error -f lavfi -i anullsrc=channel_layout=mono:sample_rate=22050 -map 0:a -map 0:a -c:a aac -ar:a:1 44100 \
+    -metadata:s:a:0 language=spa -metadata:s:a:1 language=fra -t 180 "$fixture/assets/spanish.mkv"
 out="$fixture/assets/base.mp4"
 ffmpeg -y -loglevel error -loop 1 -framerate 5 -i tv/res/drawable/home_mark.png -vf scale=320:180 -c:v libx265 -x265-params 'pools=none:log-level=error' -preset ultrafast -pix_fmt yuv420p -tag:v hvc1 -t 15 "$out"
 python3 - "$out" <<'PY'
