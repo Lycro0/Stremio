@@ -4,7 +4,7 @@ import UIKit
 final class AppShellState: ObservableObject {
     #if targetEnvironment(simulator)
     static let previewSample = ProcessInfo.processInfo.arguments.contains("-StremioPreviewCheck")
-        ? Title(["type": "series", "name": "The Glory", "id": "tt21344706"]) : nil
+        ? Title(["type": "series", "name": "Jujutsu Kaisen", "id": "tt12343534"]) : nil
     static let previewTab = ["-StremioHome", "-StremioClips", "-StremioSearch", "-StremioLibrary"]
         .firstIndex { ProcessInfo.processInfo.arguments.contains($0) }
     @Published var tab = AppShellState.previewTab ?? 0

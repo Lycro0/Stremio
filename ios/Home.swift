@@ -1140,7 +1140,7 @@ struct HomeView: View {
                     if meta.preview.restricted { heroMeta[id] = nil; continue }
                     heroMeta[id] = meta
                     if let title = items.first(where: { $0.catalogIdentity == id }), !disableIndex, !DemoCatalog.enabled,
-                       meta.preview.review.page == nil, !meta.preview.year.isEmpty, requested.insert(id).inserted {
+                       meta.preview.review.page == nil, requested.insert(id).inserted {
                         group.addTask {
                             var updated = meta
                             await updated.preview.enrich(title)

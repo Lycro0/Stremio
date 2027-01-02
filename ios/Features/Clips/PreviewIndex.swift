@@ -21,17 +21,35 @@ struct ReviewPage: Equatable {
             .split { !$0.isLetter && !$0.isNumber }.joined(separator: "_")
     }
 
-    static func parse(_ html: String, name: String, series: Bool, year: String) -> Self? {
+    static func identity(_ title: String, series: Bool, year: String, id: String) -> (String, String) {
+        let date = String(year.prefix(4))
+        if series && (id == "tt12343534" || (slug(title) == "jujutsu_kaisen_tv" && date == "2020")) {
+            return ("Jujutsu Kaisen", "2020")
+        }
+        if !series && (id == "tt14331144" || (["jujutsu_kaisen_0", "jujutsu_kaisen_0_the_movie"].contains(slug(title)) && ["2021", "2022"].contains(date))) {
+            return ("Jujutsu Kaisen 0: The Movie", "2022")
+        }
+        return (title, date)
+    }
+
+    static func parse(_ html: String, name: String, series: Bool, year: String, seasonOf: String? = nil) -> Self? {
         typealias Object = [String: Any]
         let prefix = "https://www.rottentomatoes.com/" + (series ? "tv/" : "m/")
         guard let start = html.range(of: "application/ld+json\">"),
               let end = html[start.upperBound...].range(of: "</script>"),
               let data = try? JSONSerialization.jsonObject(with: Data(html[start.upperBound..<end.lowerBound].utf8)) as? Object,
-              data["@type"] as? String == (series ? "TVSeries" : "Movie"),
-              let canonical = data["url"] as? String, canonical.hasPrefix(prefix),
-              let date = data["dateCreated"] as? String, year.count == 4, date.prefix(4) == year,
-              let label = data["name"] as? String,
-              slug(label) == slug(name) || slug(label) == slug(name) + "_" + year else { return nil }
+              let canonical = data["url"] as? String, canonical.hasPrefix(prefix), year.count == 4 else { return nil }
+        if let parent = seasonOf {
+            guard series, data["@type"] as? String == "TVSeason", canonical == parent + "/s01",
+                  let show = data["partOfSeries"] as? Object, show["@type"] as? String == "TVSeries",
+                  show["url"] as? String == parent, let title = show["name"] as? String, slug(title) == slug(name),
+                  let date = show["startDate"] as? String, date.prefix(4) == year else { return nil }
+        } else {
+            guard data["@type"] as? String == (series ? "TVSeries" : "Movie"),
+                  let date = data["dateCreated"] as? String, date.prefix(4) == year,
+                  let label = data["name"] as? String,
+                  slug(label) == slug(name) || slug(label) == slug(name) + "_" + year else { return nil }
+        }
         var result = Self()
         result.page = URL(string: canonical)
         result.certificate = data["contentRating"] as? String
@@ -47,7 +65,7 @@ struct ReviewPage: Equatable {
         }
         // Older series can list the series trailer only in the title's video carousel.
         // Stay inside one tile and check its own caption, provider and public ID.
-        if result.trailer == nil, let start = html.range(of: "data-qa=\"videos-carousel\""),
+        if series || result.trailer == nil, let start = html.range(of: "data-qa=\"videos-carousel\""),
            let end = html[start.upperBound...].range(of: "</carousel-slider>") {
             for fragment in html[start.upperBound..<end.lowerBound].components(separatedBy: "<tile-video").dropFirst() {
                 guard let close = fragment.range(of: "</tile-video>") else { continue }
@@ -64,6 +82,7 @@ struct ReviewPage: Equatable {
                 let label = slug(String(caption[caption.index(after: colon)...]))
                 guard ["series_trailer", "official_trailer", "trailer", "season_1_trailer", "trailer_1", "trailer_2", "trailer_3"].contains(label) else { continue }
                 result.trailer = URL(string: "https://link.theplatform.com/s/NGweTC/media/" + id + "?formats=M3U+none")
+                result.duration = nil
                 break
             }
         }
@@ -105,9 +124,9 @@ actor PreviewIndex {
         return URLSession(configuration: config)
     }()
 
-    func lookup(_ name: String, series: Bool, year: String) async -> ReviewPage {
+    func lookup(_ title: String, series: Bool, year: String, id: String = "") async -> ReviewPage {
+        let (name, year) = ReviewPage.identity(title, series: series, year: year, id: id)
         let slug = ReviewPage.slug(name)
-        let year = String(year.prefix(4))
         guard year.count == 4, Int(year) != nil, (1...128).contains(slug.count), !Task.isCancelled else { return ReviewPage() }
         let base = "https://www.rottentomatoes.com/" + (series ? "tv/" : "m/") + slug
         let key = base + "/" + year
@@ -120,8 +139,16 @@ actor PreviewIndex {
                     let (data, response) = try await session.data(from: url)
                     guard (response as? HTTPURLResponse)?.statusCode == 200,
                           response.url?.host == "www.rottentomatoes.com", data.count < 2_000_000,
-                          let page = ReviewPage.parse(String(decoding: data, as: UTF8.self), name: name, series: series, year: year)
+                          var page = ReviewPage.parse(String(decoding: data, as: UTF8.self), name: name, series: series, year: year)
                     else { continue }
+                    // Keep show ratings and certification. Borrow only its own first-season video.
+                    if series, page.trailer == nil, page.page == url,
+                       let (season, response) = try? await session.data(from: url.appendingPathComponent("s01")),
+                       (response as? HTTPURLResponse)?.statusCode == 200,
+                       response.url?.host == url.host, season.count < 2_000_000 {
+                        page.trailer = ReviewPage.parse(String(decoding: season, as: UTF8.self),
+                            name: name, series: true, year: year, seasonOf: candidate)?.trailer
+                    }
                     return page
                 } catch { break }
             }
@@ -131,7 +158,7 @@ actor PreviewIndex {
         let value = await task.value
         pending[key] = nil
         if cache.count >= 128, let oldest = cache.min(by: { $0.value.0 < $1.value.0 }) { cache[oldest.key] = nil }
-        cache[key] = (Date().addingTimeInterval(value.page == nil ? 90 : 1800), value)
+        cache[key] = (Date().addingTimeInterval(value.trailer == nil ? 90 : 1800), value)
         return value
     }
 }

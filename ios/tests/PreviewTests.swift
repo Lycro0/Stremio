@@ -24,6 +24,17 @@ import Foundation
             precondition(parse(legacy.replacingOccurrences(of: "The Glory: Series Trailer", with: bad))?.trailer == nil)
         }
         precondition(parse(legacy.replacingOccurrences(of: "uY8KGi5l4Lgk", with: "../evil"))?.trailer == nil)
+        precondition(ReviewPage.identity("呪術廻戦", series: true, year: "", id: "tt12343534") == ("Jujutsu Kaisen", "2020"))
+        precondition(ReviewPage.identity("Jujutsu Kaisen 0", series: false, year: "2021", id: "tt14331144") == ("Jujutsu Kaisen 0: The Movie", "2022"))
+        let parent = "https://www.rottentomatoes.com/tv/jujutsu_kaisen"
+        let season = """
+        <script type="application/ld+json">{"@type":"TVSeason","url":"\(parent)/s01","partOfSeries":{"@type":"TVSeries","name":"Jujutsu Kaisen","startDate":"2020-10-03","url":"\(parent)"},"video":{"sourceOrganization":"MPX","name":"Season 1 Trailer","contentUrl":"\(parent)/s01/videos/nCNfJTlYRMs_"}}</script>
+        """
+        func seasonURL(_ name: String, _ year: String) -> URL? {
+            ReviewPage.parse(season, name: name, series: true, year: year, seasonOf: parent)?.trailer
+        }
+        precondition(seasonURL("Jujutsu Kaisen", "2020")?.lastPathComponent == "nCNfJTlYRMs_")
+        precondition(seasonURL("Jujutsu Kaisen", "2021") == nil && seasonURL("Jujutsu Kaisen 0", "2020") == nil)
         let base = URL(string: "https://videos.akamaized.net/film/index.m3u8")!
         let master = """
         #EXTM3U

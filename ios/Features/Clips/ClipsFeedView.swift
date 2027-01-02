@@ -31,12 +31,19 @@ struct ClipPreview {
     var caption = ""
     var restricted = false
     var year = ""
+    var metadataName = ""
     var ratings = TitleRatings()
     var review = ReviewPage()
 
     mutating func enrich(_ title: Title) async {
         guard !restricted, !ViewerPrefs.current.bool(forKey: "preview.disableIndex") else { return }
-        review = await PreviewIndex.shared.lookup(title.name, series: title.type == "series", year: year)
+        let series = title.type == "series"
+        review = await PreviewIndex.shared.lookup(title.name, series: series, year: year, id: title.id)
+        if review.trailer == nil, direct == nil, !metadataName.isEmpty, metadataName != title.name,
+           !Task.isCancelled {
+            let alternate = await PreviewIndex.shared.lookup(metadataName, series: series, year: year, id: title.id)
+            if alternate.trailer != nil { review = alternate }
+        }
         if Parental.allows(certification: review.certificate, genres: []) == false && review.certificate != nil {
             self = ClipPreview(restricted: true)
             return
@@ -53,7 +60,12 @@ struct ClipPreview {
 
     mutating func merge(_ item: MetaItem) {
         let raw = item.raw
-        year = String(describing: raw["year"] ?? raw["releaseInfo"] ?? raw["released"] ?? "").prefix(4).description
+        for field in ["releaseInfo", "year", "released"] {
+            guard let value = raw[field] else { continue }
+            let date = String(String(describing: value).prefix(4))
+            if date.count == 4, Int(date) != nil { year = date; break }
+        }
+        if let name = raw["name"] as? String, !name.isEmpty { metadataName = name }
         ratings.merge(.addon(raw))
         let certification = (raw["certification"] ?? raw["ageRating"]) as? String
         guard Parental.allows(certification: certification, genres: item.genres) else {
