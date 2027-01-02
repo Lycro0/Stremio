@@ -1294,6 +1294,23 @@ public final class MainActivity extends Activity {
         });
         return button;
     }
+    // Keep the text heading for black-on-transparent title art on our dark scrim.
+    private static boolean visibleLogo(Bitmap image) {
+        if(image==null) return false;
+        int width=image.getWidth(), height=image.getHeight();
+        int[] row=new int[width];
+        int ink=0,bright=0;
+        for(int y=0;y<height;y+=Math.max(1,height/60)) {
+            image.getPixels(row,0,width,0,y,width,1);
+            for(int color:row) {
+                if(Color.alpha(color)<128) continue;
+                ink++;
+                if(Math.max(Color.red(color),Math.max(Color.green(color),Color.blue(color)))>=120) bright++;
+            }
+        }
+        return ink>0 && bright*4>=ink;
+    }
+
     private void loadTitleLogo(JSONObject item,ImageView logo,TextView fallback) {
         String asset=text(item,"logo");
         String id=Account.id(item);
@@ -1303,6 +1320,7 @@ public final class MainActivity extends Activity {
         art.execute(() -> {
             try {
                 Bitmap result=image(url,500);
+                if(!visibleLogo(result)) return;
                 ui.post(() -> {
                     if(!url.equals(logo.getTag()) || result==null || isDestroyed()) return;
                     logo.setImageBitmap(result);

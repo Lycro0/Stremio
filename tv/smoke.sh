@@ -102,7 +102,7 @@ VERIFY
 key BACK
 python3 tv/tests/touch.py player
 key BACK
-key BACK DPAD_RIGHT DPAD_CENTER
+key BACK DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_CENTER
 capture account "Stremio account"
 adb shell am force-stop "$device"
 adb shell am start -W -n "$device/.MainActivity"
