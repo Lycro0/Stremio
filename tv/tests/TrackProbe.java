@@ -38,14 +38,15 @@ public final class TrackProbe extends Instrumentation {
         f.setAccessible(true);
         return f.invoke(owner,args);
     }
-    private static View find(View root,String query) {
+    private static View find(View root,String query) { return find(root,query,false); }
+    private static View find(View root,String query,boolean clickable) {
         if(!root.isShown()) return null;
-        if(query.contentEquals(String.valueOf(root.getContentDescription())) ||
-                root instanceof TextView && ((TextView)root).getText().toString().contains(query)) return root;
+        if((!clickable || root.isClickable()) && (query.contentEquals(String.valueOf(root.getContentDescription())) ||
+                root instanceof TextView && ((TextView)root).getText().toString().contains(query))) return root;
         if(root instanceof ViewGroup) {
             ViewGroup group=(ViewGroup)root;
             for(int i=group.getChildCount()-1;i>=0;i--) {
-                View v=find(group.getChildAt(i),query);
+                View v=find(group.getChildAt(i),query,clickable);
                 if(v!=null) return v;
             }
         }
@@ -55,7 +56,7 @@ public final class TrackProbe extends Instrumentation {
         boolean[] found={false};
         for(int attempt=0;attempt<40;attempt++) {
             ui(() -> {
-                View v=find(activity.getWindow().getDecorView(),query);
+                View v=find(activity.getWindow().getDecorView(),query,click);
                 if(v!=null) {
                     if(click && !v.performClick()) throw new Exception("Cannot select "+query);
                     found[0]=true;
@@ -81,6 +82,19 @@ public final class TrackProbe extends Instrumentation {
             }
             activity=startActivitySync(new Intent().setClassName(getTargetContext(),"net.lycro.stremio.tv.MainActivity")
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            // Query the actual Media3 version packaged in the APK, including Android codec profile constants.
+            ClassLoader loader=getTargetContext().getClassLoader();
+            Class<?> builder=loader.loadClass("androidx.media3.common.Format$Builder");
+            Class<?> util=loader.loadClass("androidx.media3.exoplayer.mediacodec.MediaCodecUtil");
+            for(String profile:new String[]{"dvhe.07.06","dvhe.08.06","dvhe.05.06"}) {
+                Object format=builder.getConstructor().newInstance();
+                builder.getMethod("setSampleMimeType",String.class).invoke(format,"video/dolby-vision");
+                builder.getMethod("setCodecs",String.class).invoke(format,profile);
+                Object track=builder.getMethod("build").invoke(format);
+                Object mime=util.getMethod("getAlternativeCodecMimeType",track.getClass()).invoke(null,track);
+                if("video/hevc".equals(mime)==profile.startsWith("dvhe.05")) throw new AssertionError("Unexpected codec "+profile+" "+mime);
+                android.util.Log.i("TrackProbe","Verified "+profile+" base codec "+mime);
+            }
             ui(() -> {
                 JSONObject title=new JSONObject("{type:'movie',name:'Track check',id:'tt1',video:'tt1'}");
                 invoke(activity,"playOffline",new Class[]{JSONObject.class,File.class},title,file);
