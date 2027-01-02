@@ -78,12 +78,19 @@ final class TVPlayback {
             case "gre": return "el";
             case "rum": return "ro";
         }
-        for (String code:Locale.getISOLanguages()) {
-            Locale locale=Locale.forLanguageTag(code);
-            if (code.equals(value) || locale.getDisplayLanguage(Locale.ENGLISH).equalsIgnoreCase(value)) return code;
-            try { if (locale.getISO3Language().equals(value)) return code; }
-            catch (java.util.MissingResourceException ignored) {}
+        String match=Languages.aliases.get(value);
+        return match==null?value:match;
+    }
+    // A single provider can supply hundreds of tracks for the same language.
+    private static final class Languages {
+        static final java.util.Map<String,String> aliases=new java.util.HashMap<>();
+        static {
+            for(String code:Locale.getISOLanguages()) {
+                Locale locale=Locale.forLanguageTag(code);
+                aliases.put(locale.getDisplayLanguage(Locale.ENGLISH).toLowerCase(Locale.US),code);
+                try { aliases.put(locale.getISO3Language(),code); }
+                catch(java.util.MissingResourceException ignored) {}
+            }
         }
-        return value;
     }
 }

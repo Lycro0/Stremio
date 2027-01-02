@@ -135,7 +135,6 @@ final class Sheet extends FrameLayout {
                 row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
                 app.append(content,row);
                 if(list) {
-                    row.setFocusableInTouchMode(true);
                     sheet.choices.add(row);
                     if(i==0) first=row;
                 }
@@ -157,6 +156,8 @@ final class Sheet extends FrameLayout {
                 ArrayList<View> candidates=content.getFocusables(FOCUS_FORWARD);
                 if(!candidates.isEmpty()) first=candidates.get(0);
             }
+            // Acquire the actual row even on launchers initially in touch mode.
+            // Keeping it focusable-in-touch-mode would swallow the first tap.
             if(first!=null && !first.requestFocus()) first.requestFocusFromTouch();
             return sheet;
         }

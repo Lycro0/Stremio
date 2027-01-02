@@ -224,7 +224,8 @@ final class TVControls extends FrameLayout {
         }
     }
     void hide() {
-        held=0;bar.cancel();setVisibility(INVISIBLE);video.requestFocus();
+        held=0;bar.cancel();setVisibility(INVISIBLE);
+        if(app.sheets.isEmpty()) video.requestFocus();
     }
     private void jump(int seconds) {
         video.seekTo(TVPlayback.target(video.getCurrentPosition(),video.getDuration(),seconds));reveal();
